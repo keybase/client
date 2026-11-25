@@ -1,11 +1,11 @@
 import * as C from '@/constants'
 import * as Chat from '@/constants/chat'
 import * as T from '@/constants/types'
+import {subscribeToEngineAction} from '@/engine/action-listener'
 import logger from '@/logger'
 import * as React from 'react'
-import {registerTeamChannelsInvalidator} from './team-channels-invalidation'
 import {useLoadedTeam} from '../team/use-loaded-team'
-import {refreshLoad, useLoadData, useTeamLoadNotices} from '@/query'
+import {reviveLoad, useLoadData, useTeamLoadNotices} from '@/query'
 
 type LoadedTeamChannels = {
   channels: ReadonlyMap<T.Chat.ConversationIDKey, T.Teams.TeamChannelInfo>
@@ -54,10 +54,14 @@ const emptyLoadedTeamChannelsData: LoadedTeamChannelsData = {
 // did, so downstream memos can bail.
 const loadedTeamChannelsLoad = 'teams.loadedTeamChannels'
 
-// A remount inside the stale window serves the cached channels, so the
-// create/delete screens have to say the list changed.
-registerTeamChannelsInvalidator((teamID: T.Teams.TeamID) => {
-  refreshLoad(loadedTeamChannelsLoad, loadableTeamID(teamID) ?? T.Teams.noTeamID)
+// Module scope, not per hook: a change that lands while no list is mounted must
+// still mark the shared entry stale, or a remount inside the stale window serves the
+// pre-change channels.
+subscribeToEngineAction('keybase.1.NotifyTeam.teamChangedByID', action => {
+  const teamID = loadableTeamID(action.payload.params.teamID)
+  if (teamID) {
+    reviveLoad(loadedTeamChannelsLoad, teamID)
+  }
 })
 
 const teamChannelsRPCParams = (teamname: string) => ({
