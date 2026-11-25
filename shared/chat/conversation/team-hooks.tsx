@@ -6,7 +6,8 @@ import * as Teams from '@/constants/teams'
 import logger from '@/logger'
 import * as React from 'react'
 import {useTeamsListMap, useTeamsRoleMap} from '@/teams/use-teams-list'
-import {useLoadData, useTeamLoadNotices} from '@/query'
+import {teamGone, useTeamChanged} from '@/teams/use-team-changed'
+import {forgetLoad, reviveLoad, useLoadData} from '@/query'
 import {updateChosenChannelsTeamnames, useChosenChannelsTeamnames} from './manage-channels-badge'
 import {useThreadMeta} from './thread-context'
 
@@ -41,7 +42,7 @@ type ChatTeamMembersData = ReadonlyMap<string, T.Teams.MemberInfo>
 const emptyChatTeamMembersData: ChatTeamMembersData = new Map<string, T.Teams.MemberInfo>()
 
 // One cache entry per team, so switching conversations (or channels within a team)
-// reuses loaded members instead of refetching. teamChangedByID & friends invalidate.
+// reuses loaded members instead of refetching. teamChanged invalidates.
 const chatTeamMembersLoad = 'chat.teamMembers'
 const chatTeamReloadStaleMs = 5 * 60_000
 
@@ -113,7 +114,17 @@ const useChatTeamMembersRaw = (
       staleMs: chatTeamReloadStaleMs,
     }
   )
-  useTeamLoadNotices(chatTeamMembersLoad, teamIDToLoad, enabled && !!validTeamID)
+  useTeamChanged(
+    validTeamID,
+    kinds => {
+      if (teamGone(kinds)) {
+        forgetLoad(chatTeamMembersLoad, teamIDToLoad)
+      } else if (kinds.membership) {
+        reviveLoad(chatTeamMembersLoad, teamIDToLoad)
+      }
+    },
+    enabled
+  )
 
   // `loading` means "nothing to show yet" - a background revalidation of cached
   // data must not flip callers back to their empty/spinner state.
