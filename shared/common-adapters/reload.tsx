@@ -130,7 +130,9 @@ const Reloadable = (props: Props) => {
   // show its error), and the service is usable (not mid-handshake or mid account switch).
   const reconnectCount = React.useSyncExternalStore(subscribeReconnects, getReconnects)
   const handledReconnectsRef = React.useRef(reconnectCount)
+  const online = useShellState(s => s.networkStatus?.online !== false)
   const serviceReady = useDaemonState(s => s.handshakeState === 'done')
+  const loggedIn = useConfigState(s => s.loggedIn)
   const userSwitching = useConfigState(s => s.userSwitching)
   const retryIfPending = React.useEffectEvent(() => {
     if (handledReconnectsRef.current === reconnectCount || isWaiting) {
@@ -140,12 +142,15 @@ const Reloadable = (props: Props) => {
       handledReconnectsRef.current = reconnectCount
       return false
     }
-    if (!serviceReady || userSwitching || (navigation && !navigation.isFocused())) {
+    if (!online || !serviceReady || !loggedIn || userSwitching) {
+      return false
+    }
+    if (navigation && !navigation.isFocused()) {
       return false
     }
     handledReconnectsRef.current = reconnectCount
     // this reload also stands for this focus's auto reload
-    if (navigation) {
+    if (navigation && reloadOnMount) {
       autoReloadedNavigations.add(navigation)
       pendingAutoReloadNavigations.delete(navigation)
     }
@@ -154,7 +159,12 @@ const Reloadable = (props: Props) => {
   })
   React.useEffect(() => {
     retryIfPending()
-  }, [reconnectCount, isWaiting, needsReload, serviceReady, userSwitching])
+  }, [reconnectCount, isWaiting, needsReload, online, serviceReady, loggedIn, userSwitching])
+  // pressing Retry also stands for any reconnect retry still owed
+  const onRetry = (isRetry?: boolean) => {
+    handledReconnectsRef.current = getReconnects()
+    onReload(isRetry)
+  }
   React.useEffect(() => {
     if (!navigation) {
       return
@@ -197,7 +207,7 @@ const Reloadable = (props: Props) => {
     <Reload
       onBack={props.onBack}
       onFeedback={props.onFeedback}
-      onReload={onReload}
+      onReload={onRetry}
       reason={props.reason}
       style={props.style}
     />

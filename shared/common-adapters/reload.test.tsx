@@ -53,13 +53,14 @@ const renderReloadable = (onReload: jest.Mock) =>
 describe('Reloadable', () => {
   beforeEach(() => {
     useDaemonState.setState({handshakeState: 'done'})
+    useConfigState.setState({loggedIn: true})
   })
 
   afterEach(() => {
     cleanup()
     act(() => {
       useShellState.setState({networkStatus: undefined})
-      useConfigState.setState({userSwitching: false})
+      useConfigState.setState({loggedIn: false, userSwitching: false})
       useDaemonState.setState({handshakeState: 'loading'})
       useWaitingState.getState().dispatch.clear([key])
     })
@@ -209,6 +210,54 @@ describe('Reloadable', () => {
     await rendersUntil(() => onPeopleReload.mock.calls.length > 0)
     expect(onPeopleReload).toHaveBeenCalledTimes(1)
     expect(onPeopleReload).toHaveBeenCalledWith(true)
+  })
+
+  test('a retry owed while the network dropped again waits for it to come back', () => {
+    setOnline(false)
+    const onReload = jest.fn()
+    renderReloadable(onReload)
+    failLoad()
+    startLoad()
+    setOnline(true)
+    setOnline(false)
+    endLoad(networkError())
+    expect(onReload).not.toHaveBeenCalled()
+
+    setOnline(true)
+    expect(onReload).toHaveBeenCalledTimes(1)
+  })
+
+  test('pressing Retry covers a reconnect retry still owed', () => {
+    setOnline(false)
+    const onReload = jest.fn()
+    const {container} = renderReloadable(onReload)
+    failLoad()
+    act(() => {
+      useConfigState.setState({userSwitching: true})
+    })
+    setOnline(true)
+    const retry = Array.from(container.querySelectorAll('*')).find(el => el.textContent === 'Retry')
+    act(() => {
+      retry?.dispatchEvent(new MouseEvent('click', {bubbles: true}))
+    })
+    expect(onReload).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      useConfigState.setState({userSwitching: false})
+    })
+    expect(onReload).toHaveBeenCalledTimes(1)
+  })
+
+  test('does not retry while logged out', () => {
+    setOnline(false)
+    const onReload = jest.fn()
+    renderReloadable(onReload)
+    failLoad()
+    act(() => {
+      useConfigState.setState({loggedIn: false})
+    })
+    setOnline(true)
+    expect(onReload).not.toHaveBeenCalled()
   })
 
   test('waits for an account switch to end before retrying', () => {
