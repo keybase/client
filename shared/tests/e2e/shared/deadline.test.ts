@@ -29,7 +29,8 @@ describe('underDeadline', () => {
           await sleep(15)
         }
       })
-    ).rejects.toThrow('the escape: no answer in 0.02s')
+    // either the timer or a step's alive() check can notice the deadline first on a slow machine
+    ).rejects.toThrow(/^the escape: (no answer in|past its) 0.02s/)
     const atDeadline = steps.length
     await sleep(200)
     expect(steps.length).toBe(atDeadline)
