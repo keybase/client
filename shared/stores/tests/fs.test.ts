@@ -150,6 +150,7 @@ test('getUploadIconForTlfType and pathIsActivelyWritingToJournal ignore failed a
   }
   const uploadsWith = (state: T.RPCGen.UploadState) => ({
     endEstimate: undefined,
+    syncingFilePaths: [],
     syncingPaths: new Set<T.FS.Path>(),
     totalSyncingBytes: 0,
     writingToJournal: new Map([[path, state]]),
