@@ -172,6 +172,8 @@ cd shared && ./desktop/extract-electron-shasums.sh <new-version>
 
 This regenerates `shared/desktop/electron-sums.mts` with the correct SHA256 checksums for all platforms.
 
+Then set `chromiumVersion` in `shared/desktop/chromium-version.ts` to the Chromium major the new Electron ships. It drives the renderer's `build.target` and lightningcss targets. `desktop/chromium-version.test.ts` fails in `yarn test:unit` until it matches the installed Electron binary (the build can't read the binary itself: packaging installs with `--ignore-scripts`, which skips the Electron download).
+
 ### 7. Look for new features worth adopting
 
 A bump is also a chance to delete our own code. For every package you bumped, read what changed between the old and new version and decide whether anything in it is worth using here.

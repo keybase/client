@@ -10,6 +10,7 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {defineConfig, type Plugin} from 'vite'
+import {chromiumVersion} from './desktop/chromium-version.ts'
 import {visualCoveragePlugin} from './tests/e2e/visual/coverage/vite-plugin.mts'
 
 const require = createRequire(import.meta.url)
@@ -25,8 +26,6 @@ const ignoredModules = require('./ignored-modules') as Array<string>
 export const devServerPort = 4000
 export const devOrigin = `http://localhost:${devServerPort}`
 const remoteDebugURL = 'http://localhost:8097'
-// Chromium major shipped with our Electron; bump it with electron.
-const chromiumVersion = 152
 
 // Packages in ignored-modules that need a REAL desktop stub (not an empty module),
 // because renderer code imports their exports (e.g. @react-navigation/elements).
@@ -340,7 +339,7 @@ export default defineConfig(({mode}) => {
       target: `chrome${chromiumVersion}`,
       sourcemap: true,
       minify: !isDev,
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           main: path.resolve(rootDir, 'desktop/renderer/main.html'),
           remote: path.resolve(rootDir, 'desktop/remote/remote.html'),
