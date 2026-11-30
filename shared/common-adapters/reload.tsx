@@ -104,61 +104,50 @@ export type Props = {
 const Reloadable = (props: Props) => {
   const {reloadOnMount, onReload, isWaiting, needsReload, readLoad} = props
   const navigation = React.useContext(NavigationContext)
-  // An error screen retries, rather than waiting for the user to press Retry, when it is shown and
-  // when the network comes back while it shows (e.g. a load at boot before DNS was up). A retry owed
-  // waits until nothing is loading (that load may still fail), the screen is focused (screens sharing
-  // a waiting key all show its error), and the network and service are usable. These selectors only
-  // trigger the checks; the checks read the stores.
+  // The network coming back (the OS going from offline to online) while an error shows retries,
+  // rather than leaving the error up until the user presses Retry. A screen hidden when it happened
+  // (covered in a stack, a hidden tab) retries when next shown. A retry owed waits until nothing is
+  // loading (that load may still fail), the screen is focused (screens sharing a waiting key all show
+  // its error), and the network and service are usable. These selectors only trigger the checks.
+  const reconnectCount = useShellState(s => s.reconnectCount)
   const online = useShellState(s => s.networkStatus?.online !== false)
   const serviceReady = useDaemonState(s => s.handshakeState === 'done')
   const loggedIn = useConfigState(s => s.loggedIn)
   const userSwitching = useConfigState(s => s.userSwitching)
-  const retryOwedRef = React.useRef(false)
-  const wasOnlineRef = React.useRef(online)
-  // Reads the stores rather than this render: a screen hidden under Activity does not re-render
-  // while hidden, so when it is shown again its focus runs before it catches up
+  // the last reconnect this screen has answered; one from before it mounted is not owed
+  const handledReconnectsRef = React.useRef(reconnectCount)
+  const handleReconnects = () => {
+    handledReconnectsRef.current = useShellState.getState().reconnectCount
+  }
+  // The checks read the stores rather than this render, which can be behind: a screen that was
+  // hidden or frozen may not have rendered its latest state when its focus runs
   const retryIfOwed = React.useEffectEvent(() => {
+    const shell = useShellState.getState()
     const load = readLoad()
-    if (!retryOwedRef.current || load.isWaiting) {
-      return
-    }
-    if (!load.needsReload) {
-      retryOwedRef.current = false
-      return
-    }
-    const config = useConfigState.getState()
-    const isOnline = useShellState.getState().networkStatus?.online !== false
-    const handshakeDone = useDaemonState.getState().handshakeState === 'done'
-    if (!isOnline || !handshakeDone || !config.loggedIn || config.userSwitching) {
-      return
-    }
-    if (navigation && !navigation.isFocused()) {
-      return
-    }
-    retryOwedRef.current = false
-    onReload(true)
-  })
-  React.useEffect(() => {
-    const wasOnline = wasOnlineRef.current
-    wasOnlineRef.current = online
-    if (online && !wasOnline) {
-      retryOwedRef.current = true
-    }
-    retryIfOwed()
-  }, [online, isWaiting, needsReload, serviceReady, loggedIn, userSwitching])
-  // Shown with the error up: retry instead of this focus's auto reload, never as well as it
-  const retryOnFocus = React.useEffectEvent(() => {
-    // the network as of now: a hidden screen catching up on it is no reconnect
-    wasOnlineRef.current = useShellState.getState().networkStatus?.online !== false
-    if (!readLoad().needsReload) {
+    if (handledReconnectsRef.current === shell.reconnectCount || load.isWaiting) {
       return false
     }
-    retryOwedRef.current = true
-    retryIfOwed()
+    if (!load.needsReload) {
+      handleReconnects()
+      return false
+    }
+    const config = useConfigState.getState()
+    const handshakeDone = useDaemonState.getState().handshakeState === 'done'
+    if (shell.networkStatus?.online === false || !handshakeDone || !config.loggedIn || config.userSwitching) {
+      return false
+    }
+    if (navigation && !navigation.isFocused()) {
+      return false
+    }
+    handleReconnects()
+    onReload(true)
     return true
   })
+  React.useEffect(() => {
+    retryIfOwed()
+  }, [reconnectCount, isWaiting, needsReload, online, serviceReady, loggedIn, userSwitching])
   const onRetry = (isRetry?: boolean) => {
-    retryOwedRef.current = false
+    handleReconnects()
     onReload(isRetry)
   }
   React.useEffect(() => {
@@ -180,11 +169,12 @@ const Reloadable = (props: Props) => {
     }
     autoReloadedNavigations.add(navigation)
     pendingAutoReloadNavigations.delete(navigation)
-    retryOwedRef.current = false
+    handleReconnects()
     onReload()
   })
   const [stableReload] = React.useState(() => () => {
-    if (!retryOnFocus()) {
+    // a retry owed stands for this focus's auto reload, never runs as well as it
+    if (!retryIfOwed()) {
       maybeAutoReload()
     }
   })

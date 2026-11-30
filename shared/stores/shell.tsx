@@ -29,6 +29,9 @@ type Store = T.Immutable<{
   fsCriticalUpdate: boolean
   mobileAppState: 'active' | 'background' | 'inactive' | 'unknown'
   networkStatus?: {online: boolean; type: ConnectionType; isInit?: boolean}
+  // Times the OS network went from offline to online. A screen that was hidden when it happened
+  // (covered in a stack, a hidden tab) compares this with the last one it handled once shown.
+  reconnectCount: number
   notifySound: boolean
   openAtLogin: boolean
   useNativeFrame: boolean
@@ -44,6 +47,7 @@ const initialStore: Store = {
   fsCriticalUpdate: false,
   mobileAppState: 'unknown',
   networkStatus: undefined,
+  reconnectCount: 0,
   notifySound: false,
   openAtLogin: true,
   useNativeFrame: defaultUseNativeFrame,
@@ -168,6 +172,9 @@ export const useShellState = Z.createZustand<State>('shell', (set, get) => {
       const old = get().networkStatus
       if (old?.online === online && old.type === type && old.isInit === isInit) return
       set(s => {
+        if (old?.online === false && online) {
+          s.reconnectCount++
+        }
         if (!s.networkStatus) {
           s.networkStatus = {isInit, online, type}
         } else {

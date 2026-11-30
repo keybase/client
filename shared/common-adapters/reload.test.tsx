@@ -13,6 +13,7 @@ import {useDaemonState} from '@/stores/daemon'
 import {useShellState} from '@/stores/shell'
 import {useWaitingState} from '@/stores/waiting'
 import {testWaitingKey} from '@/test/waiting-key'
+import {installFakeEngine, uninstallFakeEngine} from '@/test/fake-engine'
 import Reloadable from './reload'
 import Text from './text'
 
@@ -22,7 +23,7 @@ const networkError = () => new RPCError('load failed', T.RPCGen.StatusCode.scapi
 
 const setOnline = (online: boolean) => {
   act(() => {
-    useShellState.setState({networkStatus: {online, type: 'notavailable'}})
+    useShellState.getState().dispatch.osNetworkStatusChanged(online, 'notavailable')
   })
 }
 
@@ -52,12 +53,17 @@ const renderReloadable = (onReload: jest.Mock) =>
 
 describe('Reloadable', () => {
   beforeEach(() => {
+    // the service side of osNetworkStatusChanged's reachability nudges
+    const fake = installFakeEngine()
+    fake.answer('keybase.1.reachability.checkReachability', () => ({reachable: 1}))
+    fake.answer('keybase.1.SimpleFS.simpleFSCheckReachability', () => null)
     useDaemonState.setState({handshakeState: 'done'})
     useConfigState.setState({loggedIn: true})
   })
 
   afterEach(() => {
     cleanup()
+    uninstallFakeEngine()
     act(() => {
       useShellState.setState({networkStatus: undefined})
       useConfigState.setState({loggedIn: false, userSwitching: false})
@@ -177,7 +183,7 @@ describe('Reloadable', () => {
     expect(onRootReload).toHaveBeenCalledWith(true)
   })
 
-  test('going back to a screen showing the error retries it, with no reconnect', async () => {
+  test('going back to a screen showing the error does not retry it without a reconnect', async () => {
     const onRootReload = jest.fn()
     const onTopReload = jest.fn()
     setOnline(true)
@@ -196,18 +202,23 @@ describe('Reloadable', () => {
       })
     })
     await rendersUntil(() => navigationRef.isReady())
-    // the covered screen is hidden, so it last rendered before this failed
     failLoad()
-    await renders()
-    expect(onTopReload).not.toHaveBeenCalled()
-    expect(onRootReload).not.toHaveBeenCalled()
-
     act(() => {
       navigationRef.goBack()
     })
-    await rendersUntil(() => onRootReload.mock.calls.length > 0)
-    expect(onRootReload).toHaveBeenCalledTimes(1)
-    expect(onRootReload).toHaveBeenCalledWith(true)
+    await renders()
+    expect(onRootReload).not.toHaveBeenCalled()
+    expect(onTopReload).not.toHaveBeenCalled()
+  })
+
+  test('mounting while the key still holds an old error does not reload', () => {
+    setOnline(false)
+    setOnline(true)
+    failLoad()
+    const onReload = jest.fn()
+    const {container} = renderReloadable(onReload)
+    expect(container.textContent).toContain(errorText)
+    expect(onReload).not.toHaveBeenCalled()
   })
 
   test('on a phone, a visited tab that is not showing retries once it is shown', async () => {
