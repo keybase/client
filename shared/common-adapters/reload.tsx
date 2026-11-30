@@ -11,6 +11,7 @@ import ImageIcon from './image-icon'
 import type {RPCError} from '@/util/errors'
 import {settingsFeedbackTab} from '@/constants/settings'
 import {useConfigState} from '@/stores/config'
+import {useDaemonState} from '@/stores/daemon'
 import {useShellState} from '@/stores/shell'
 import {NavigationContext} from '@react-navigation/core'
 import type * as T from '@/constants/types'
@@ -26,6 +27,28 @@ const Kb = {
 
 const autoReloadedNavigations = new WeakSet<object>()
 const pendingAutoReloadNavigations = new WeakSet<object>()
+
+// Times the OS network went from offline to online. Counted outside any screen, so one that was
+// paused when it happened (covered in a stack, a hidden desktop tab) still sees it once shown.
+let reconnects = 0
+let watchingReconnects = false
+const reconnectListeners = new Set<() => void>()
+const getReconnects = () => reconnects
+const subscribeReconnects = (listener: () => void) => {
+  if (!watchingReconnects) {
+    watchingReconnects = true
+    useShellState.subscribe((s, prev) => {
+      if (s.networkStatus?.online && prev.networkStatus?.online === false) {
+        reconnects++
+        reconnectListeners.forEach(l => l())
+      }
+    })
+  }
+  reconnectListeners.add(listener)
+  return () => {
+    reconnectListeners.delete(listener)
+  }
+}
 
 type ReloadProps = {
   onBack?: () => void
@@ -101,22 +124,37 @@ export type Props = {
 const Reloadable = (props: Props) => {
   const {reloadOnMount, onReload, isWaiting, needsReload} = props
   const navigation = React.useContext(NavigationContext)
-  // A load that failed while offline (e.g. at boot, before DNS is up) retries once the network is
-  // back, rather than leaving the error up until the user presses Retry
-  const online = useShellState(s => s.networkStatus?.online)
-  const wasOnlineRef = React.useRef(online)
-  const retryOnReconnect = React.useEffectEvent(() => {
-    if (needsReload && !isWaiting) {
-      onReload(true)
+  // The network coming back while an error shows (e.g. a load at boot before DNS was up) retries,
+  // rather than leaving the error up until the user presses Retry. The retry waits until nothing is
+  // loading (that load may still fail), the screen is focused (screens sharing a waiting key all
+  // show its error), and the service is usable (not mid-handshake or mid account switch).
+  const reconnectCount = React.useSyncExternalStore(subscribeReconnects, getReconnects)
+  const handledReconnectsRef = React.useRef(reconnectCount)
+  const serviceReady = useDaemonState(s => s.handshakeState === 'done')
+  const userSwitching = useConfigState(s => s.userSwitching)
+  const retryIfPending = React.useEffectEvent(() => {
+    if (handledReconnectsRef.current === reconnectCount || isWaiting) {
+      return false
     }
+    if (!needsReload) {
+      handledReconnectsRef.current = reconnectCount
+      return false
+    }
+    if (!serviceReady || userSwitching || (navigation && !navigation.isFocused())) {
+      return false
+    }
+    handledReconnectsRef.current = reconnectCount
+    // this reload also stands for this focus's auto reload
+    if (navigation) {
+      autoReloadedNavigations.add(navigation)
+      pendingAutoReloadNavigations.delete(navigation)
+    }
+    onReload(true)
+    return true
   })
   React.useEffect(() => {
-    const wasOnline = wasOnlineRef.current
-    wasOnlineRef.current = online
-    if (online && wasOnline === false) {
-      retryOnReconnect()
-    }
-  }, [online])
+    retryIfPending()
+  }, [reconnectCount, isWaiting, needsReload, serviceReady, userSwitching])
   React.useEffect(() => {
     if (!navigation) {
       return
@@ -136,10 +174,14 @@ const Reloadable = (props: Props) => {
     }
     autoReloadedNavigations.add(navigation)
     pendingAutoReloadNavigations.delete(navigation)
+    // this reload also stands for any reconnect retry still owed
+    handledReconnectsRef.current = getReconnects()
     onReload()
   })
   const [stableReload] = React.useState(() => () => {
-    maybeAutoReload()
+    if (!retryIfPending()) {
+      maybeAutoReload()
+    }
   })
   C.Router2.useSafeFocusEffect(stableReload)
   React.useEffect(() => {
