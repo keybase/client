@@ -1157,3 +1157,21 @@ func TestSearchableRemoteConversationNameSubstringCollisions(t *testing.T) {
 	require.Equal(t, "alice,gcalbot#reader",
 		searchableRemoteConversationNameFromStr("alice,gcalbot#reader", "gcalbot"))
 }
+
+func TestGetConvMtimeIgnoresJoinLeave(t *testing.T) {
+	textTime := gregor1.Time(1000)
+	joinTime := gregor1.Time(5000)
+	conv := chat1.Conversation{
+		ReaderInfo: &chat1.ConversationReaderInfo{Mtime: joinTime},
+		MaxMsgSummaries: []chat1.MessageSummary{
+			{MsgID: 1, MessageType: chat1.MessageType_TEXT, Ctime: textTime},
+			{MsgID: 2, MessageType: chat1.MessageType_JOIN, Ctime: joinTime},
+			{MsgID: 3, MessageType: chat1.MessageType_LEAVE, Ctime: joinTime},
+		},
+	}
+	require.Equal(t, textTime, GetConvMtime(types.RemoteConversation{Conv: conv}))
+	require.Equal(t, textTime, GetConvMtimeLocal(chat1.ConversationLocal{
+		ReaderInfo:  *conv.ReaderInfo,
+		MaxMessages: conv.MaxMsgSummaries,
+	}))
+}

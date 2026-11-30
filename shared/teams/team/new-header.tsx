@@ -147,7 +147,7 @@ const HeaderTitle = (props: HeaderTitleProps) => {
         )}
       </Kb.Box2>
       {
-        <Kb.Box2 direction="horizontal" gap="xxtiny" alignSelf="flex-start">
+        <Kb.Box2 direction="horizontal" gap="xxtiny" alignSelf="flex-start" alignItems="center">
           <RoleCrown role={meta.role} fontSize={Kb.Styles.isPhone ? 16 : 10} />
           {!Kb.Styles.isPhone && (
             <>

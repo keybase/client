@@ -967,10 +967,12 @@ func GetConvLastSendTime(rc types.RemoteConversation) gregor1.Time {
 	return conv.ReaderInfo.LastSendTime
 }
 
+// The time of the newest message that can be the inbox snippet, so the time shown
+// next to a snippet is that message's time (JOIN/LEAVE never are).
 func GetConvMtime(rc types.RemoteConversation) (res gregor1.Time) {
 	conv := rc.Conv
 	var summaries []chat1.MessageSummary
-	for _, typ := range chat1.VisibleChatMessageTypes() {
+	for _, typ := range chat1.SnippetChatMessageTypes() {
 		summary, err := conv.GetMaxMessage(typ)
 		if err == nil {
 			summaries = append(summaries, summary)
@@ -1022,8 +1024,9 @@ func PickLatestMessageSummary(conv MessageSummaryContainer, typs []chat1.Message
 	return res, nil
 }
 
+// Same message types as GetConvMtime.
 func GetConvMtimeLocal(conv chat1.ConversationLocal) gregor1.Time {
-	msg, err := PickLatestMessageSummary(conv, chat1.VisibleChatMessageTypes())
+	msg, err := PickLatestMessageSummary(conv, chat1.SnippetChatMessageTypes())
 	if err != nil {
 		return conv.ReaderInfo.Mtime
 	}

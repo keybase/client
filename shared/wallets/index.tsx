@@ -59,6 +59,7 @@ const Row = (p: {account: Account}) => {
           direction="horizontal"
           alignItems="center"
           gap={isMobile ? undefined : 'tiny'}
+          fullWidth={true}
           style={styles.idContainer}
         >
           <Kb.Text type="Body" title={accountID} lineClamp={1} style={styles.accountID}>
@@ -186,8 +187,6 @@ const useStyles = Kb.Styles.createStyleHook(
         },
       }),
       idContainer: {
-        alignSelf: 'flex-start',
-        flexGrow: 1,
         maxWidth: isMobile ? undefined : 400,
       },
       idCopy: {height: 40},

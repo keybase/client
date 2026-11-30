@@ -52,6 +52,7 @@ type ChannelInputProps = {
 }
 
 const ChannelInputDesktop = (props: ChannelInputProps) => {
+  const styles = useStyles()
   const {disableGeneral, disabledChannels, onAdd, selected, teamID} = props
   const [filter, setFilter] = React.useState('')
 
@@ -90,6 +91,7 @@ const ChannelInputDesktop = (props: ChannelInputProps) => {
         onChange={setFilter}
         size={isMobile ? 'full-width' : 'small'}
         onKeyDown={onKeyDown}
+        style={styles.searchFilter}
         value={filter}
         valueControlled={true}
       />
@@ -179,4 +181,5 @@ const useStyles = Kb.Styles.createStyleHook(theme => ({
   pillContainer: {
     flexWrap: 'wrap',
   },
+  searchFilter: {width: '100%'},
 }))
