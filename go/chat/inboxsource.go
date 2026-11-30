@@ -816,11 +816,7 @@ func (s *HybridInboxSource) ApplyLocalChatState(ctx context.Context, infos []key
 			continue
 		}
 		convIDStr := obr.ConvID.ConvIDStr()
-		if update, ok := localUpdates[convIDStr]; ok {
-			if ctime.After(update.Mtime) {
-				localUpdates[convIDStr] = update
-			}
-		} else {
+		if update, ok := localUpdates[convIDStr]; !ok || ctime.After(update.Mtime) {
 			localUpdates[convIDStr] = chat1.LocalMtimeUpdate{
 				ConvID: obr.ConvID,
 				Mtime:  ctime,

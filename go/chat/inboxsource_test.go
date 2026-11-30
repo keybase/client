@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/keybase/client/go/chat/storage"
 	"github.com/keybase/client/go/chat/types"
@@ -12,6 +13,7 @@ import (
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
+	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -358,4 +360,47 @@ func TestChatConversationDeleted(t *testing.T) {
 			})
 		require.NoError(t, err)
 	})
+}
+
+// Several failed sends in one conversation: the conversation's local mtime is the newest one.
+func TestApplyLocalChatStateNewestFailedSendMtime(t *testing.T) {
+	ctx, world, ri, _, sender, _ := setupTest(t, 1)
+	defer world.Cleanup()
+
+	u := world.GetUsers()[0]
+	uid := u.User.GetUID().ToBytes()
+	tc := world.Tcs[u.Username]
+	conv := newBlankConv(ctx, t, tc, uid, ri, sender, u.Username)
+
+	outbox := storage.NewOutbox(tc.Context(), uid)
+	outbox.SetClock(world.Fc)
+	var ctimes []gregor1.Time
+	for i := range 2 {
+		obr, err := outbox.PushMessage(ctx, conv.GetConvID(), chat1.MessagePlaintext{
+			ClientHeader: chat1.MessageClientHeader{
+				Conv:        conv.Metadata.IdTriple,
+				Sender:      uid,
+				TlfName:     u.Username,
+				MessageType: chat1.MessageType_TEXT,
+			},
+			MessageBody: chat1.NewMessageBodyWithText(chat1.MessageText{Body: fmt.Sprintf("hi %d", i)}),
+		}, nil, nil, nil, keybase1.TLFIdentifyBehavior_CHAT_CLI)
+		require.NoError(t, err)
+		_, merr := outbox.MarkAsError(ctx, obr, chat1.OutboxStateError{
+			Message: "failed",
+			Typ:     chat1.OutboxErrorType_MISC,
+		})
+		require.NoError(t, merr)
+		ctimes = append(ctimes, obr.Ctime)
+		world.Fc.Advance(time.Hour)
+	}
+	require.True(t, ctimes[1].After(ctimes[0]))
+
+	tc.ChatG.InboxSource.ApplyLocalChatState(ctx, nil)
+
+	ib, err := tc.ChatG.InboxSource.ReadUnverified(ctx, uid, types.InboxSourceDataSourceLocalOnly,
+		&chat1.GetInboxQuery{ConvIDs: []chat1.ConversationID{conv.GetConvID()}})
+	require.NoError(t, err)
+	require.Len(t, ib.ConvsUnverified, 1)
+	require.Equal(t, ctimes[1], ib.ConvsUnverified[0].LocalMtime)
 }
