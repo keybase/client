@@ -11,6 +11,7 @@ import ImageIcon from './image-icon'
 import type {RPCError} from '@/util/errors'
 import {settingsFeedbackTab} from '@/constants/settings'
 import {useConfigState} from '@/stores/config'
+import {useShellState} from '@/stores/shell'
 import {NavigationContext} from '@react-navigation/core'
 import type * as T from '@/constants/types'
 
@@ -98,8 +99,24 @@ export type Props = {
 }
 
 const Reloadable = (props: Props) => {
-  const {reloadOnMount, onReload, isWaiting} = props
+  const {reloadOnMount, onReload, isWaiting, needsReload} = props
   const navigation = React.useContext(NavigationContext)
+  // A load that failed while offline (e.g. at boot, before DNS is up) retries once the network is
+  // back, rather than leaving the error up until the user presses Retry
+  const online = useShellState(s => s.networkStatus?.online)
+  const wasOnlineRef = React.useRef(online)
+  const retryOnReconnect = React.useEffectEvent(() => {
+    if (needsReload && !isWaiting) {
+      onReload(true)
+    }
+  })
+  React.useEffect(() => {
+    const wasOnline = wasOnlineRef.current
+    wasOnlineRef.current = online
+    if (online && wasOnline === false) {
+      retryOnReconnect()
+    }
+  }, [online])
   React.useEffect(() => {
     if (!navigation) {
       return
@@ -131,7 +148,7 @@ const Reloadable = (props: Props) => {
     }
     maybeAutoReload()
   }, [isWaiting, navigation])
-  if (!props.needsReload) {
+  if (!needsReload) {
     return <>{props.children}</>
   }
   return (
