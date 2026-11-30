@@ -1,8 +1,9 @@
-// ParamValue includes `string`, so typescript-eslint >= 8.74 reports every `sub` key as String.prototype.sub.
-// Drop this once typescript-eslint/typescript-eslint#13134 is fixed in the release we install.
-/* eslint-disable @typescript-eslint/no-deprecated */
 import * as T from '../shared/test-ids.ts'
 import type {ParamRef, ParamValue, SetupStep, TourEntry} from './tour-types.ts'
+
+// Typed as ParamRef, not the ParamValue union: a `sub` key checked against the union's `string` member
+// is reported as the deprecated String.prototype.sub (typescript-eslint/typescript-eslint#13134).
+const privateFile = (sub: string): ParamRef => ({ref: 'privateFolder', sub})
 
 // Tab names are the values in constants/tabs.tsx. Desktop shows eight tabs; phone shows people,
 // chat, files, teams and settings.
@@ -628,7 +629,7 @@ export const tour: ReadonlyArray<TourEntry> = [
   },
   {
     id: 'files/missing',
-    nav: {append: {name: 'fsBrowse', params: {path: {ref: 'privateFolder', sub: 'visual-gate-missing'}}}, tab: 'tabs.fsTab'},
+    nav: {append: {name: 'fsBrowse', params: {path: privateFile('visual-gate-missing')}}, tab: 'tabs.fsTab'},
     platforms: ['desktop', 'phone'],
     ready: T.FILES_OOPS,
     seal: ['kbfsPrivate'],
@@ -650,7 +651,7 @@ export const tour: ReadonlyArray<TourEntry> = [
   },
   {
     id: 'files/text',
-    nav: {append: {name: 'fsBrowse', params: {path: {ref: 'privateFolder', sub: 'test.txt'}}}, tab: 'tabs.fsTab'},
+    nav: {append: {name: 'fsBrowse', params: {path: privateFile('test.txt')}}, tab: 'tabs.fsTab'},
     platforms: ['desktop', 'phone'],
     ready: T.FILES_TEXT_PREVIEW,
     seal: ['kbfsPrivate'],
@@ -953,7 +954,7 @@ export const tour: ReadonlyArray<TourEntry> = [
   ...modal('chat-install-bot-pick', 'chatInstallBotPick', {botUsername: TEAM_BOT}, {phone: true, seal: ['teams', 'inbox']}),
   // the destination picker only; the message it would forward is never shown
   ...modal('chat-forward', 'chatForwardMsgPick', {conversationIDKey: short, messageID: 1}, {phone: true, seal: ['teams', 'inbox']}),
-  ...modal('chat-send-to-chat', 'chatSendToChat', {sendPaths: [{ref: 'privateFolder', sub: 'test.txt'}]}, {
+  ...modal('chat-send-to-chat', 'chatSendToChat', {sendPaths: [privateFile('test.txt')]}, {
     phone: true,
     seal: ['teams', 'inbox'],
   }),
@@ -992,18 +993,18 @@ export const tour: ReadonlyArray<TourEntry> = [
     phone: true,
     ready: T.CRYPTO_OUTPUT,
   }),
-  ...modal('fs-confirm-delete', 'confirmDelete', {mode: 'screen', path: {ref: 'privateFolder', sub: 'test.txt'}}, {phone: true}),
+  ...modal('fs-confirm-delete', 'confirmDelete', {mode: 'screen', path: privateFile('test.txt')}, {phone: true}),
   ...modal(
     'fs-destination-picker',
     'destinationPicker',
-    {parentPath: {ref: 'privateFolder'}, source: {path: {ref: 'privateFolder', sub: 'test.txt'}, type: 'move-or-copy'}},
+    {parentPath: {ref: 'privateFolder'}, source: {path: privateFile('test.txt'), type: 'move-or-copy'}},
     {phone: true, seal: ['kbfsPrivate']}
   ),
   // its new folder row, named but not made: the folder exists only once its Create is pressed
   ...modal(
     'fs-destination-picker-new-folder',
     'destinationPicker',
-    {parentPath: {ref: 'privateFolder'}, source: {path: {ref: 'privateFolder', sub: 'test.txt'}, type: 'move-or-copy'}},
+    {parentPath: {ref: 'privateFolder'}, source: {path: privateFile('test.txt'), type: 'move-or-copy'}},
     {
       phone: true,
       ready: T.FILES_EDITING_ROW,
@@ -1018,7 +1019,7 @@ export const tour: ReadonlyArray<TourEntry> = [
   // passes and no ParamRef supplies) it shows its "content has updated" banner.
   {
     id: 'files/preview',
-    nav: {append: {name: 'fsFilePreview', params: {path: {ref: 'privateFolder', sub: 'test.txt'}}}, tab: 'tabs.fsTab'},
+    nav: {append: {name: 'fsFilePreview', params: {path: privateFile('test.txt')}}, tab: 'tabs.fsTab'},
     platforms: ['desktop', 'phone'],
     ready: T.FILES_TEXT_PREVIEW,
     seal: ['kbfsPrivate'],
