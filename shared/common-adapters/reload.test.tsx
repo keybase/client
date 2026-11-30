@@ -177,6 +177,39 @@ describe('Reloadable', () => {
     expect(onRootReload).toHaveBeenCalledWith(true)
   })
 
+  test('going back to a screen showing the error retries it, with no reconnect', async () => {
+    const onRootReload = jest.fn()
+    const onTopReload = jest.fn()
+    setOnline(true)
+    act(() => {
+      installNavigation({
+        rootState: makeRootState({
+          tab: Tabs.peopleTab,
+          tabStack: [{name: 'peopleRoot'}, {name: 'profile', params: {username: 'testuser'}}],
+        }),
+        screen: r =>
+          r.name === 'peopleRoot' || r.name === 'profile' ? (
+            <Reloadable onReload={r.name === 'peopleRoot' ? onRootReload : onTopReload} waitingKeys={[key]}>
+              <Text type="Body">loaded</Text>
+            </Reloadable>
+          ) : null,
+      })
+    })
+    await rendersUntil(() => navigationRef.isReady())
+    // the covered screen is hidden, so it last rendered before this failed
+    failLoad()
+    await renders()
+    expect(onTopReload).not.toHaveBeenCalled()
+    expect(onRootReload).not.toHaveBeenCalled()
+
+    act(() => {
+      navigationRef.goBack()
+    })
+    await rendersUntil(() => onRootReload.mock.calls.length > 0)
+    expect(onRootReload).toHaveBeenCalledTimes(1)
+    expect(onRootReload).toHaveBeenCalledWith(true)
+  })
+
   test('on a phone, a visited tab that is not showing retries once it is shown', async () => {
     const onPeopleReload = jest.fn()
     const onTeamsReload = jest.fn()

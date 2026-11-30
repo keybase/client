@@ -28,28 +28,6 @@ const Kb = {
 const autoReloadedNavigations = new WeakSet<object>()
 const pendingAutoReloadNavigations = new WeakSet<object>()
 
-// Times the OS network went from offline to online. Counted outside any screen, so one that was
-// paused when it happened (covered in a stack, a hidden desktop tab) still sees it once shown.
-let reconnects = 0
-let watchingReconnects = false
-const reconnectListeners = new Set<() => void>()
-const getReconnects = () => reconnects
-const subscribeReconnects = (listener: () => void) => {
-  if (!watchingReconnects) {
-    watchingReconnects = true
-    useShellState.subscribe((s, prev) => {
-      if (s.networkStatus?.online && prev.networkStatus?.online === false) {
-        reconnects++
-        reconnectListeners.forEach(l => l())
-      }
-    })
-  }
-  reconnectListeners.add(listener)
-  return () => {
-    reconnectListeners.delete(listener)
-  }
-}
-
 type ReloadProps = {
   onBack?: () => void
   onFeedback: () => void
@@ -115,6 +93,8 @@ export type Props = {
   onBack?: () => void
   onFeedback: () => void
   onReload: (isRetry?: boolean) => void
+  // The load state now, from the store, for checks that must not use a stale render
+  readLoad: () => {isWaiting: boolean; needsReload: boolean}
   reason: string
   reloadOnMount?: boolean
   style?: Styles.StylesCrossPlatform
@@ -122,47 +102,63 @@ export type Props = {
 }
 
 const Reloadable = (props: Props) => {
-  const {reloadOnMount, onReload, isWaiting, needsReload} = props
+  const {reloadOnMount, onReload, isWaiting, needsReload, readLoad} = props
   const navigation = React.useContext(NavigationContext)
-  // The network coming back while an error shows (e.g. a load at boot before DNS was up) retries,
-  // rather than leaving the error up until the user presses Retry. The retry waits until nothing is
-  // loading (that load may still fail), the screen is focused (screens sharing a waiting key all
-  // show its error), and the service is usable (not mid-handshake or mid account switch).
-  const reconnectCount = React.useSyncExternalStore(subscribeReconnects, getReconnects)
-  const handledReconnectsRef = React.useRef(reconnectCount)
+  // An error screen retries, rather than waiting for the user to press Retry, when it is shown and
+  // when the network comes back while it shows (e.g. a load at boot before DNS was up). A retry owed
+  // waits until nothing is loading (that load may still fail), the screen is focused (screens sharing
+  // a waiting key all show its error), and the network and service are usable. These selectors only
+  // trigger the checks; the checks read the stores.
   const online = useShellState(s => s.networkStatus?.online !== false)
   const serviceReady = useDaemonState(s => s.handshakeState === 'done')
   const loggedIn = useConfigState(s => s.loggedIn)
   const userSwitching = useConfigState(s => s.userSwitching)
-  const retryIfPending = React.useEffectEvent(() => {
-    if (handledReconnectsRef.current === reconnectCount || isWaiting) {
-      return false
+  const retryOwedRef = React.useRef(false)
+  const wasOnlineRef = React.useRef(online)
+  // Reads the stores rather than this render: a screen hidden under Activity does not re-render
+  // while hidden, so when it is shown again its focus runs before it catches up
+  const retryIfOwed = React.useEffectEvent(() => {
+    const load = readLoad()
+    if (!retryOwedRef.current || load.isWaiting) {
+      return
     }
-    if (!needsReload) {
-      handledReconnectsRef.current = reconnectCount
-      return false
+    if (!load.needsReload) {
+      retryOwedRef.current = false
+      return
     }
-    if (!online || !serviceReady || !loggedIn || userSwitching) {
-      return false
+    const config = useConfigState.getState()
+    const isOnline = useShellState.getState().networkStatus?.online !== false
+    const handshakeDone = useDaemonState.getState().handshakeState === 'done'
+    if (!isOnline || !handshakeDone || !config.loggedIn || config.userSwitching) {
+      return
     }
     if (navigation && !navigation.isFocused()) {
-      return false
+      return
     }
-    handledReconnectsRef.current = reconnectCount
-    // this reload also stands for this focus's auto reload
-    if (navigation && reloadOnMount) {
-      autoReloadedNavigations.add(navigation)
-      pendingAutoReloadNavigations.delete(navigation)
-    }
+    retryOwedRef.current = false
     onReload(true)
-    return true
   })
   React.useEffect(() => {
-    retryIfPending()
-  }, [reconnectCount, isWaiting, needsReload, online, serviceReady, loggedIn, userSwitching])
-  // pressing Retry also stands for any reconnect retry still owed
+    const wasOnline = wasOnlineRef.current
+    wasOnlineRef.current = online
+    if (online && !wasOnline) {
+      retryOwedRef.current = true
+    }
+    retryIfOwed()
+  }, [online, isWaiting, needsReload, serviceReady, loggedIn, userSwitching])
+  // Shown with the error up: retry instead of this focus's auto reload, never as well as it
+  const retryOnFocus = React.useEffectEvent(() => {
+    // the network as of now: a hidden screen catching up on it is no reconnect
+    wasOnlineRef.current = useShellState.getState().networkStatus?.online !== false
+    if (!readLoad().needsReload) {
+      return false
+    }
+    retryOwedRef.current = true
+    retryIfOwed()
+    return true
+  })
   const onRetry = (isRetry?: boolean) => {
-    handledReconnectsRef.current = getReconnects()
+    retryOwedRef.current = false
     onReload(isRetry)
   }
   React.useEffect(() => {
@@ -184,12 +180,11 @@ const Reloadable = (props: Props) => {
     }
     autoReloadedNavigations.add(navigation)
     pendingAutoReloadNavigations.delete(navigation)
-    // this reload also stands for any reconnect retry still owed
-    handledReconnectsRef.current = getReconnects()
+    retryOwedRef.current = false
     onReload()
   })
   const [stableReload] = React.useState(() => () => {
-    if (!retryIfPending()) {
+    if (!retryOnFocus()) {
       maybeAutoReload()
     }
   })
@@ -265,15 +260,20 @@ export type OwnProps = {
   errorFilter?: (rPCError: RPCError) => boolean
 }
 
+// Reloadable only responds to network-related errors
+const reloadError = (error: RPCError | undefined, errorFilter?: (e: RPCError) => boolean) =>
+  error && C.isNetworkErr(error.code) && (!errorFilter || errorFilter(error)) ? error : undefined
+
 const ReloadContainer = (ownProps: OwnProps) => {
-  let error = C.Waiting.useAnyErrors(ownProps.waitingKeys)
-  const isWaiting = C.Waiting.useAnyWaiting(ownProps.waitingKeys)
-
-  // make sure reloadable only responds to network-related errors
-  error = error && C.isNetworkErr(error.code) ? error : undefined
-
-  if (error && ownProps.errorFilter) {
-    error = ownProps.errorFilter(error) ? error : undefined
+  const {errorFilter, waitingKeys} = ownProps
+  const error = reloadError(C.Waiting.useAnyErrors(waitingKeys), errorFilter)
+  const isWaiting = C.Waiting.useAnyWaiting(waitingKeys)
+  const readLoad = () => {
+    const s = C.useWaitingState.getState()
+    return {
+      isWaiting: C.Waiting.anyWaiting(s, waitingKeys),
+      needsReload: !!reloadError(C.Waiting.anyError(s, waitingKeys), errorFilter),
+    }
   }
 
   const _loggedIn = useConfigState(s => s.loggedIn)
@@ -302,6 +302,7 @@ const ReloadContainer = (ownProps: OwnProps) => {
     onBack: ownProps.onBack,
     onFeedback: () => _onFeedback(_loggedIn),
     onReload: ownProps.onReload,
+    readLoad,
     reason: stateProps.reason,
     reloadOnMount: ownProps.reloadOnMount,
     style: ownProps.style,
