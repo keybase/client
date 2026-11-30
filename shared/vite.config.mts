@@ -26,7 +26,7 @@ export const devServerPort = 4000
 export const devOrigin = `http://localhost:${devServerPort}`
 const remoteDebugURL = 'http://localhost:8097'
 // Chromium major shipped with our Electron; bump it with electron.
-const chromiumVersion = 152
+const chromiumVersion = 156
 
 // Packages in ignored-modules that need a REAL desktop stub (not an empty module),
 // because renderer code imports their exports (e.g. @react-navigation/elements).

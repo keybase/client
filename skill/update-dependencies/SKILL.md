@@ -172,6 +172,8 @@ cd shared && ./desktop/extract-electron-shasums.sh <new-version>
 
 This regenerates `shared/desktop/electron-sums.mts` with the correct SHA256 checksums for all platforms.
 
+Then set `chromiumVersion` in `shared/vite.config.mts` to the Chromium major the new Electron ships (the release notes' "Updated Chromium to …" line, or `npm view electron@<ver>`'s release page). It drives the renderer's `build.target` and lightningcss targets; a stale value builds for an older Chrome than we run.
+
 ### 7. Look for new features worth adopting
 
 A bump is also a chance to delete our own code. For every package you bumped, read what changed between the old and new version and decide whether anything in it is worth using here.
