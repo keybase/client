@@ -111,6 +111,7 @@ const Reloadable = (props: Props) => {
   // its error), and the network and service are usable. These selectors only trigger the checks.
   const reconnectCount = useShellState(s => s.reconnectCount)
   const online = useShellState(s => s.networkStatus?.online !== false)
+  const inBackground = useShellState(s => s.mobileAppState === 'background')
   const serviceReady = useDaemonState(s => s.handshakeState === 'done')
   const loggedIn = useConfigState(s => s.loggedIn)
   const userSwitching = useConfigState(s => s.userSwitching)
@@ -133,19 +134,27 @@ const Reloadable = (props: Props) => {
     }
     const config = useConfigState.getState()
     const handshakeDone = useDaemonState.getState().handshakeState === 'done'
-    if (shell.networkStatus?.online === false || !handshakeDone || !config.loggedIn || config.userSwitching) {
+    if (shell.networkStatus?.online === false || shell.mobileAppState === 'background') {
+      return false
+    }
+    if (!handshakeDone || !config.loggedIn || config.userSwitching) {
       return false
     }
     if (navigation && !navigation.isFocused()) {
       return false
     }
     handleReconnects()
+    // stands for this focus's auto reload, whether the focus or a store change got here first
+    if (navigation && reloadOnMount) {
+      autoReloadedNavigations.add(navigation)
+      pendingAutoReloadNavigations.delete(navigation)
+    }
     onReload(true)
     return true
   })
   React.useEffect(() => {
     retryIfOwed()
-  }, [reconnectCount, isWaiting, needsReload, online, serviceReady, loggedIn, userSwitching])
+  }, [reconnectCount, isWaiting, needsReload, online, inBackground, serviceReady, loggedIn, userSwitching])
   const onRetry = (isRetry?: boolean) => {
     handleReconnects()
     onReload(isRetry)
@@ -173,7 +182,7 @@ const Reloadable = (props: Props) => {
     onReload()
   })
   const [stableReload] = React.useState(() => () => {
-    // a retry owed stands for this focus's auto reload, never runs as well as it
+    // a retry owed stands for this focus's auto reload
     if (!retryIfOwed()) {
       maybeAutoReload()
     }

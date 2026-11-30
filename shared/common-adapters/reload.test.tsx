@@ -65,7 +65,7 @@ describe('Reloadable', () => {
     cleanup()
     uninstallFakeEngine()
     act(() => {
-      useShellState.setState({networkStatus: undefined})
+      useShellState.setState({mobileAppState: 'unknown', networkStatus: undefined})
       useConfigState.setState({loggedIn: false, userSwitching: false})
       useDaemonState.setState({handshakeState: 'loading'})
       useWaitingState.getState().dispatch.clear([key])
@@ -302,6 +302,51 @@ describe('Reloadable', () => {
     })
     setOnline(true)
     expect(onReload).not.toHaveBeenCalled()
+  })
+
+  test('waits for a backgrounded app to come back before retrying', () => {
+    setOnline(false)
+    const onReload = jest.fn()
+    renderReloadable(onReload)
+    failLoad()
+    act(() => {
+      useShellState.setState({mobileAppState: 'background'})
+    })
+    setOnline(true)
+    expect(onReload).not.toHaveBeenCalled()
+
+    act(() => {
+      useShellState.setState({mobileAppState: 'active'})
+    })
+    expect(onReload).toHaveBeenCalledTimes(1)
+  })
+
+  test('a covered screen that reloads on focus loads once when shown after a reconnect', async () => {
+    const onRootReload = jest.fn()
+    setOnline(false)
+    act(() => {
+      installNavigation({
+        rootState: makeRootState({
+          tab: Tabs.peopleTab,
+          tabStack: [{name: 'peopleRoot'}, {name: 'profile', params: {username: 'testuser'}}],
+        }),
+        screen: r =>
+          r.name === 'peopleRoot' ? (
+            <Reloadable onReload={onRootReload} reloadOnMount={true} waitingKeys={[key]}>
+              <Text type="Body">loaded</Text>
+            </Reloadable>
+          ) : null,
+      })
+    })
+    await rendersUntil(() => navigationRef.isReady())
+    failLoad()
+    setOnline(true)
+    act(() => {
+      navigationRef.goBack()
+    })
+    await rendersUntil(() => onRootReload.mock.calls.length > 0)
+    await renders()
+    expect(onRootReload).toHaveBeenCalledTimes(1)
   })
 
   test('waits for an account switch to end before retrying', () => {
