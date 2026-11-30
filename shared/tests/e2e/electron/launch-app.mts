@@ -61,7 +61,7 @@ const chatTabVisible = async () => {
   try {
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`, {timeout: 3_000})
     const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes('main.html'))
-    return !!page && (await page.getByTestId(NAV_TAB_CHAT).isVisible({timeout: 2_000}))
+    return !!page && (await page.getByTestId(NAV_TAB_CHAT).isVisible())
   } catch {
     return false
   }

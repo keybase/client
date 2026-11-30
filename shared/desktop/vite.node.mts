@@ -86,7 +86,7 @@ export const makeNodeConfig = (
       minify: !isDev,
       sourcemap: true,
       watch: watch ? {} : null,
-      rollupOptions: {
+      rolldownOptions: {
         external: nodeExternals,
         // Single self-contained CJS bundle per target (electron packaging excludes
         // node_modules and expects one node.bundle.js / preload.bundle.js).

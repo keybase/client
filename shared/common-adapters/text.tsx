@@ -39,6 +39,7 @@ export function Text(p: Props) {
     const lcStyle: React.CSSProperties | undefined =
       p.lineClamp && p.lineClamp > 5
         ? {
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- csstype deprecates it, but -webkit-box line clamping still needs it
             WebkitBoxOrient: 'vertical',
             WebkitLineClamp: p.lineClamp,
             display: '-webkit-box',

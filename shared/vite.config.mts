@@ -340,7 +340,7 @@ export default defineConfig(({mode}) => {
       target: `chrome${chromiumVersion}`,
       sourcemap: true,
       minify: !isDev,
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           main: path.resolve(rootDir, 'desktop/renderer/main.html'),
           remote: path.resolve(rootDir, 'desktop/remote/remote.html'),

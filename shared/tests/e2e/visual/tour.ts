@@ -1,3 +1,6 @@
+// ParamValue includes `string`, so typescript-eslint >= 8.74 reports every `sub` key as String.prototype.sub.
+// Drop this once typescript-eslint/typescript-eslint#13134 is fixed in the release we install.
+/* eslint-disable @typescript-eslint/no-deprecated */
 import * as T from '../shared/test-ids.ts'
 import type {ParamRef, ParamValue, SetupStep, TourEntry} from './tour-types.ts'
 
