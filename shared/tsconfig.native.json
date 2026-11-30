@@ -47,6 +47,7 @@
     "./common-adapters/modal-screen.test.tsx",
     "./common-adapters/avatar/index.test.tsx",
     "./common-adapters/banner.test.tsx",
+    "./common-adapters/reload.test.tsx",
     "./common-adapters/floating-menu/index.test.tsx",
     "./common-adapters/hot-key.test.tsx",
     "./common-adapters/hot-key-overlay.desktop.test.tsx",

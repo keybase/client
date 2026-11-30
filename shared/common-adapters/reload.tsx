@@ -11,6 +11,8 @@ import ImageIcon from './image-icon'
 import type {RPCError} from '@/util/errors'
 import {settingsFeedbackTab} from '@/constants/settings'
 import {useConfigState} from '@/stores/config'
+import {useDaemonState} from '@/stores/daemon'
+import {useShellState} from '@/stores/shell'
 import {NavigationContext} from '@react-navigation/core'
 import type * as T from '@/constants/types'
 
@@ -91,6 +93,8 @@ export type Props = {
   onBack?: () => void
   onFeedback: () => void
   onReload: (isRetry?: boolean) => void
+  // The load state now, from the store, for checks that must not use a stale render
+  readLoad: () => {isWaiting: boolean; needsReload: boolean}
   reason: string
   reloadOnMount?: boolean
   style?: Styles.StylesCrossPlatform
@@ -98,8 +102,63 @@ export type Props = {
 }
 
 const Reloadable = (props: Props) => {
-  const {reloadOnMount, onReload, isWaiting} = props
+  const {reloadOnMount, onReload, isWaiting, needsReload, readLoad} = props
   const navigation = React.useContext(NavigationContext)
+  // The network coming back (the OS going from offline to online) while an error shows retries,
+  // rather than leaving the error up until the user presses Retry. A screen hidden when it happened
+  // (covered in a stack, a hidden tab) retries when next shown. A retry owed waits until nothing is
+  // loading (that load may still fail), the screen is focused (screens sharing a waiting key all show
+  // its error), and the network and service are usable. These selectors only trigger the checks.
+  const reconnectCount = useShellState(s => s.reconnectCount)
+  const online = useShellState(s => s.networkStatus?.online !== false)
+  const inBackground = useShellState(s => s.mobileAppState === 'background')
+  const serviceReady = useDaemonState(s => s.handshakeState === 'done')
+  const loggedIn = useConfigState(s => s.loggedIn)
+  const userSwitching = useConfigState(s => s.userSwitching)
+  // the last reconnect this screen has answered; one from before it mounted is not owed
+  const handledReconnectsRef = React.useRef(reconnectCount)
+  const handleReconnects = () => {
+    handledReconnectsRef.current = useShellState.getState().reconnectCount
+  }
+  // The checks read the stores rather than this render, which can be behind: a screen that was
+  // hidden or frozen may not have rendered its latest state when its focus runs
+  const retryIfOwed = React.useEffectEvent(() => {
+    const shell = useShellState.getState()
+    const load = readLoad()
+    if (handledReconnectsRef.current === shell.reconnectCount || load.isWaiting) {
+      return false
+    }
+    if (!load.needsReload) {
+      handleReconnects()
+      return false
+    }
+    const config = useConfigState.getState()
+    const handshakeDone = useDaemonState.getState().handshakeState === 'done'
+    if (shell.networkStatus?.online === false || shell.mobileAppState === 'background') {
+      return false
+    }
+    if (!handshakeDone || !config.loggedIn || config.userSwitching) {
+      return false
+    }
+    if (navigation && !navigation.isFocused()) {
+      return false
+    }
+    handleReconnects()
+    // stands for this focus's auto reload, whether the focus or a store change got here first
+    if (navigation && reloadOnMount) {
+      autoReloadedNavigations.add(navigation)
+      pendingAutoReloadNavigations.delete(navigation)
+    }
+    onReload(true)
+    return true
+  })
+  React.useEffect(() => {
+    retryIfOwed()
+  }, [reconnectCount, isWaiting, needsReload, online, inBackground, serviceReady, loggedIn, userSwitching])
+  const onRetry = (isRetry?: boolean) => {
+    handleReconnects()
+    onReload(isRetry)
+  }
   React.useEffect(() => {
     if (!navigation) {
       return
@@ -119,10 +178,14 @@ const Reloadable = (props: Props) => {
     }
     autoReloadedNavigations.add(navigation)
     pendingAutoReloadNavigations.delete(navigation)
+    handleReconnects()
     onReload()
   })
   const [stableReload] = React.useState(() => () => {
-    maybeAutoReload()
+    // a retry owed stands for this focus's auto reload
+    if (!retryIfOwed()) {
+      maybeAutoReload()
+    }
   })
   C.Router2.useSafeFocusEffect(stableReload)
   React.useEffect(() => {
@@ -131,14 +194,14 @@ const Reloadable = (props: Props) => {
     }
     maybeAutoReload()
   }, [isWaiting, navigation])
-  if (!props.needsReload) {
+  if (!needsReload) {
     return <>{props.children}</>
   }
   return (
     <Reload
       onBack={props.onBack}
       onFeedback={props.onFeedback}
-      onReload={onReload}
+      onReload={onRetry}
       reason={props.reason}
       style={props.style}
     />
@@ -196,15 +259,20 @@ export type OwnProps = {
   errorFilter?: (rPCError: RPCError) => boolean
 }
 
+// Reloadable only responds to network-related errors
+const reloadError = (error: RPCError | undefined, errorFilter?: (e: RPCError) => boolean) =>
+  error && C.isNetworkErr(error.code) && (!errorFilter || errorFilter(error)) ? error : undefined
+
 const ReloadContainer = (ownProps: OwnProps) => {
-  let error = C.Waiting.useAnyErrors(ownProps.waitingKeys)
-  const isWaiting = C.Waiting.useAnyWaiting(ownProps.waitingKeys)
-
-  // make sure reloadable only responds to network-related errors
-  error = error && C.isNetworkErr(error.code) ? error : undefined
-
-  if (error && ownProps.errorFilter) {
-    error = ownProps.errorFilter(error) ? error : undefined
+  const {errorFilter, waitingKeys} = ownProps
+  const error = reloadError(C.Waiting.useAnyErrors(waitingKeys), errorFilter)
+  const isWaiting = C.Waiting.useAnyWaiting(waitingKeys)
+  const readLoad = () => {
+    const s = C.useWaitingState.getState()
+    return {
+      isWaiting: C.Waiting.anyWaiting(s, waitingKeys),
+      needsReload: !!reloadError(C.Waiting.anyError(s, waitingKeys), errorFilter),
+    }
   }
 
   const _loggedIn = useConfigState(s => s.loggedIn)
@@ -233,6 +301,7 @@ const ReloadContainer = (ownProps: OwnProps) => {
     onBack: ownProps.onBack,
     onFeedback: () => _onFeedback(_loggedIn),
     onReload: ownProps.onReload,
+    readLoad,
     reason: stateProps.reason,
     reloadOnMount: ownProps.reloadOnMount,
     style: ownProps.style,

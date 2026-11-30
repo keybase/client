@@ -116,14 +116,17 @@ export const useWaitingState = Z.createZustand<State>('waiting', set => {
   }
 })
 
-export const useAnyWaiting = (k?: T.Waiting.WaitingKeys) =>
-  useWaitingState(s => !!getKeys(k).some(k => (s.counts.get(k) ?? 0) > 0))
+export const anyWaiting = (s: T.Waiting.State, k?: T.Waiting.WaitingKeys) =>
+  getKeys(k).some(k => (s.counts.get(k) ?? 0) > 0)
 
-export const useAnyErrors = (k: T.Waiting.WaitingKeys) =>
-  useWaitingState(s => {
-    const errorKey = getKeys(k).find(k => s.errors.get(k))
-    return errorKey ? s.errors.get(errorKey) : undefined
-  })
+export const anyError = (s: T.Waiting.State, k: T.Waiting.WaitingKeys) => {
+  const errorKey = getKeys(k).find(k => s.errors.get(k))
+  return errorKey ? s.errors.get(errorKey) : undefined
+}
+
+export const useAnyWaiting = (k?: T.Waiting.WaitingKeys) => useWaitingState(s => anyWaiting(s, k))
+
+export const useAnyErrors = (k: T.Waiting.WaitingKeys) => useWaitingState(s => anyError(s, k))
 
 // A screen clears the error its key shows; the count belongs to whatever is still in flight
 export const useDispatchClearWaiting = () => useWaitingState(s => s.dispatch.clearErrors)
