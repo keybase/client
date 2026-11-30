@@ -172,7 +172,7 @@ cd shared && ./desktop/extract-electron-shasums.sh <new-version>
 
 This regenerates `shared/desktop/electron-sums.mts` with the correct SHA256 checksums for all platforms.
 
-Then set `chromiumVersion` in `shared/vite.config.mts` to the Chromium major the new Electron ships (the release notes' "Updated Chromium to …" line, or `npm view electron@<ver>`'s release page). It drives the renderer's `build.target` and lightningcss targets; a stale value builds for an older Chrome than we run.
+Then set `chromiumVersion` in `shared/desktop/chromium-version.ts` to the Chromium major the new Electron ships. It drives the renderer's `build.target` and lightningcss targets. `desktop/chromium-version.test.ts` fails in `yarn test:unit` until it matches the installed Electron binary (the build can't read the binary itself: packaging installs with `--ignore-scripts`, which skips the Electron download).
 
 ### 7. Look for new features worth adopting
 
