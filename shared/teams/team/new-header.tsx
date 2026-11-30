@@ -146,23 +146,21 @@ const HeaderTitle = (props: HeaderTitleProps) => {
           <Kb.Meta variant="open" style={styles.openMeta} />
         )}
       </Kb.Box2>
-      {
-        <Kb.Box2 direction="horizontal" gap="xxtiny" alignSelf="flex-start" alignItems="center">
-          <RoleCrown role={meta.role} fontSize={Kb.Styles.isPhone ? 16 : 10} />
-          {!Kb.Styles.isPhone && (
-            <>
-              <Kb.Text type="BodySmall">
-                {`You are ${roleDisplay[meta.role] || 'a member of'} this team. `}
+      <Kb.Box2 direction="horizontal" gap="xxtiny" alignSelf="flex-start" alignItems="center">
+        <RoleCrown role={meta.role} fontSize={Kb.Styles.isPhone ? 16 : 10} />
+        {!Kb.Styles.isPhone && (
+          <>
+            <Kb.Text type="BodySmall">
+              {`You are ${roleDisplay[meta.role] || 'a member of'} this team. `}
+            </Kb.Text>
+            {meta.role === 'none' && (
+              <Kb.Text type="BodySmallSecondaryLink" onClick={onAddSelf} style={styles.addSelfLink}>
+                Add yourself
               </Kb.Text>
-              {meta.role === 'none' && (
-                <Kb.Text type="BodySmallSecondaryLink" onClick={onAddSelf} style={styles.addSelfLink}>
-                  Add yourself
-                </Kb.Text>
-              )}
-            </>
-          )}
-        </Kb.Box2>
-      }
+            )}
+          </>
+        )}
+      </Kb.Box2>
     </Kb.Box2>
   )
 

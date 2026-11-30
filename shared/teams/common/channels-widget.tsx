@@ -89,7 +89,7 @@ const ChannelInputDesktop = (props: ChannelInputProps) => {
         placeholderText="Add channels"
         icon="iconfont-search"
         onChange={setFilter}
-        size={isMobile ? 'full-width' : 'small'}
+        size="small"
         onKeyDown={onKeyDown}
         style={styles.searchFilter}
         value={filter}
