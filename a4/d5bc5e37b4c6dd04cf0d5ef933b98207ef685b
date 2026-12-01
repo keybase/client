@@ -1,0 +1,27 @@
+go/updater/keybase/context.go
+  s_ad01b53768edea::t_c1ee261e1cee97 61-64
+go/updater/keybase/report.go
+  s_ad01b53768edea::t_4eea00c5583a8d 19
+  s_ad01b53768edea::t_2b255465d1da8f 41
+  s_ad01b53768edea::t_4e25946bda53b2 58
+go/updater/keybase/keybase_test.go
+  s_ad01b53768edea::t_24202c29ca894d 10,19-42
+  s_ad01b53768edea::t_aaa4c27fc023dc 11
+  s_ad01b53768edea::t_63854979c3a7b1 43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "a4d5bc5e37b4c6dd04cf0d5ef933b98207ef685b",
+  "prompts": {},
+  "sessions": {
+    "s_ad01b53768edea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "093a963a-d089-4444-add7-8fafea2cb9c7",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
