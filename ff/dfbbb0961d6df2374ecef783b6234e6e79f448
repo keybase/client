@@ -1,0 +1,17 @@
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "ffdfbbb0961d6df2374ecef783b6234e6e79f448",
+  "prompts": {},
+  "sessions": {
+    "s_e5d8f2589ae6dc": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "1243ad8a-627b-4a7a-81f8-7cb9e0815e64",
+        "model": "auto-smart"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
