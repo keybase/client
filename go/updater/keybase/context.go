@@ -58,6 +58,10 @@ var defaultEndpoints = endpoints{
 	err:     "https://api-1.core.keybaseapi.com/_/api/1.0/pkg/error.json",
 }
 
+// reportEndpoints is where reports are sent. TestMain replaces it so tests
+// never post to production.
+var reportEndpoints = defaultEndpoints
+
 func newContext(cfg Config, log Log) *context {
 	ctx := context{
 		config: cfg,
