@@ -10,10 +10,10 @@ import {clearModals, navigateAppend} from '@/constants/router'
 import {useConfigState} from '@/stores/config'
 import {useCurrentUserState} from '@/stores/current-user'
 import {useNavigationIntentsState} from '@/stores/navigation-intents'
-import {useRouterState, type NavState} from '@/stores/router'
+import {useRouterState} from '@/stores/router'
 import {resetAllStores} from '@/util/zustand'
 import {navigationRef} from '@/constants/navigator'
-import {installNavigation, makeRootState, renders, type MountedNavigation} from '@/test/navigation'
+import {installNavigation, makeRootState, renders, rendersUntil, type MountedNavigation} from '@/test/navigation'
 import {fakeNativeKb, type FakeNativeKbModule} from '@/test/fake-native-kb'
 
 // The share native holds, as far as these tests are concerned: one at a time, read by id, cleared by
@@ -38,6 +38,18 @@ const opened = () =>
     })
 const rootNames = () => nav.getRootState()?.routes?.map(r => r.name)
 const shareShowing = () => nav.visibleScreen()?.params as {androidShareID?: number} | undefined
+// React renders in time slices, so how many turns this takes depends on the machine: wait for the
+// share's screen, and for its state to reach the router store the opener reads.
+const shareShown = async (id: number) =>
+  rendersUntil(
+    () =>
+      shareShowing()?.androidShareID === id &&
+      !!useRouterState
+        .getState()
+        .navState?.routes?.some(
+          r => r.name === 'incomingShareNew' && (r.params as {androidShareID?: number} | undefined)?.androidShareID === id
+        )
+  )
 
 const hold = (id: number) => {
   mockNative.held = {droppedCount: 0, id, text: `share ${id}`}
@@ -82,7 +94,7 @@ test('a held share opens over the chat tab once logged in with the navigator rea
   expect(opened()).toEqual([])
   ready()
   expect(opened()).toEqual([1])
-  await renders()
+  await rendersUntil(() => NavTree.currentTab(nav.getRootState()) === Tabs.chatTab && shareShowing()?.androidShareID === 1)
   expect(rootNames()).toEqual(['loggedIn', 'incomingShareNew'])
   expect(NavTree.currentTab(nav.getRootState())).toBe(Tabs.chatTab)
   expect(shareShowing()?.androidShareID).toBe(1)
@@ -103,7 +115,7 @@ test('a share resets to the chat tab with the share above it, whatever was pushe
   await renders()
   expect(rootNames()).toEqual(['loggedIn', 'chatConversation'])
   hold(1)
-  await renders()
+  await rendersUntil(() => opened().length > 0)
   expect(opened()).toEqual([1])
   expect(rootNames()).toEqual(['loggedIn', 'incomingShareNew'])
 })
@@ -111,9 +123,9 @@ test('a share resets to the chat tab with the share above it, whatever was pushe
 test('a newer share replaces the screen of the one it supersedes', async () => {
   ready()
   hold(1)
-  await renders()
+  await shareShown(1)
   hold(2)
-  await renders()
+  await shareShown(2)
   expect(rootNames()).toEqual(['loggedIn', 'incomingShareNew'])
   expect(shareShowing()?.androidShareID).toBe(2)
   expect(opened()).toEqual([1, 2])
@@ -142,7 +154,7 @@ test('a tap waiting on a switch to another account does not hold the share up', 
 test('a share is opened once: it is shown while its route is in the state', async () => {
   ready()
   hold(1)
-  await renders()
+  await shareShown(1)
   pushPickers()
   await renders()
   useConfigState.getState().dispatch.setLoggedIn(true)
@@ -156,7 +168,7 @@ test('a share navigated to is not navigated to again before its state is reporte
   hold(1)
   useConfigState.setState(s => ({allowAnimatedEmojis: !s.allowAnimatedEmojis}))
   expect(opened()).toEqual([1])
-  await renders()
+  await shareShown(1)
   useConfigState.setState(s => ({allowAnimatedEmojis: !s.allowAnimatedEmojis}))
   expect(opened()).toEqual([1])
 })
@@ -164,13 +176,13 @@ test('a share navigated to is not navigated to again before its state is reporte
 test('a share screen paused under pushed screens keeps its share; clearModals then finishes it', async () => {
   ready()
   hold(1)
-  await renders()
+  await shareShown(1)
   pushPickers()
   await renders()
   expect(rootNames()).toEqual(['loggedIn', 'incomingShareNew', 'destinationPicker', 'destinationPicker'])
   expect(mockNative.acks).toEqual([])
   clearModals()
-  await renders()
+  await rendersUntil(() => mockNative.acks.length > 0)
   expect(rootNames()).toEqual(['loggedIn'])
   expect(mockNative.acks).toEqual([1])
   expect(readAndroidShare(1)).toBeUndefined()
@@ -183,17 +195,18 @@ test('a share screen paused under pushed screens keeps its share; clearModals th
 test('a reset that drops the share route finishes the share', async () => {
   ready()
   hold(1)
-  await renders()
+  await shareShown(1)
   navigationRef.dispatch(CommonActions.reset({index: 0, routes: [{name: 'loggedIn'}]}))
-  await renders()
+  await rendersUntil(() => mockNative.acks.length > 0)
   expect(mockNative.acks).toEqual([1])
 })
 
 test('a new navigator is not leaving the share: it is opened again there', async () => {
   ready()
   hold(1)
-  await renders()
+  await shareShown(1)
   nav.setRootState(makeRootState())
+  await rendersUntil(() => opened().length > 1)
   await renders()
   expect(mockNative.acks).toEqual([])
   expect(opened()).toEqual([1, 1])
@@ -202,8 +215,8 @@ test('a new navigator is not leaving the share: it is opened again there', async
 test('no state is no navigator: nothing is left or opened again', async () => {
   ready()
   hold(1)
-  await renders()
-  useRouterState.getState().dispatch.setNavState(undefined as unknown as NavState)
+  await shareShown(1)
+  useRouterState.getState().dispatch.setNavState(undefined)
   useConfigState.getState().dispatch.setLoggedIn(true)
   expect(mockNative.acks).toEqual([])
   expect(opened()).toEqual([1])
@@ -212,10 +225,10 @@ test('no state is no navigator: nothing is left or opened again', async () => {
 test('logging out ends a held share: whoever logs in next may not be who it was shared to', async () => {
   ready()
   hold(1)
-  await renders()
+  await shareShown(1)
   useConfigState.getState().dispatch.setLoggedIn(false)
   nav.setLoggedIn(false)
-  await renders()
+  await rendersUntil(() => mockNative.acks.length > 0)
   expect(mockNative.acks).toEqual([1])
 
   ready()
@@ -235,7 +248,7 @@ test('a share made while logged out is not ended by staying logged out, and open
 test('an account switch is not leaving the share: it opens again in the account switched to', async () => {
   ready()
   hold(1)
-  await renders()
+  await shareShown(1)
   useConfigState.setState({userSwitching: true})
   useConfigState.getState().dispatch.setLoggedIn(false)
   nav.setLoggedIn(false)
@@ -246,6 +259,7 @@ test('an account switch is not leaving the share: it opens again in the account 
   ready()
   useConfigState.setState({userSwitching: false})
   nav.setRootState(makeRootState())
+  await rendersUntil(() => opened().length > 1)
   await renders()
   expect(mockNative.acks).toEqual([])
   expect(opened()).toEqual([1, 1])
