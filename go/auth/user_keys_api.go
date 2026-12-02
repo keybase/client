@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	libkb "github.com/keybase/client/go/libkb"
@@ -87,7 +88,7 @@ func (u *userKeyAPI) GetUser(ctx context.Context, uid keybase1.UID) (
 func (u *userKeyAPI) PollForChanges(ctx context.Context) (uids []keybase1.UID, err error) {
 	defer func() {
 		if err != nil {
-			u.log.Error("- poll -> %v", err)
+			u.log.Error("poll failed: %v", err)
 		}
 	}()
 
@@ -111,7 +112,7 @@ func (u *userKeyAPI) PollForChanges(ctx context.Context) (uids []keybase1.UID, e
 		case <-ctx.Done():
 			u.log.Debug("Wait short-circuited due to context cancellation")
 		}
-		return uids, err
+		return uids, fmt.Errorf("pubsub/poll last_sync_stamp=%d: %w", u.lastSyncPoint, err)
 	}
 
 	for _, message := range psb.Messages {
