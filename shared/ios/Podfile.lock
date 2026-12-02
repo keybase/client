@@ -2123,7 +2123,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNGestureHandler (3.5.0):
+  - RNGestureHandler (3.5.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2300,7 +2300,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNWorklets (0.14.0):
+  - RNWorklets (0.14.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2323,10 +2323,10 @@ PODS:
     - ReactCodegen
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
-    - RNWorklets/apple (= 0.14.0)
-    - RNWorklets/common (= 0.14.0)
+    - RNWorklets/apple (= 0.14.1)
+    - RNWorklets/common (= 0.14.1)
     - Yoga
-  - RNWorklets/apple (0.14.0):
+  - RNWorklets/apple (0.14.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2350,7 +2350,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNWorklets/common (0.14.0):
+  - RNWorklets/common (0.14.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2936,10 +2936,10 @@ SPEC CHECKSUMS:
   ReactNativeDependencies: a5164c3ebbe90d992022b5d9cbabbf770a6d7d05
   ReactNavigation: 97806a099123371425d41bf4b66d5c2f052e7001
   RNCPicker: 34dc17d6fb7097c60dc4772f62b163878f36a4b4
-  RNGestureHandler: e11840399a9e42f90b6a69699a5b232bddb417d5
+  RNGestureHandler: 46eae322c68a556212ec61146f2e041e3c735d83
   RNReanimated: 64471e205ecc0f9d37a3666367b41dd49dccb196
   RNScreens: fdca179295dcb421672af2a9e2979a9cebeda720
-  RNWorklets: bd3d2d93e570be07c10ab4dbde5be479cd22d132
+  RNWorklets: dd0817b3e8b77721f41e97de7e24e021b9875d75
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
   SDWebImageAVIFCoder: afe194a084e851f70228e4be35ef651df0fc5c57
   SDWebImageSVGCoder: 15a300a97ec1c8ac958f009c02220ac0402e936c

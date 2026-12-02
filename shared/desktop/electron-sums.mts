@@ -1,10 +1,10 @@
 // Generated with: ./extract-electron-shasums.sh {ver}
 // prettier-ignore
 export const electronChecksums = {
-  'electron-v45.5.0-darwin-arm64.zip': '00d345b061064de7e6e2c02bec7ffa1adb7ef488fe4b673bd8ad3e059a182245',
-  'electron-v45.5.0-darwin-x64.zip': '9ce4b0e25ce95e743b2d8f04ebfbfd76027060ff8b47829de22334fbdbdd4cc4',
-  'electron-v45.5.0-linux-arm64.zip': 'f2bd21b4167dbf0d27968347127afa6703161fdb513b1f3c61da5de9289cac0a',
-  'electron-v45.5.0-linux-x64.zip': '36b44cd0c3d355ee74557bea2353e4539f96e1a09733a52a052bd093134a6142',
-  'electron-v45.5.0-win32-x64.zip': '20155c8b8aa5b1f575f3757bdf21490e0bac2f19a65a26ce9ba99bcf9f2c69bd',
-  'hunspell_dictionaries.zip': '5b7c058d65edb2444c76cedc7f6e09a9507806d585cbe021eb0865459293a285',
+  'electron-v45.6.0-darwin-arm64.zip': '991f1fd0f39a7583f5699db441b706972b9dc8a7bfebf729f0ce1de8e4f49a41',
+  'electron-v45.6.0-darwin-x64.zip': '46449a1acf41cb4e42a6439007051af20217df58c71db7edd502f2f749ddffa4',
+  'electron-v45.6.0-linux-arm64.zip': 'cfd7a0d5a21fd69a52f58447d016006486012634f10d5954772f286a3a68d395',
+  'electron-v45.6.0-linux-x64.zip': 'eff2a0a09060c5ab97420a0bcc00d23c43e704553f13d5d4407a42ffad6ac772',
+  'electron-v45.6.0-win32-x64.zip': 'db3d574a51ccedc5b113002b364a9f5d89def2764dc42f9c3bbcf4fb49759ce9',
+  'hunspell_dictionaries.zip': '1d9721e18148261e462d9585decd0455fd9fed38f9c5b3540f58d50fcdd87f4f',
 }
