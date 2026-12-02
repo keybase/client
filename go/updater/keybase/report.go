@@ -16,7 +16,7 @@ import (
 
 // ReportError notifies the API server of a client updater error
 func (c context) ReportError(err error, update *updater.Update, options updater.UpdateOptions) {
-	if reportErr := c.reportError(err, update, options, defaultEndpoints.err, time.Minute); reportErr != nil {
+	if reportErr := c.reportError(err, update, options, reportEndpoints.err, time.Minute); reportErr != nil {
 		c.log.Warningf("Error notifying about an error: %s", reportErr)
 	}
 }
@@ -38,7 +38,7 @@ func (c context) reportError(err error, update *updater.Update, options updater.
 
 // ReportAction notifies the API server of a client updater action
 func (c context) ReportAction(actionResponse updater.UpdatePromptResponse, update *updater.Update, options updater.UpdateOptions) {
-	if err := c.reportAction(actionResponse, update, options, defaultEndpoints.action, time.Minute); err != nil {
+	if err := c.reportAction(actionResponse, update, options, reportEndpoints.action, time.Minute); err != nil {
 		c.log.Warningf("Error notifying about an action (%s): %s", actionResponse.Action, err)
 	}
 }
@@ -55,7 +55,7 @@ func (c context) reportAction(actionResponse updater.UpdatePromptResponse, updat
 }
 
 func (c context) ReportSuccess(update *updater.Update, options updater.UpdateOptions) {
-	if err := c.reportSuccess(update, options, defaultEndpoints.success, time.Minute); err != nil {
+	if err := c.reportSuccess(update, options, reportEndpoints.success, time.Minute); err != nil {
 		c.log.Warningf("Error notifying about success: %s", err)
 	}
 }
