@@ -1,0 +1,21 @@
+go/auth/user_keys_api.go
+  s_ad01b53768edea::t_b58d4687798090 5
+  s_ad01b53768edea::t_0f0ae6eb371c24 91
+  s_ad01b53768edea::t_4aea44af23e540 115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "757eeaec459093f3e35c6d9ef7c9534e2ebbf554",
+  "prompts": {},
+  "sessions": {
+    "s_ad01b53768edea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "093a963a-d089-4444-add7-8fafea2cb9c7",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
