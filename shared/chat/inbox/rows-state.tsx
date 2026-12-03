@@ -241,14 +241,14 @@ export const useInboxRowSmall = (id: string): InboxRowSmall => {
   )
 }
 
-// The same row useInboxRowSmall computes, read once from the stores, and a subscription to every store
-// it reads (for the menubar widget's proxy, which sends rows to a window whose chat stores are empty)
+// The row useInboxRowSmall computes, without typing, read once from the stores, and a subscription to
+// every store it reads (for the menubar widget's proxy, which sends rows to a window whose chat stores
+// are empty; the widget doesn't show typing, so a typing change doesn't re-send its rows)
 export const subscribeInboxRowSmall = (onChange: () => void) => {
   const unsubs = [
     useInboxMetadataState.subscribe(onChange),
     useInboxLayoutState.subscribe(onChange),
     useInboxBadgeState.subscribe(onChange),
-    useInboxTypingState.subscribe(onChange),
     useCurrentUserState.subscribe(onChange),
   ]
   return () => {
@@ -265,7 +265,7 @@ export const getInboxRowSmall = (id: T.Chat.ConversationIDKey): InboxRowSmall =>
     participants.get(id),
     getSmallLayoutRow(useInboxLayoutState.getState(), id),
     useInboxBadgeState.getState().counts.get(id),
-    useInboxTypingState.getState().typing.get(id)
+    undefined
   )
 }
 

@@ -9,6 +9,7 @@ import {useConfigState} from '@/stores/config'
 import {useDarkModeState} from '@/stores/darkmode'
 import {metasReceived, participantInfoReceived} from '@/chat/inbox/metadata'
 import {syncInboxBadgeState} from '@/chat/inbox/badge-state'
+import {updateInboxTyping} from '@/chat/inbox/typing-state'
 import {useInboxLayoutState} from '@/chat/inbox/layout-state'
 import {getInboxRowSmall} from '@/chat/inbox/rows-state'
 import {SmallTeamRow} from '@/chat/inbox/row/small-team/row'
@@ -35,6 +36,12 @@ afterEach(() => {
 
 const loadStores = () => {
   act(() => {
+    updateInboxTyping([
+      {
+        convID: T.Chat.keyToConversationID(smallID),
+        typers: [{deviceID: 'device-id', uid: 'uid', username: 'testuser-mac'}],
+      },
+    ] as ReadonlyArray<T.RPCChat.ConvTypingUpdate>)
     syncInboxBadgeState({
       conversations: [{badgeCount: 1, convID: T.Chat.keyToConversationID(smallID), unreadMessages: 1}],
     } as unknown as T.RPCGen.BadgeState)
@@ -104,7 +111,13 @@ test("the widget's rows are the inbox's small rows; a big team channel keeps its
     // a team row draws no participants, so none are sent
     {channelname: 'random', conversationIDKey: bigID, isPinned: false, row: {...bigRow, participants: []}},
   ])
-  expect(smallRow).toMatchObject({hasBadge: true, hasUnread: true, participants: ['testuser-mac', 'testuser-two']})
+  // the widget doesn't show typing
+  expect(smallRow).toMatchObject({
+    hasBadge: true,
+    hasUnread: true,
+    participants: ['testuser-mac', 'testuser-two'],
+    typingSnippet: '',
+  })
   expect(bigRow.teamDisplayName).toBe('bigteam')
   expect(bigRow.participants.length).toBeGreaterThan(0)
 })
