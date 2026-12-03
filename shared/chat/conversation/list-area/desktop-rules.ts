@@ -10,7 +10,7 @@ const rowEdgeTolerancePx = 1
 export type ScrollerLike = {clientHeight: number; scrollHeight: number; scrollTop: number}
 export type RectLike = {height: number; top: number}
 
-// distanceFromEnd as the list reports it (getState), which it works out when asked.
+// A distance from the end, in pixels.
 export const atEnd = (distanceFromEnd: number) => distanceFromEnd <= endTolerancePx
 
 // How far the row sits below the middle of the view.
@@ -30,6 +30,11 @@ export const listMovedItself = (p: {from: number; listScroll: number; maxScroll:
   const toward = Math.min(listScroll, maxScroll)
   return now >= Math.min(from, toward) - ownTolerancePx && now <= Math.max(from, toward) + ownTolerancePx
 }
+
+// Whether the list, moving the scroller itself from offset from to offset now, moved up and away from
+// its end (maxScroll, measured on the scroller).
+export const listLeftEnd = (p: {from: number; maxScroll: number; now: number}) =>
+  p.now < p.from && !atEnd(p.maxScroll - p.now)
 
 // Where a reveal's animated scroll is going: the row's middle to the view's when the row is rendered
 // to measure (offBy), and otherwise the end of the thread on the row's side of the view.

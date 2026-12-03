@@ -72,9 +72,10 @@ export type ScrollEvent =
   // nothing.
   | {type: 'readerAtEnd'}
   // The list moved itself up and away from its end while its own end anchor was meant to hold it
-  // there. The desktop list's anchor lets go when rows are removed during its first scroll to the end
-  // (it takes the browser pulling scrollTop in to the shorter content for the reader scrolling up).
-  // The native list is inverted, and its end does not move when rows go.
+  // there. Only the desktop list reports it: its anchor (LegendList 3.9.2) can let go when rows are
+  // removed during its first scroll to the end, as the full load drops deleted messages the cached
+  // load showed, and leaves the thread short of the end. The native list is inverted, and its end
+  // does not move when rows go.
   | {type: 'listLeftEnd'}
   // The header's size as the list measured it. Only a list whose header comes before its end in
   // scroll order reports it: the native list is inverted, so its header sits at the far, oldest end
