@@ -198,6 +198,21 @@ export const appLocationPermission = async (device: string): Promise<LocationPer
   })
 }
 
+// Whether keybase.ios's screen protector (Settings > Screen protector) is saved on, read from the
+// gui_config.json the service keeps in the app group: it needs no app, Metro or service, and an
+// unreadable config throws instead of reading as off. As constants/platform.tsx
+// getSecureFlagSetting, a missing key (or config) is off on iOS and any value but false is on.
+export const screenProtectorSaved = (udid: string): boolean => {
+  const line = runSync('xcrun', ['simctl', 'get_app_container', udid, BUNDLE_ID, 'groups'], 30_000)
+    .split('\n')
+    .find(l => l.startsWith('group.keybase\t'))
+  if (!line) throw new Error(`${BUNDLE_ID} has no group.keybase container on ${udid}`)
+  const file = path.join(line.slice('group.keybase\t'.length).trim(), 'Library/Application Support/Keybase/gui_config.json')
+  if (!fs.existsSync(file)) return false
+  const ui = (JSON.parse(fs.readFileSync(file, 'utf8')) as {ui?: {screenprotector?: unknown}}).ui
+  return ui?.screenprotector !== undefined && ui.screenprotector !== null && ui.screenprotector !== false
+}
+
 // Where the app's Go log ends now. Taken before the app is launched, so what appPendingOutbox reads
 // is only what the Go log gained after it (the launch replaces ios.log; a rotation moves it aside,
 // and go-log-lib.ts follows the marked file by its inode).

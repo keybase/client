@@ -6,6 +6,7 @@ import {
   locationStartProblem,
   parsePs,
   pushPermissionProblem,
+  screenProtectorProblem,
   themeProblem,
   secretScanDirs,
   strayChildren,
@@ -255,6 +256,11 @@ test('the run refuses a phone whose location was ever asked, naming the reset fo
     /^location is already granted \(background undetermined\) for keybase\.ios on iPhoneTest, /
   )
   expect(locationStartProblem({background: 'denied', foreground: 'undetermined'}, 'iPhoneTest', UDID)).toMatch(/reset location keybase\.ios/)
+})
+
+test('the run refuses an app with the screen protector on, naming the setting', () => {
+  expect(screenProtectorProblem(false, 'iPhoneTest')).toBeUndefined()
+  expect(screenProtectorProblem(true, 'iPhoneTest')).toMatch(/^the screen protector is on in keybase\.ios on iPhoneTest, .*Settings > Screen protector/)
 })
 
 test('the run refuses an app that does not draw the run theme, naming the setting', () => {

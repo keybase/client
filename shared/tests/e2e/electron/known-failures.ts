@@ -7,10 +7,7 @@ import type {KnownList} from '../shared/gate/known.ts'
 //   flows   `<file> › <describe…> › <title>` (file without .test.ts), or the title path alone
 //   render  tour entry id
 export const KNOWN_FAILURES: KnownList = {
-  flows: {
-    'chat-scroll › paging › scrolling up loads older pages without moving the reader, back to the first message':
-      'rows re-measure from estimated height (17-20px drift, also without a page load) — real app behaviour on master; app fix tracked separately',
-  },
+  flows: {},
   render: {},
 }
 

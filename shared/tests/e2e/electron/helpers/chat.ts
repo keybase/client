@@ -423,8 +423,18 @@ export const openSmallTeamWithRetries = async (page: Page, team: string) => {
 // Opens one of the seeded e2e team channels (e2e-scratch unless named). Flows that just need "a
 // conversation" open this one, never the inbox's top row: the smoke account is in conversations
 // that are not the tests' to act on.
+// Picking the conversation already open keeps the reader where an earlier flow left them, which
+// can be far above the end, so new rows never render: that one is left for another first, and the
+// open lands at the end as any switch does.
 export const openE2EChannel = async (page: Page, channel: E2EChannel = E2E_CHANNELS.scratch) => {
-  await openConversationByName(page, e2eAccounts().team, channel)
+  const {team} = e2eAccounts()
+  const header = threadHeaderTitle(page)
+  const title = (await header.count()) ? await header.innerText({timeout: 1_000}) : ''
+  if (title === `${team}#${channel}`) {
+    const other = channel === E2E_CHANNELS.short ? E2E_CHANNELS.scratch : E2E_CHANNELS.short
+    await openConversationByName(page, team, other)
+  }
+  await openConversationByName(page, team, channel)
 }
 
 // Opens the user's conversation with themselves. Its header shows the user's full name when they
