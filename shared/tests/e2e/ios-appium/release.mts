@@ -93,6 +93,7 @@ import {
   readMetroPidfile,
   recordedMetroPgid,
   relaunchApp,
+  screenProtectorSaved,
   startMetro,
   stopMetro,
 } from './launch.mts'
@@ -103,6 +104,7 @@ import {
   IOS_RELEASE_PORTS,
   locationStartProblem,
   pushPermissionProblem,
+  screenProtectorProblem,
   themeProblem,
   secretScanDirs,
   simulatorFromList,
@@ -463,7 +465,8 @@ const main = async () => {
       pushPermissionProblem(await appHasPushPermission(device), device) ??
       locationStartProblem(await appLocationPermission(device), device, id) ??
       pendingOutboxProblem(await appPendingOutbox(goLogMark, launchedAt), device) ??
-      themeProblem(await appDrawsDark(device, dark), theme, device)
+      themeProblem(await appDrawsDark(device, dark), theme, device) ??
+      screenProtectorProblem(screenProtectorSaved(id), device)
     if (problem) {
       console.error(`[ios-release] ${problem}`)
       return {line: problem, ok: false}

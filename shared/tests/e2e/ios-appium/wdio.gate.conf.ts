@@ -30,6 +30,8 @@ import {
 } from '../shared/gate/secret-scan'
 import {harnessSite, timed, timingOn, writeTiming} from '../shared/gate/timing.ts'
 import {iosFlowProject} from './theme'
+import {screenProtectorSaved} from './launch.mts'
+import {screenProtectorProblem} from './release-lib.ts'
 import {approveKeybaseLinks} from './helpers/sim-links.mts'
 import {formFactorMismatch, readFormFactor, restartSimulator, screenshotDisplayOf} from './helpers/form-factor.mts'
 import {appIsSplit, applyPosture, parseAnyPosture, postureFormFactor} from './helpers/split-view.mts'
@@ -61,6 +63,10 @@ let secretWatch: SecretWatch | undefined
 // A run the iOS release started leaves the paper key names and invite links to the release's own
 // scan, which deletes them; a direct run deletes them after its scan.
 const scansOwnRecords = process.env[SCAN_PAPER_KEY_NAMES_VAR] !== '1'
+// Set in onPrepare: whether this run has taken the report directory (past the lock), and why it
+// refused to start. wdio runs onComplete after a refusal too, with exit code 0.
+let ownsReportDir = false
+let refusal: string | undefined
 
 const scanResults = () => {
   const watch = secretWatch
@@ -78,12 +84,37 @@ const writeResults = (exitCode: number) => {
   const attempts = readAttempts()
   const report = buildPwReport(attempts, iosFlowProject(runFormFactor()))
   report.errors.push(...readRunErrors())
+  if (refusal) report.errors.push(`the run refused to start: ${refusal}`)
   // a hook or worker failure leaves no failed attempt behind it
   if (exitCode !== 0 && !attempts.some(a => a.status === 'failed')) {
     report.errors.push(`wdio exited ${exitCode} with no failed test attempt`)
   }
   fs.mkdirSync(iosReportDir(), {recursive: true})
   fs.writeFileSync(path.join(iosReportDir(), 'results.json'), JSON.stringify(report, null, 2))
+}
+
+const prepare = () => {
+  assertNotLocked('iOS e2e')
+  // a results.json never mixes runs
+  fs.rmSync(iosReportDir(), {force: true, recursive: true})
+  ownsReportDir = true
+  secretWatch = watchEnvSecrets()
+  // the flows record the names of the paper keys and the invite links they make, for the scan
+  // (set before any check below can fail, so a run that starts anyway still records them)
+  process.env[SCAN_PAPER_KEY_NAMES_VAR] = '1'
+  process.env[SCAN_INVITE_LINKS_VAR] = '1'
+  approveKeybaseLinks(udid)
+  // with the screen protector on, every screenshot the run takes of the app comes out black
+  const protector = screenProtectorProblem(screenProtectorSaved(udid), device)
+  if (protector) throw new Error(protector)
+  // the run's form factor comes from its posture: WebDriverAgent's launch (in the worker, after
+  // this) folds a Duo, so the worker applies the posture once its session is open
+  const found = readFormFactor(udid)
+  if (found.startsWith('duo-') && !posture) throw new Error('an iPhone Duo run needs KB_IOS_POSTURE (folded, unfolded, split-left or split-right)')
+  // a Split View run starts from a restarted simulator (an earlier split leaves its pair behind)
+  if (posture?.startsWith('split-')) restartSimulator(udid)
+  // the workers start after this, with this env
+  process.env['KB_IOS_FORM_FACTOR'] = posture ? postureFormFactor(posture) : found
 }
 
 export const config: WebdriverIO.Config = {
@@ -100,23 +131,18 @@ export const config: WebdriverIO.Config = {
   mochaOpts: {ui: 'bdd', timeout: 120000, grep: process.env['KB_E2E_RELEASE_ONLY'], retries: 1},
   reporters: ['spec'],
   services: [['appium', {args: {basePath: '/'}}]],
-  onPrepare: () => {
-    assertNotLocked('iOS e2e')
-    // a results.json never mixes runs
-    fs.rmSync(iosReportDir(), {force: true, recursive: true})
-    secretWatch = watchEnvSecrets()
-    approveKeybaseLinks(udid)
-    // the run's form factor comes from its posture: WebDriverAgent's launch (in the worker, after
-    // this) folds a Duo, so the worker applies the posture once its session is open
-    const found = readFormFactor(udid)
-    if (found.startsWith('duo-') && !posture) throw new Error('an iPhone Duo run needs KB_IOS_POSTURE (folded, unfolded, split-left or split-right)')
-    // a Split View run starts from a restarted simulator (an earlier split leaves its pair behind)
-    if (posture?.startsWith('split-')) restartSimulator(udid)
-    // the workers start after this, with this env
-    process.env['KB_IOS_FORM_FACTOR'] = posture ? postureFormFactor(posture) : found
-    // the flows record the names of the paper keys and the invite links they make, for the scan
-    process.env[SCAN_PAPER_KEY_NAMES_VAR] = '1'
-    process.env[SCAN_INVITE_LINKS_VAR] = '1'
+  // wdio logs an error a launcher hook throws and starts the workers anyway, unless it is a
+  // SevereServiceError, so every refusal here goes out as one. The launcher tests for it with
+  // instanceof against webdriverio's ESM build, which a dynamic import loads; this config's static
+  // import gets the CommonJS build's class, which fails that test.
+  onPrepare: async () => {
+    try {
+      prepare()
+    } catch (e) {
+      refusal = message(e)
+      const {SevereServiceError} = await import('webdriverio')
+      throw new SevereServiceError(refusal)
+    }
   },
   // wdio only logs a beforeTest error and runs the test anyway, so nothing here throws: what failed
   // is kept on the attempt's recorder for afterTest to report. The account was checked before this
@@ -224,6 +250,8 @@ export const config: WebdriverIO.Config = {
     return {...requestOptions, body: JSON.stringify({...body, ...shownFind(body['using'], body['value'])})}
   },
   onComplete: (exitCode: number) => {
+    // a run refused at the lock leaves the directory, and the records, to the run that holds it
+    if (!ownsReportDir) return
     try {
       writeResults(exitCode)
     } finally {

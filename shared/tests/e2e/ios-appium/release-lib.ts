@@ -88,6 +88,15 @@ export const themeProblem = (drawsDark: boolean, theme: 'light' | 'dark', device
     : `keybase.ios on ${device} does not draw ${theme} with the simulator in ${theme} appearance; set its theme to ` +
       '"Respect system settings" (Settings > Display), then rerun'
 
+// With the screen protector on, iOS leaves the app's window out of every screenshot WebDriverAgent
+// takes, so each flow's steps come out black while the flows still pass (simctl's screenshots, which
+// the render uses, show it all the same).
+export const screenProtectorProblem = (on: boolean, device: string): string | undefined =>
+  on
+    ? `the screen protector is on in keybase.ios on ${device}, so every flow screenshot would be black; turn it ` +
+      'off once by hand (Settings > Screen protector), then rerun'
+    : undefined
+
 // The run starts with location never asked: the location flow's restore (from locationd's own record)
 // is then a reset, and its first fix is a fresh one.
 export const locationStartProblem = (p: {background: string; foreground: string}, device: string, udid: string): string | undefined =>
