@@ -1,0 +1,23 @@
+go/service/featured_bot.go
+  s_5ddd8f8a58b737::t_db8e339ef92c41 25-26
+  s_5ddd8f8a58b737::t_4de74ff5f70fed 28-30
+  s_5ddd8f8a58b737::t_58ddd58b44285d 27
+protocol/avdl/keybase1/featured_bot.avdl
+  s_5ddd8f8a58b737::t_2ebedfd382916d 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "90c94b8358b4ccb05199537ff1cf2b249827cda0",
+  "prompts": {},
+  "sessions": {
+    "s_5ddd8f8a58b737": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e96f4130-5081-4778-becb-737855923474",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
