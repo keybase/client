@@ -110,10 +110,14 @@ type SearchLocalArg struct {
 	SkipCache bool   `codec:"skipCache" json:"skipCache"`
 }
 
+type FeaturedBotPingArg struct {
+}
+
 type FeaturedBotInterface interface {
 	FeaturedBots(context.Context, FeaturedBotsArg) (FeaturedBotsRes, error)
 	Search(context.Context, SearchArg) (SearchRes, error)
 	SearchLocal(context.Context, SearchLocalArg) (SearchRes, error)
+	FeaturedBotPing(context.Context) (string, error)
 }
 
 func FeaturedBotProtocol(i FeaturedBotInterface) rpc.Protocol {
@@ -165,6 +169,16 @@ func FeaturedBotProtocol(i FeaturedBotInterface) rpc.Protocol {
 					return
 				},
 			},
+			"featuredBotPing": {
+				MakeArg: func() any {
+					var ret [1]FeaturedBotPingArg
+					return &ret
+				},
+				Handler: func(ctx context.Context, args any) (ret any, err error) {
+					ret, err = i.FeaturedBotPing(ctx)
+					return
+				},
+			},
 		},
 	}
 }
@@ -185,5 +199,10 @@ func (c FeaturedBotClient) Search(ctx context.Context, __arg SearchArg) (res Sea
 
 func (c FeaturedBotClient) SearchLocal(ctx context.Context, __arg SearchLocalArg) (res SearchRes, err error) {
 	err = c.Cli.Call(ctx, "keybase.1.featuredBot.searchLocal", []any{__arg}, &res, 0*time.Millisecond)
+	return
+}
+
+func (c FeaturedBotClient) FeaturedBotPing(ctx context.Context) (res string, err error) {
+	err = c.Cli.Call(ctx, "keybase.1.featuredBot.featuredBotPing", []any{FeaturedBotPingArg{}}, &res, 0*time.Millisecond)
 	return
 }

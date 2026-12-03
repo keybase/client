@@ -22,6 +22,12 @@ func NewFeaturedBotHandler(xp rpc.Transporter, g *libkb.GlobalContext) *Featured
 	}
 }
 
+// FeaturedBotPing answers keybase.1.featuredBot.featuredBotPing, the liveness
+// probe peers send to detect dead connections.
+func (h *FeaturedBotHandler) FeaturedBotPing(ctx context.Context) (string, error) {
+	return "pong", nil
+}
+
 func (h *FeaturedBotHandler) FeaturedBots(ctx context.Context, arg keybase1.FeaturedBotsArg) (res keybase1.FeaturedBotsRes, err error) {
 	mctx := libkb.NewMetaContext(ctx, h.G())
 	defer mctx.Trace(fmt.Sprintf("FeaturedBots: %+v", arg), &err)()
