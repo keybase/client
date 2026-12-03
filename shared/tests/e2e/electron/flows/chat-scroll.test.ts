@@ -536,10 +536,12 @@ test.describe('search', () => {
   test('a send while centred on a hit closes search, lands at the sent message, and navigates nowhere else', async ({page}) => {
     await openFresh(page, E2E_CHANNELS.scratch)
     await openThreadSearch(page)
-    // the channel's oldest messages are its seeding pads (e2e-scratch-pad-<n>), far back from its end
-    const hits = await searchFor(page, 'scratch')
+    // the channel's oldest messages are its seeding pads (e2e-scratch-pad-<n>), far back from its end.
+    // Only they hold "pad": "scratch" also finds the scratch anchors, which pile up near the end (each
+    // run can post one and the sweeper keeps them), and the hit list draws only its newest rows.
+    const hits = await searchFor(page, 'pad')
     expect(hits.length, 'hits for the seeding pads').toBeGreaterThan(0)
-    // the oldest hit, at the bottom of the hit list, which scrolls
+    // the oldest hit drawn, at the bottom of the hit list, which scrolls
     await threadSearch(page).getByTestId(T.CHAT_THREAD_SEARCH_HIT).nth(hits.length - 1).scrollIntoViewIfNeeded({timeout: 5_000})
     await selectHit(page, hits.length - 1)
     await expect.poll(async () => (await readThreadGeometry(page))?.distanceFromEnd ?? 0, {timeout: 10_000}).toBeGreaterThan(200)
