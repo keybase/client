@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 import {
+  listLeftEnd,
   listMovedItself,
   offsetFromMiddle,
   pageOffset,
@@ -38,6 +39,19 @@ describe('rowWithinView', () => {
   test('is judged with the scroller moved down by the shift', () => {
     expect(rowWithinView({height: 50, top: 700}, view, 100)).toBe(true)
     expect(rowWithinView({height: 50, top: 150}, view, 100)).toBe(false)
+  })
+})
+
+describe('listLeftEnd', () => {
+  test('moving up and stopping short of the end is leaving it', () => {
+    expect(listLeftEnd({from: 6767, maxScroll: 6215, now: 5396})).toBe(true)
+  })
+  test('moving up onto the end of shorter content is not', () => {
+    expect(listLeftEnd({from: 6874, maxScroll: 6121, now: 6121})).toBe(false)
+    expect(listLeftEnd({from: 6874, maxScroll: 6121, now: 6119})).toBe(false)
+  })
+  test('moving down is not', () => {
+    expect(listLeftEnd({from: 0, maxScroll: 6215, now: 5000})).toBe(false)
   })
 })
 
