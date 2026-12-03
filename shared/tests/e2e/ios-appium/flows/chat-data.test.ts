@@ -28,7 +28,7 @@ import {inboxRowMatches} from '../gate/chat-lib'
 import {isAttemptOver} from '../gate/attempt-binding-lib'
 import {callsSince, currentCallSeq, uiCallsSince, waitForUiCall} from '../gate/recorder'
 import {requireSecondNotBlocked} from '../gate/blocks'
-import {tapBack} from '../gate/screens'
+import {tapBack, waitForScreen} from '../gate/screens'
 import {threadRoute} from '../gate/thread-route.ts'
 import {manualEdge, step} from '../gate/step'
 import {
@@ -160,8 +160,9 @@ describe('chat data', function () {
         return
       }
       check(await tapBack(), 'the DM has no back button')
-      await el(T.CHAT_INBOX_LIST).waitForExist({timeout: 10_000, timeoutMsg: 'back did not return to the inbox'})
-      check((await visibleConversation()) === null, 'a conversation is still the visible screen after back')
+      // the inbox list stays in the tree under the open thread, so it shows nothing about the pop: the
+      // app's own visible screen does, once the pop lands
+      await waitForScreen('chatRoot', 10_000)
       await step('Back in the inbox', {screenshot: false})
     })
   })

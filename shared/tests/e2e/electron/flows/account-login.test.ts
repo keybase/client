@@ -1,7 +1,7 @@
 import type {Page} from '@playwright/test'
 import {loadE2EAccounts, loadE2EEnv, requireSecondPassword, type E2EEnv} from '@/tests/e2e/accounts/env'
 import {CHECK_OR_REPAIR_WORST_MS, checkOrRepairSecondSecret} from '@/tests/e2e/accounts/second-password-lib'
-import {asSecond, RESTORE_WORST_MS, restoreToSmoke} from '@/tests/e2e/electron/helpers/accounts'
+import {asSecond, attachSessionState, RESTORE_WORST_MS, restoreToSmoke} from '@/tests/e2e/electron/helpers/accounts'
 import {appRepairDeps, submitSecret} from '@/tests/e2e/electron/helpers/second-sign-in'
 import {test, expect} from '@/tests/e2e/electron/helpers/fixtures'
 import {navigateToSettings} from '@/tests/e2e/electron/helpers/navigate'
@@ -72,6 +72,7 @@ test('log out and back in with the password', async ({page}, testInfo) => {
       await submitSecret(page, passwordInput(page), password, secondUser)
       await step(page, testInfo, 'signed in as second', {card: true})
     } catch (e) {
+      await attachSessionState(page, testInfo)
       // left signed out (on the login screen or a screen over it), asSecond cannot switch back;
       // smoke signs in from there first
       if (!(await page.locator('.username').first().isVisible())) {

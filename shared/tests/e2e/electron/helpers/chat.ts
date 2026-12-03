@@ -420,11 +420,27 @@ export const openSmallTeamWithRetries = async (page: Page, team: string) => {
   }, {intervals: [2_000], timeout: 60_000})
 }
 
+// Opens `channel` fresh: the thread is switched away from first, so the list mounts and loads anew.
+export const openChannelFresh = async (page: Page, channel: E2EChannel) => {
+  const {team} = e2eAccounts()
+  const away = channel === E2E_CHANNELS.scratch ? E2E_CHANNELS.media : E2E_CHANNELS.scratch
+  await openConversationByName(page, team, away)
+  await openConversationByName(page, team, channel)
+}
+
 // Opens one of the seeded e2e team channels (e2e-scratch unless named). Flows that just need "a
 // conversation" open this one, never the inbox's top row: the smoke account is in conversations
 // that are not the tests' to act on.
+// Picking the conversation already open keeps the reader where an earlier flow left them, which
+// can be far above the end, so new rows never render: that one is left for another first, and the
+// open lands at the end as any switch does.
 export const openE2EChannel = async (page: Page, channel: E2EChannel = E2E_CHANNELS.scratch) => {
-  await openConversationByName(page, e2eAccounts().team, channel)
+  const {team} = e2eAccounts()
+  const header = threadHeaderTitle(page)
+  // a header that is mid-navigation reads as no conversation open
+  const title = (await header.count()) ? await header.first().innerText({timeout: 1_000}).catch(() => '') : ''
+  if (title === `${team}#${channel}`) await openChannelFresh(page, channel)
+  else await openConversationByName(page, team, channel)
 }
 
 // Opens the user's conversation with themselves. Its header shows the user's full name when they

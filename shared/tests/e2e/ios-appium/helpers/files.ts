@@ -332,24 +332,33 @@ export const tapButton = async (label: string, what: string) => {
 
 // Puts `text` in the field `field` and reads it back, so a field that changed what was typed (a
 // capital, a correction) fails before anything is submitted. The field is tapped at its frame's
-// bottom-right corner (a tap takes whether XCUITest reports it visible or not, and puts the caret at
-// the text's end), what it holds deleted and `text` typed, all as key presses: never WDA's setValue or
+// bottom-right corner (a tap takes whether XCUITest reports it visible or not, and usually puts the
+// caret at the text's end), what it holds deleted and `text` typed, all as key presses: never WDA's setValue or
 // clearValue, after which the app's process stays in hardware-keyboard mode and a later focus draws
 // no software keyboard until the app relaunches. A read-back that lost a key (fast key presses into a
 // field that re-renders on its first one drop one now and then) is deleted and typed again, twice at
-// most. Bound: the field 10, the keyboard's hide 5, the tap 1 and its 1s settle, three of (the reads 2, the keys 5) = 38.
+// most. Each retry taps the end of the text again, at the field's frame read then (the keyboard is up
+// by then and can have moved it): the deletes go back from the caret, and a field can move its caret
+// away from the end mid-typing (seen live). Bound: the field 10, three of (the keyboard's hide 5, the
+// frame 1, the tap 1, its settle 1) for the tap and two retries, three of (the reads 2, the keys 5) =
+// 55.
 export const fillField = async (field: () => ChainablePromiseElement, text: string, what: string) => {
   await field().waitForExist({timeout: 10_000})
-  // an iPhone Duo's short screen puts a field below the one before it under the keyboard that field
-  // raised, where a tap lands on the keyboard: it is lowered first (and the field's frame read after)
-  if (readsFrames()) await hideKeyboard()
-  const rect = await frameOf(await field().getElement(), what)
-  await tapFrame({height: 8, width: 8, x: rect.x + rect.width - 12, y: rect.y + rect.height - 12}, what)
-  await browser.pause(1_000)
+  const tapEnd = async () => {
+    // an iPhone Duo's short screen can put the field under a keyboard (the one before it raised, or
+    // its own on a retry), where a tap lands on the keyboard: it is lowered first, and the frame read
+    // after
+    if (readsFrames()) await hideKeyboard()
+    const rect = await frameOf(await field().getElement(), what)
+    await tapFrame({height: 8, width: 8, x: rect.x + rect.width - 12, y: rect.y + rect.height - 12}, what)
+    await browser.pause(1_000)
+  }
+  await tapEnd()
   const placeholder = (await field().getAttribute('placeholderValue')) ?? ''
   for (let i = 0; i < 3; i++) {
     const held = (await field().getAttribute('value')) ?? ''
     if (i && held === text) return
+    if (i) await tapEnd()
     const length = held === placeholder ? 0 : [...held].length
     if (length) await typeIntoFocused(what, '\uE003'.repeat(length))
     await typeIntoFocused(what, text)

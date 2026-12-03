@@ -120,12 +120,15 @@ const rowAndBand = async (find: () => ChainablePromiseElement, height: number) =
 // (rowAndBand) and three drags of 1 = 29.
 export async function clearOfTabBar(find: () => ChainablePromiseElement, what: string): Promise<void> {
   const {height} = await browser.getWindowRect()
-  let stale = false
+  const reads: Array<string> = []
   for (let i = 0; i <= 3; i++) {
     const read = await rowAndBand(find, height)
-    stale = !read
-    if (!read) continue
+    if (!read) {
+      reads.push('no row, or a stale one')
+      continue
+    }
     const dy = dragToClear(read.row, read.top, read.bottom)
+    reads.push(`row y ${read.row.y} h ${read.row.height} in ${read.top}-${read.bottom}: ${dy === undefined ? 'taller than the band' : `drag ${dy}`}`)
     if (dy === 0) return
     if (dy === undefined || i === 3) break
     // A move this short reads as a tap on the row under the finger (live: it opened Advanced), so the
@@ -145,7 +148,7 @@ export async function clearOfTabBar(find: () => ChainablePromiseElement, what: s
       .up()
       .perform()
   }
-  throw new Error(`${what} could not be brought clear of the tab bar${stale ? ' (its last read found no row, or a stale one)' : ''}`)
+  throw new Error(`${what} could not be brought clear of the tab bar (reads: ${reads.join('; ')})`)
 }
 
 // A modal's header Cancel (a native bar item), not a Cancel in the screen's body or footer.
