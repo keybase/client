@@ -15,6 +15,7 @@ import {
 } from './scroll-target'
 import {useHeldLatest, useScrollTarget} from './use-scroll-target'
 import {
+  listLeftEnd,
   listMovedItself,
   offsetFromMiddle as rowOffsetFromMiddle,
   pageOffset,
@@ -99,7 +100,8 @@ export const useDesktopThreadScroll = (p: {
   // Every "is the list at its end?" asks for the list's distanceFromEnd, never its isAtEnd flag. The
   // distance is worked out when asked; the flag is re-read only when the list scrolls or lays out, so
   // it lags both ways: a row or the header growing at the end with nothing scrolling, and a composer
-  // collapse.
+  // collapse. The one exception is listLeftEnd in onScrollerScroll, which measures the scroller as it
+  // moves.
   const distanceFromEnd = React.useCallback(() => listRef.current?.getState().distanceFromEnd, [listRef])
   const isScrolledToEnd = React.useCallback(() => {
     const distance = distanceFromEnd()
@@ -316,7 +318,10 @@ export const useDesktopThreadScroll = (p: {
       const listState = listRef.current?.getState()
       if (!listState) return
       const maxScroll = scroller.scrollHeight - scroller.clientHeight
-      if (listMovedItself({from, listScroll: listState.scroll, maxScroll, now})) return
+      if (listMovedItself({from, listScroll: listState.scroll, maxScroll, now})) {
+        if (anchorsEndRef.current && listLeftEnd({from, maxScroll, now})) dispatch({type: 'listLeftEnd'})
+        return
+      }
       dispatch(own.readerMoved())
     },
     [dispatch, listRef, own, scrollerOf]
