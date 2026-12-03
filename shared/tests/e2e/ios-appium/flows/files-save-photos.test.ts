@@ -84,7 +84,7 @@ describe('save to photos', function () {
   //   open      openFolder of a work folder 365 (the root 56, the type row 31, its tap 1 and screen
   //             11, then two levels of the row 121, its tap 1 and screen 11);  entry  the file's
   //             row 121 (120, one drag 1)
-  //   menu      openRowMenu 52;  item  tapMenuItemOnce 5;  pin  one read 1;  in progress  10s of
+  //   menu      openRowMenu 52;  item  tapMenuItemOnce 6;  pin  one read 1;  in progress  10s of
   //             page sources, overrun by one 11;  gone  waitForSheetGone 6 (5, the bar read 1)
   //   calls     one read 2;  waited for  12 (10, one read 2), 32 (30, one read 2) for the save's end
   //   downloads 10s of asks overrun by one 35
@@ -261,8 +261,8 @@ describe('save to photos', function () {
 
   it("an image in Files saved to Photos from its row's menu, then deleted by its id", async function () {
     // worst case (s): access 1391, work 120, open 365, entry 121, step 2, menu 52, pin 1, calls 2, item
-    // 5, waited for 12, the save's end 32, gone 6, saved 80, step 2, delete 60, ask 25, step 2 = 2278
-    this.timeout(2_308_000)
+    // 6, waited for 12, the save's end 32, gone 6, saved 80, step 2, delete 60, ask 25, step 2 = 2279
+    this.timeout(2_309_000)
     const before = await fullPhotoAccess()
     const {folder, name} = await folderWith(corpusEntry('e2e-c.png').file, 'save')
     await step('The image in the work folder')
@@ -284,9 +284,9 @@ describe('save to photos', function () {
 
   it("a large image's save in Files cancelled from the menu's Close while it downloads saves nothing", async function () {
     // worst case (s): access 1391, large 10, work 120, open 365, entry 121, step 2, downloads 25, menu
-    // 52, pin 1, calls 2, item 5, waited for 12, in progress 11, downloads 25, the sheet 1, item 5,
-    // waited for 12, gone 6, downloads 35, absent 56, calls 2, step 2 = 2261
-    this.timeout(2_291_000)
+    // 52, pin 1, calls 2, item 6, waited for 12, in progress 11, downloads 25, the sheet 1, item 6,
+    // waited for 12, gone 6, downloads 35, absent 56, calls 2, step 2 = 2263
+    this.timeout(2_293_000)
     const before = await fullPhotoAccess()
     const dir = path.join('/tmp/kb-e2e', `media-${e2eRunId()}`)
     localDirs.add(dir)

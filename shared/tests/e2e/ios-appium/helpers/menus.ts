@@ -112,15 +112,16 @@ const sheetItem = async (label: string) => {
 // last items partly below the screen, which tapFrame refuses, and only their middle need be on it.
 // With `settle`, the frame is read until two reads 200ms apart agree: one read while the sheet still
 // slides up put the tap on the item above (live: Save opened Send to chat). A read that finds no frame
-// keeps the last one, and past 0.8s it taps where the last read put it. Bound: the first read 1, the
-// settle 0.8 overrun by one try 1.2 (with `settle`), the tap 1 = 4, or 2 without.
+// agrees with nothing, and past 1.5s it taps where the last good read put it. Bound: the first read 1,
+// the settle 1.5 overrun by one try 1.2 (with `settle`), the tap 1 = 4.7, or 2 without.
 const tapSheetItem = async (item: {e: WebdriverIO.Element; visible: boolean}, settle: boolean) => {
   if (item.visible) return item.e.click()
   let r = await frameOf(item.e, 'a sheet item')
-  const end = Date.now() + 800
+  const end = Date.now() + 1_500
   while (settle && Date.now() < end) {
     await browser.pause(200)
-    const next = (await rectOf(item.e)) ?? r
+    const next = await rectOf(item.e)
+    if (!next) continue
     const settled = next.x === r.x && next.y === r.y && next.width === r.width && next.height === r.height
     r = next
     if (settled) break
@@ -129,7 +130,7 @@ const tapSheetItem = async (item: {e: WebdriverIO.Element; visible: boolean}, se
 }
 
 // Taps the open sheet's item `label` once, for an item whose sheet stays up after it. Bound: the read
-// 1, tapSheetItem 4 = 5.
+// 1, tapSheetItem 4.7 = 5.7.
 export const tapMenuItemOnce = async (label: string) => {
   const item = await sheetItem(label)
   if (!item) throw new Error(`no "${label}" in the menu`)
@@ -154,13 +155,13 @@ export const chooseMenuItem = async (label: string) => {
       await dragSheetUp()
       return undefined
     },
-    {interval: 300, timeout: 9_000}
+    {interval: 300, timeout: 8_000}
   )
   // A tap while the sheet still settles after a drag can do nothing (seen live): the item is tapped
   // again only while the sheet and the item are both still up, so a tap that took is never repeated.
   // Only the first tap waits for the frame to settle: a second comes after 2.5s of the sheet still up.
-  // Bound: the item polled 9, the first tap 4 and 2.5s, then a second tap 2 and 2.5s (or a last 2.5s
-  // for the sheet to go) = 20, the figure chooseMenuItem's callers count.
+  // Bound: the item polled 8, the first tap 4.7 and 2.5s, then a second tap 2 and 2.5s (or a last 2.5s
+  // for the sheet to go) = 19.7, within the 20 chooseMenuItem's callers count.
   for (let tap = 1; ; tap++) {
     const item = await sheetItem(label)
     if (!item) throw new Error(`"${label}" left the menu before it was tapped`)
