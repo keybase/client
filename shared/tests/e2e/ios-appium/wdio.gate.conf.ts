@@ -100,13 +100,14 @@ const prepare = () => {
   ownsReportDir = true
   secretWatch = watchEnvSecrets()
   // the flows record the names of the paper keys and the invite links they make, for the scan
-  // (set before any check below can fail, so a run that starts anyway still records them)
+  // (set before any check below can fail: should wdio start the workers after a refusal all the same,
+  // they still record them)
   process.env[SCAN_PAPER_KEY_NAMES_VAR] = '1'
   process.env[SCAN_INVITE_LINKS_VAR] = '1'
-  approveKeybaseLinks(udid)
   // with the screen protector on, every screenshot the run takes of the app comes out black
   const protector = screenProtectorProblem(screenProtectorSaved(udid), device)
   if (protector) throw new Error(protector)
+  approveKeybaseLinks(udid)
   // the run's form factor comes from its posture: WebDriverAgent's launch (in the worker, after
   // this) folds a Duo, so the worker applies the posture once its session is open
   const found = readFormFactor(udid)
@@ -140,6 +141,13 @@ export const config: WebdriverIO.Config = {
       prepare()
     } catch (e) {
       refusal = message(e)
+      // Refused at the lock: onComplete leaves the directory to the run holding it and scans nothing,
+      // so this run must not start even if the error below fails the launcher's class test. Nothing
+      // has started yet (services prepare after this hook).
+      if (!ownsReportDir) {
+        console.error(`[ios gate] ${refusal}`)
+        process.exit(1)
+      }
       const {SevereServiceError} = await import('webdriverio')
       throw new SevereServiceError(refusal)
     }

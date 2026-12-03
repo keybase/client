@@ -199,7 +199,8 @@ describe('chat location', function () {
   }
 
   // Whether a tap on `testID` took: it left the tree, or the app's route says so. The tree is read
-  // first: an app read straight after the tap lost the tap every time (seen live).
+  // first: an app read straight after the tap lost the tap every time (seen live). A route that cannot
+  // be read says nothing, so `took` gets undefined for it.
   const tapTook = async (testID: string, took: (screen: string | undefined) => boolean) =>
     !(await el(testID).isExisting()) || took(await screenName())
 
@@ -223,7 +224,7 @@ describe('chat location', function () {
     // a tap while the screen still slides up misses; every button closes the screen in its press
     // handler (clearModals, before its send), so it is tapped again only while the button is still
     // there and the app's route is still the location screen: a tap that took is never repeated
-    await clickUntil(async () => el(testID), async () => tapTook(testID, name => name !== 'chatLocationPreview'), `the location screen's ${testID}`)
+    await clickUntil(async () => el(testID), async () => tapTook(testID, name => name !== undefined && name !== 'chatLocationPreview'), `the location screen's ${testID}`)
   }
 
   // Bound: composer 8.

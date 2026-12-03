@@ -249,12 +249,15 @@ describe('crypto roundtrip', function () {
     markArmorShown()
     for (let paste = 1; ; paste++) {
       await pasteIntoCryptoField(tab)
+      // a read that fails is read again
       const whole = await lookFor(
-        async () => ((await fieldLength(T.CRYPTO_TEXT_INPUT)) === text.length ? true : undefined),
+        async () => ((await fieldLength(T.CRYPTO_TEXT_INPUT).catch(() => undefined)) === text.length ? true : undefined),
         {interval: 250, timeout: 5_000}
       )
       if (whole) break
       const length = await fieldLength(T.CRYPTO_TEXT_INPUT)
+      // a paste that landed just after the wait
+      if (length === text.length) break
       if (paste === 2 || length !== 0) {
         throw new Error(`the field holds ${length} characters after the paste, not the message's ${text.length}`)
       }

@@ -879,8 +879,9 @@ export const waitSignedIn = async () =>
 // an XCUITest query while the sheet slides in over a header that was just rebuilt (an account switch,
 // a sign-in) hung the app's main thread in UIKit's accessibility walk of the header for 45s and more
 // (2 of 4 runs of account-switch then account-login). Each tap is followed by a pause before the
-// route read, as an app eval right after a tap can lose the tap. Bound: 20 + the settle 1.5.
-const SWITCHER_SETTLE_MS = 1_500
+// route read, as an app eval right after a tap can lose the tap. Bound: escapeToTabs 30, the chat tab
+// 10, the switcher polled 15 and overrun by one try 3.5 (the wait 0.5, the tap 1, the pause 1, the
+// route read 1), the settle 1.5 = 60, the figure its callers count.
 export const openAccountSwitcher = async () => {
   await escapeToTabs()
   await navigateToChat()
@@ -893,9 +894,9 @@ export const openAccountSwitcher = async () => {
       await browser.pause(1_000)
       return (await switcherOpen()) ? true : undefined
     },
-    {interval: 500, timeout: 20_000}
+    {interval: 500, timeout: 15_000}
   )
-  await browser.pause(SWITCHER_SETTLE_MS)
+  await browser.pause(1_500)
 }
 
 // Switches the app to another account signed in on this device, through the account switcher the
@@ -1032,17 +1033,18 @@ export const hideKeyboard = async () =>
 
 // Long-presses the message showing `text` (at its middle, found afresh each try) to open its menu,
 // a bottom sheet, and waits for the sheet.
-// The hold lands in the middle of the row's part inside the thread list: a row's own middle can be
-// under the header or the composer, where a hold opens nothing. A row with none of itself in the list
-// throws, which the next try reads afresh.
+// The hold lands in the middle of the row's part a reader sees, from the list's top down to the
+// composer's (the composer, and the keyboard below it, sit over the list's bottom): a row's own middle
+// can be under the header or the composer, where a hold opens nothing. A row with none of itself in
+// view throws, which the next try reads afresh.
 export const openMessageMenu = async (text: string) => {
   await openSheetWith(`the menu of the message "${text}"`, async () => {
     const row = await frameOf(await rowElement(text).getElement())
     const list = await frameOf(await browser.$(`~${T.CHAT_MESSAGE_LIST}`).getElement())
     if (!row || !list) throw new Error(`no frame for the row of the message "${text}" or the thread list`)
     const top = Math.max(row.y, list.y)
-    const bottom = Math.min(row.y + row.height, list.y + list.height)
-    if (bottom - top < 10) throw new Error(`the row of the message "${text}" is not inside the thread list on screen`)
+    const bottom = Math.min(row.y + row.height, list.y + list.height, await composerTop())
+    if (bottom - top < 10) throw new Error(`the row of the message "${text}" is not in view above the composer`)
     await holdAt(Math.round(row.x + row.width / 2), Math.round((top + bottom) / 2), 0.8)
   })
 }
