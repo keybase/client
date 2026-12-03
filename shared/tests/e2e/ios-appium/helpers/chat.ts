@@ -46,7 +46,7 @@ import {sourceElements} from '../gate/page-source-lib.ts'
 import {loadE2EAccounts} from '../../accounts/env'
 import {relaunchApp} from '../gate/device.ts'
 import {threadRoute} from '../gate/thread-route.ts'
-import {screenName} from '../gate/screens.ts'
+import {screenName, visibleScreen} from '../gate/screens.ts'
 
 const sleep = async (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -1032,10 +1032,18 @@ export const hideKeyboard = async () =>
 
 // Long-presses the message showing `text` (at its middle, found afresh each try) to open its menu,
 // a bottom sheet, and waits for the sheet.
+// The hold lands in the middle of the row's part inside the thread list: a row's own middle can be
+// under the header or the composer, where a hold opens nothing. A row with none of itself in the list
+// throws, which the next try reads afresh.
 export const openMessageMenu = async (text: string) => {
   await openSheetWith(`the menu of the message "${text}"`, async () => {
-    const {x, y} = await rowCentre(text)
-    await holdAt(x, y, 0.8)
+    const row = await frameOf(await rowElement(text).getElement())
+    const list = await frameOf(await browser.$(`~${T.CHAT_MESSAGE_LIST}`).getElement())
+    if (!row || !list) throw new Error(`no frame for the row of the message "${text}" or the thread list`)
+    const top = Math.max(row.y, list.y)
+    const bottom = Math.min(row.y + row.height, list.y + list.height)
+    if (bottom - top < 10) throw new Error(`the row of the message "${text}" is not inside the thread list on screen`)
+    await holdAt(Math.round(row.x + row.width / 2), Math.round((top + bottom) / 2), 0.8)
   })
 }
 
@@ -1252,7 +1260,14 @@ export const openHeaderMenuItem = async (item: 'Info' | 'Search', opened: () => 
   )
 }
 
-export const openThreadSearch = async () => openHeaderMenuItem('Search', async () => el(T.CHAT_THREAD_SEARCH).isExisting())
+// Open when the tree has the search bar, or else when the thread's route holds its threadSearch param
+// (the app's own state): in a gate run the tree missed the bar for 15s while the screen showed it
+// open. The tree is read first, as an app eval right after a tap can lose the tap.
+export const openThreadSearch = async () =>
+  openHeaderMenuItem(
+    'Search',
+    async () => (await el(T.CHAT_THREAD_SEARCH).isExisting()) || (await visibleScreen())?.params?.['threadSearch'] !== undefined
+  )
 
 const counterText = async () => {
   const counter = browser.$(
