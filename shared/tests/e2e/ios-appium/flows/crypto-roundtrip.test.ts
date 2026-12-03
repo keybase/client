@@ -43,7 +43,7 @@ import {CRYPTO_TABS, type CryptoTab, closeCryptoOutput, cryptoOutputReads, leave
 import {el} from '../helpers/elements'
 import {filesRowNamed, fillHiddenField, tapButton, typeInFilter} from '../helpers/files'
 import {expectScreen} from '../gate/screens'
-import {waitFor} from '../helpers/lifecycle'
+import {lookFor, waitFor} from '../helpers/lifecycle'
 import {check, drawnLabels} from '../helpers/menus'
 import {labelHas, labelParts} from '../gate/page-source-lib'
 import {escapeToTabs} from '../helpers/navigate'
@@ -66,8 +66,8 @@ describe('crypto roundtrip', function () {
   //   crypto    openCrypto 115;  tab  openCryptoTab 29;  leave  leaveCryptoTab 24;  done
   //             closeCryptoOutput 22
   //   type      the marker set 30 (fillHiddenField: the field is inside its box's one element)
-  //   paste     setPasteboard 50, pasteIntoCryptoField 24, its length 6 (5, one read 1), the
-  //             overwrite 50 = 130
+  //   paste     setPasteboard 50, pasteIntoCryptoField 24, its length 6 (5, one read 1), a second
+  //             paste and its length 30, the overwrite 50 = 160
   //   run       seq 2, the tap 1, the call waited for 12, its count 2, the output screen 11 = 28
   //   copy      filler 50, the button 6, the pasteboard polled 10s overrun by one read 40, the
   //             overwrite 50 = 146
@@ -239,18 +239,26 @@ describe('crypto roundtrip', function () {
 
   // Pastes `text` (a saltpack message) into the open operation's field from the pasteboard, as a
   // person does, with the mark on before the field holds it; the field's length is read inside the
-  // app, and the pasteboard is overwritten after. Bound: 130.
+  // app, and the pasteboard is overwritten after. A paste that left the field empty (seen once in a
+  // gate run) is tried once more; one that put anything in is not, so the text is never doubled.
+  // Bound: 160 (paste, above).
   const pasteArmor = async (text: string, tab: CryptoTab) => {
     armorOnPasteboard = true
     await setPasteboard(text)
     armorInField = tab
     markArmorShown()
-    await pasteIntoCryptoField(tab)
-    await waitFor(
-      'the pasted message in the field',
-      async () => ((await fieldLength(T.CRYPTO_TEXT_INPUT)) === text.length ? true : undefined),
-      {interval: 250, timeout: 5_000}
-    )
+    for (let paste = 1; ; paste++) {
+      await pasteIntoCryptoField(tab)
+      const whole = await lookFor(
+        async () => ((await fieldLength(T.CRYPTO_TEXT_INPUT)) === text.length ? true : undefined),
+        {interval: 250, timeout: 5_000}
+      )
+      if (whole) break
+      const length = await fieldLength(T.CRYPTO_TEXT_INPUT)
+      if (paste === 2 || length !== 0) {
+        throw new Error(`the field holds ${length} characters after the paste, not the message's ${text.length}`)
+      }
+    }
     creditSurface('pasteboard')
     await overwritePasteboard()
   }
@@ -355,7 +363,7 @@ describe('crypto roundtrip', function () {
 
   // The phone reads `armor` (a saltpack message) with the operation `tab`: its screen opened, the
   // message pasted, the operation run and its output checked by `expectOutcome`, then closed and left.
-  // Bound: crypto 115, tab 29, step 2, paste 130, run 28, done 22, leave 24, mark 2, step 2 = 354, plus
+  // Bound: crypto 115, tab 29, step 2, paste 160, run 28, done 22, leave 24, mark 2, step 2 = 384, plus
   // expectOutcome's.
   const phoneReads = async (tab: CryptoTab, method: string, armor: string, expectOutcome: () => Promise<void>, stepName: string) => {
     await openCrypto()
@@ -417,8 +425,8 @@ describe('crypto roundtrip', function () {
   // -- the second account's peer makes it, the phone reads it ---------------------------------------
 
   it('the second account’s ciphertext decrypts to the marker, signed by it', async function () {
-    // worst case (s): second 105, phoneReads 354, output 16, signer 6 = 481
-    this.timeout(500_000)
+    // worst case (s): second 105, phoneReads 384, output 16, signer 6 = 511
+    this.timeout(530_000)
     const {smokeUser} = loadE2EAccounts()
     const marker = e2eMarker('crypto-from-second')
     const ciphertext = await madeBy(second, ['encrypt', '-m', marker, smokeUser], 'from-second', 'ENCRYPTED')
@@ -435,8 +443,8 @@ describe('crypto roundtrip', function () {
   })
 
   it('the second account’s signed text verifies to the marker, signed by it', async function () {
-    // worst case (s): second 105, phoneReads 354, output 16, signer 6 = 481
-    this.timeout(500_000)
+    // worst case (s): second 105, phoneReads 384, output 16, signer 6 = 511
+    this.timeout(530_000)
     const marker = e2eMarker('crypto-signed-by-second')
     const signed = await madeBy(second, ['sign', '-m', marker], 'signed-by-second', 'SIGNED')
     await phoneReads(
@@ -456,8 +464,8 @@ describe('crypto roundtrip', function () {
   // Text the second account encrypted for itself alone: no key of the smoke account opens it (the
   // service's decryption-key-not-found cause), which the app words for the reader.
   it('ciphertext for someone else says so', async function () {
-    // worst case (s): second 105, phoneReads 354, banner 17 = 476
-    this.timeout(500_000)
+    // worst case (s): second 105, phoneReads 384, banner 17 = 506
+    this.timeout(530_000)
     const {secondUser} = loadE2EAccounts()
     const marker = e2eMarker('crypto-for-second')
     const ciphertext = await madeBy(second, ['encrypt', '-m', marker, secondUser], 'for-second', 'ENCRYPTED')
@@ -473,8 +481,8 @@ describe('crypto roundtrip', function () {
   // A changed body character fails the stream with no cause the service names, so the app shows its
   // generic message.
   it('tampered ciphertext fails to decrypt', async function () {
-    // worst case (s): host 75, phoneReads 354, banner 17 = 446
-    this.timeout(470_000)
+    // worst case (s): host 75, phoneReads 384, banner 17 = 476
+    this.timeout(500_000)
     const {smokeUser} = loadE2EAccounts()
     const marker = e2eMarker('crypto-tampered')
     const ciphertext = await madeBy(host, ['encrypt', '-m', marker, smokeUser], 'to-tamper', 'ENCRYPTED')

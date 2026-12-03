@@ -6,6 +6,7 @@ import {loadE2EAccounts} from '../../accounts/env'
 import * as T from '../../shared/test-ids'
 import {openAccountSwitcher, typeIntoFocused} from '../helpers/chat'
 import {byText, el, labeled} from '../helpers/elements'
+import {clickUntil} from '../helpers/files'
 import {jsEval, waitFor} from '../helpers/lifecycle'
 import {appAccount, settledAppAccount} from './accounts'
 import {
@@ -18,7 +19,7 @@ import {
   passwordScreenProblem,
   storedSecretIn,
 } from './app-account-lib.ts'
-import {withHarnessRpcs} from './recorder'
+import {currentCallSeq, uiCallCount, withHarnessRpcs} from './recorder'
 import {pressBackToLoginList, tapUntil} from './screens'
 import {emptySecretField, focusSecretField, submitSecret} from './secret-input'
 import {clearSecretOnScreen, markSecretOnScreen} from './secret-screen.ts'
@@ -187,4 +188,21 @@ export const restoreSecondSecret = async (password: string) => {
   )
   await signInWithPassword(secondUser, password)
   await waitStoredSecret(secondUser, true)
+}
+
+// Taps the sign-out screen's "Just sign out" until the tap takes: in a gate run one tap sent nothing
+// (not even the screen's user.canLogout check) and the login screen never came. Took means the login
+// list is up, the link gave way to the screen's spinner, or the check went out; the tree is read
+// before the app is asked, as an app eval right after a tap can lose the tap. Bound: seq 2,
+// clickUntil 10 (each read 1).
+export const justSignOut = async () => {
+  const seq = await currentCallSeq()
+  await clickUntil(
+    async () => byText('Just sign out').getElement(),
+    async () =>
+      (await el(T.LOGIN_USER_LIST).isExisting()) ||
+      !(await byText('Just sign out').isExisting()) ||
+      (await uiCallCount(seq, 'keybase.1.user.canLogout')) > 0,
+    "the sign-out screen's Just sign out"
+  )
 }
