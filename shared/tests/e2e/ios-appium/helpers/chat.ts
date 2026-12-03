@@ -46,6 +46,7 @@ import {sourceElements} from '../gate/page-source-lib.ts'
 import {loadE2EAccounts} from '../../accounts/env'
 import {relaunchApp} from '../gate/device.ts'
 import {threadRoute} from '../gate/thread-route.ts'
+import {screenName} from '../gate/screens.ts'
 
 const sleep = async (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -874,21 +875,27 @@ export const waitSignedIn = async () =>
   )
 
 // Opens the account switcher sheet from the chat tab's avatar.
+// The switcher is seen open by the app's route, and the tree is not read until its sheet has settled:
+// an XCUITest query while the sheet slides in over a header that was just rebuilt (an account switch,
+// a sign-in) hung the app's main thread in UIKit's accessibility walk of the header for 45s and more
+// (2 of 4 runs of account-switch then account-login). Each tap is followed by a pause before the
+// route read, as an app eval right after a tap can lose the tap. Bound: 20 + the settle 1.5.
+const SWITCHER_SETTLE_MS = 1_500
 export const openAccountSwitcher = async () => {
   await escapeToTabs()
   await navigateToChat()
-  const switcherOpen = async () => byText('Log in as another user').isExisting()
+  const switcherOpen = async () => (await screenName()) === 'accountSwitcher'
   await waitFor(
     'the account switcher',
     async () => {
       if (await switcherOpen()) return true
       await el(T.PEOPLE_HEADER_AVATAR).click().catch(() => {})
-      return (await byText('Log in as another user').waitForExist({interval: 150, timeout: 3_000}).catch(() => false))
-        ? true
-        : undefined
+      await browser.pause(1_000)
+      return (await switcherOpen()) ? true : undefined
     },
     {interval: 500, timeout: 20_000}
   )
+  await browser.pause(SWITCHER_SETTLE_MS)
 }
 
 // Switches the app to another account signed in on this device, through the account switcher the

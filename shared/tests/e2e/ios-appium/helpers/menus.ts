@@ -110,14 +110,23 @@ const sheetItem = async (label: string) => {
 // Taps a sheet item: a click when XCUITest reports it visible, else a tap at its frame's middle (a
 // click on an element reported visible=false taps nothing). Not press: the sheet tops out with its
 // last items partly below the screen, which tapFrame refuses, and only their middle need be on it.
+// The frame is read until two reads 200ms apart agree: one read while the sheet still slides up put
+// the tap on the item above (live: Save opened Send to chat). Bound: the reads 2.5, the tap 1.
 const tapSheetItem = async (item: {e: WebdriverIO.Element; visible: boolean}) => {
   if (item.visible) return item.e.click()
-  const r = await frameOf(item.e, 'a sheet item')
+  let r = await frameOf(item.e, 'a sheet item')
+  for (let i = 0; i < 10; i++) {
+    await new Promise<void>(resolve => setTimeout(resolve, 200))
+    const next = await frameOf(item.e, 'a sheet item')
+    const settled = next.x === r.x && next.y === r.y && next.width === r.width && next.height === r.height
+    r = next
+    if (settled) break
+  }
   return tapAt(r.x + r.width / 2, r.y + r.height / 2)
 }
 
 // Taps the open sheet's item `label` once, for an item whose sheet stays up after it. Bound: the read
-// 1, the tap 1.
+// 1, tapSheetItem 3.5.
 export const tapMenuItemOnce = async (label: string) => {
   const item = await sheetItem(label)
   if (!item) throw new Error(`no "${label}" in the menu`)
