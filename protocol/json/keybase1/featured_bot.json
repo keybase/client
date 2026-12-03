@@ -141,6 +141,10 @@
         }
       ],
       "response": "SearchRes"
+    },
+    "featuredBotPing": {
+      "request": [],
+      "response": "string"
     }
   },
   "namespace": "keybase.1"

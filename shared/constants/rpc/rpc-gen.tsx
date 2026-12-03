@@ -3428,6 +3428,7 @@ export const userUserCardRpcPromise = createRpc('keybase.1.user.userCard')
 // 'keybase.1.favorite.favoriteAdd'
 // 'keybase.1.favorite.getFavorites'
 // 'keybase.1.featuredBot.searchLocal'
+// 'keybase.1.featuredBot.featuredBotPing'
 // 'keybase.1.fs.List'
 // 'keybase.1.git.putGitMetadata'
 // 'keybase.1.git.deleteGitMetadata'
