@@ -1,7 +1,10 @@
 // A mirror of the remote menubar windows.
 import * as C from '@/constants'
 import * as FS from '@/constants/fs'
-import {useInboxLayoutState} from '@/chat/inbox/layout-state'
+import {getSmallLayoutRow, useInboxLayoutState} from '@/chat/inbox/layout-state'
+import {useInboxBadgeState} from '@/chat/inbox/badge-state'
+import {useInboxTypingState} from '@/chat/inbox/typing-state'
+import {getInboxRowSmall} from '@/chat/inbox/rows-state'
 import {ensureWidgetMetas, useInboxMetadataState} from '@/chat/inbox/metadata'
 import {useConfigState} from '@/stores/config'
 import * as T from '@/constants/types'
@@ -99,45 +102,15 @@ const toRemoteTlfUpdate = (t: T.FS.TlfUpdate, uploads: T.FS.Uploads): RemoteTlfU
   writer: t.writer,
 })
 
-const toRemoteConversation = (
-  conversationIDKey: T.Chat.ConversationIDKey,
-  meta: T.Chat.ConversationMeta,
-  participants: T.Chat.ParticipantInfo | undefined,
-  badgeState: T.RPCGen.BadgeState | undefined
-): Conversation | undefined => {
-  if (meta.conversationIDKey !== conversationIDKey) {
-    return undefined
-  }
-
-  const badgeInfo = badgeState?.conversations?.find(
-    badgeConversation => T.Chat.conversationIDToKey(badgeConversation.convID) === conversationIDKey
-  )
-  const badge = badgeInfo?.badgeCount ?? 0
-  const unread = badgeInfo?.unreadMessages ?? 0
-
-  return {
-    channelname: meta.channelname,
-    conversationIDKey,
-    snippetDecorated: meta.snippetDecorated,
-    teamType: meta.teamType,
-    timestamp: meta.timestamp,
-    tlfname: meta.tlfname,
-    ...(badge > 0 ? {hasBadge: true as const} : {}),
-    ...(unread > 0 ? {hasUnread: true as const} : {}),
-    ...(participants?.name.length ? {participants: participants.name.slice(0, 3)} : {}),
-  }
-}
+const sameRow = (a: Conversation['row'], b: Conversation['row']) =>
+  C.shallowEqual({...a, participants: undefined}, {...b, participants: undefined}) &&
+  C.shallowEqual(a.participants, b.participants)
 
 const sameConversation = (a: Conversation, b: Conversation) =>
   a.channelname === b.channelname &&
   a.conversationIDKey === b.conversationIDKey &&
-  a.hasBadge === b.hasBadge &&
-  a.hasUnread === b.hasUnread &&
-  C.shallowEqual(a.participants ?? [], b.participants ?? []) &&
-  a.snippetDecorated === b.snippetDecorated &&
-  a.teamType === b.teamType &&
-  a.timestamp === b.timestamp &&
-  a.tlfname === b.tlfname
+  a.isPinned === b.isPinned &&
+  sameRow(a.row, b.row)
 
 const sameConversationList = (a: ReadonlyArray<Conversation>, b: ReadonlyArray<Conversation>) =>
   a.length === b.length && a.every((conversation, index) => sameConversation(conversation, b[index]!))
@@ -150,33 +123,40 @@ const toNavBadges = (navBadgesMap: ReadonlyMap<string, number>) => {
   return navBadges
 }
 
-const getWidgetConversationSnapshot = (
-  widgetList: ReadonlyArray<{convID: T.Chat.ConversationIDKey}> | undefined,
-  badgeState: T.RPCGen.BadgeState | undefined
-) => {
+export const getWidgetConversationSnapshot = (widgetList: ReadonlyArray<{convID: T.Chat.ConversationIDKey}> | undefined) => {
   if (!widgetList?.length) {
     return emptyConversations
   }
 
   const conversations: Array<Conversation> = []
-  const {metas, participants} = useInboxMetadataState.getState()
-  for (const widget of widgetList) {
-    const meta = metas.get(widget.convID)
+  const {metas} = useInboxMetadataState.getState()
+  const layoutState = useInboxLayoutState.getState()
+  for (const {convID} of widgetList) {
+    const meta = metas.get(convID)
     if (!meta) {
       continue
     }
-    const conversation = toRemoteConversation(widget.convID, meta, participants.get(widget.convID), badgeState)
-    if (conversation) {
-      conversations.push(conversation)
-    }
+    const {badgeCount, trustedState, unreadCount, ...row} = getInboxRowSmall(convID)
+    conversations.push({
+      ...(meta.teamType === 'big' ? {channelname: meta.channelname} : {}),
+      conversationIDKey: convID,
+      isPinned: getSmallLayoutRow(layoutState, convID)?.isPinned ?? false,
+      row,
+    })
   }
   return conversations
 }
 
-const useWidgetConversationList = (
-  widgetList: ReadonlyArray<{convID: T.Chat.ConversationIDKey}> | undefined,
-  badgeState: T.RPCGen.BadgeState | undefined
-) => {
+// the stores getInboxRowSmall reads
+const rowStores = [
+  useInboxMetadataState,
+  useInboxLayoutState,
+  useInboxBadgeState,
+  useInboxTypingState,
+  useCurrentUserState,
+] as const
+
+const useWidgetConversationList = (widgetList: ReadonlyArray<{convID: T.Chat.ConversationIDKey}> | undefined) => {
   const snapshotRef = React.useRef(emptyConversations)
 
   const subscribe = React.useCallback(
@@ -184,22 +164,22 @@ const useWidgetConversationList = (
       if (!widgetList?.length) {
         return () => {}
       }
-
-      return useInboxMetadataState.subscribe(() => {
-        onStoreChange()
-      })
+      const unsubs = rowStores.map(store => store.subscribe(onStoreChange))
+      return () => {
+        unsubs.forEach(unsub => unsub())
+      }
     },
     [widgetList]
   )
 
   const getSnapshot = React.useCallback(() => {
-    const nextSnapshot = getWidgetConversationSnapshot(widgetList, badgeState)
+    const nextSnapshot = getWidgetConversationSnapshot(widgetList)
     if (sameConversationList(snapshotRef.current, nextSnapshot)) {
       return snapshotRef.current
     }
     snapshotRef.current = nextSnapshot
     return nextSnapshot
-  }, [badgeState, widgetList])
+  }, [widgetList])
 
   return React.useSyncExternalStore(subscribe, getSnapshot, () => emptyConversations)
 }
@@ -344,10 +324,10 @@ function useMenubarSfmiEnabled(
 
 function useMenubarRemoteProps(): Props {
   const username = useCurrentUserState(s => s.username)
-  const {badgeState, httpSrv, loggedIn, outOfDate, userSwitching, windowShownCount} = useConfigState(
+  const {httpSrv, loggedIn, outOfDate, userSwitching, windowShownCount} = useConfigState(
     C.useShallow(s => {
-      const {badgeState, httpSrv, loggedIn, outOfDate, userSwitching, windowShownCount} = s
-      return {badgeState, httpSrv, loggedIn, outOfDate, userSwitching, windowShownCount}
+      const {httpSrv, loggedIn, outOfDate, userSwitching, windowShownCount} = s
+      return {httpSrv, loggedIn, outOfDate, userSwitching, windowShownCount}
     })
   )
   const kbfsDaemonStatus = useKbfsDaemonStatus()
@@ -362,7 +342,7 @@ function useMenubarRemoteProps(): Props {
     }))
   )
   useEnsureWidgetData(loggedIn, inboxHasLoaded, widgetList, inboxRefresh)
-  const conversationsToSend = useWidgetConversationList(widgetList, badgeState)
+  const conversationsToSend = useWidgetConversationList(widgetList)
   const {diskSpaceStatus, showingBanner} = overallSyncStatus
   const menuWindowShownCount = windowShownCount.get('menu') ?? 0
   const kbfsEnabled = useMenubarSfmiEnabled(

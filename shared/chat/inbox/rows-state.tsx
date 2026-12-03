@@ -241,6 +241,21 @@ export const useInboxRowSmall = (id: string): InboxRowSmall => {
   )
 }
 
+// The same row useInboxRowSmall computes, read once from the stores (for the menubar widget's proxy,
+// which serializes rows to a window with no stores)
+export const getInboxRowSmall = (id: T.Chat.ConversationIDKey): InboxRowSmall => {
+  const {metas, participants} = useInboxMetadataState.getState()
+  return computeSmallRow(
+    id,
+    useCurrentUserState.getState().username,
+    metas.get(id),
+    participants.get(id),
+    getSmallLayoutRow(useInboxLayoutState.getState(), id),
+    useInboxBadgeState.getState().counts.get(id),
+    useInboxTypingState.getState().typing.get(id)
+  )
+}
+
 // Narrow muted read for callers (swipe actions) that don't need the full row —
 // three primitive subscriptions instead of the six-slice computeSmallRow.
 export const useInboxRowIsMuted = (id: string): boolean => {
