@@ -128,8 +128,7 @@ export async function clearOfTabBar(find: () => ChainablePromiseElement, what: s
       continue
     }
     const dy = dragToClear(read.row, read.top, read.bottom)
-    const {row} = read
-    reads.push(`row y ${row.y} h ${row.height} in ${read.top}-${read.bottom}: ${dy === undefined ? 'taller than the band' : `drag ${dy}`}`)
+    reads.push(`row y ${read.row.y} h ${read.row.height} in ${read.top}-${read.bottom}: ${dy === undefined ? 'taller than the band' : `drag ${dy}`}`)
     if (dy === 0) return
     if (dy === undefined || i === 3) break
     // A move this short reads as a tap on the row under the finger (live: it opened Advanced), so the

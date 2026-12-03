@@ -45,7 +45,7 @@ import {
   typeInSearchFilter,
   visibleConversation,
 } from '../helpers/chat'
-import {check, chooseMenuItem, elementWithLabelPartIn, elementsOrUnseen, openMenuFrom, press} from '../helpers/menus'
+import {BUTTON_ELEMENTS, check, chooseMenuItem, elementWithLabelPartIn, labelledElement, openMenuFrom, press} from '../helpers/menus'
 import {expectHost, throwawayChannels} from '../helpers/chat-host'
 import {el} from '../helpers/elements'
 import {waitFor} from '../helpers/lifecycle'
@@ -189,16 +189,11 @@ describe('chat channel settings', function () {
     check(!(await channelMembersFromCli(topicName)).includes(data.secondUser), 'the new channel already has the second account')
     await openConversation(convID)
     await openInfoPanel()
-    // the info panel is a sheet, which XCUITest reports invisible now and then (elementsOrUnseen)
-    const addPeople = await waitFor(
-      'the Add people button',
-      async () => {
-        const found = await elementsOrUnseen('-ios predicate string:type == "XCUIElementTypeButton" AND label == "Add people..." AND visible == 1')
-        return found.length === 1 ? found[0] : undefined
-      },
-      {interval: 500, timeout: 10_000}
-    )
-    await openMenuFrom('the add people menu', async () => press(addPeople, 'the Add people button'))
+    // the info panel is a sheet, which XCUITest reports invisible now and then (forTap); found afresh
+    // for each tap, as the panel re-renders while its members load
+    const addPeople = async () => labelledElement(BUTTON_ELEMENTS, 'Add people...', 'the Add people button', {forTap: true})
+    await waitFor('the Add people button', addPeople, {interval: 500, timeout: 10_000})
+    await openMenuFrom('the add people menu', async () => press(await addPeople(), 'the Add people button'))
     await chooseMenuItem('To channel')
     await typeInSearchFilter(data.secondUser)
     await hideKeyboard()

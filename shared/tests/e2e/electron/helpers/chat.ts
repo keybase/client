@@ -420,6 +420,14 @@ export const openSmallTeamWithRetries = async (page: Page, team: string) => {
   }, {intervals: [2_000], timeout: 60_000})
 }
 
+// Opens `channel` fresh: the thread is switched away from first, so the list mounts and loads anew.
+export const openChannelFresh = async (page: Page, channel: E2EChannel) => {
+  const {team} = e2eAccounts()
+  const away = channel === E2E_CHANNELS.scratch ? E2E_CHANNELS.media : E2E_CHANNELS.scratch
+  await openConversationByName(page, team, away)
+  await openConversationByName(page, team, channel)
+}
+
 // Opens one of the seeded e2e team channels (e2e-scratch unless named). Flows that just need "a
 // conversation" open this one, never the inbox's top row: the smoke account is in conversations
 // that are not the tests' to act on.
@@ -429,12 +437,10 @@ export const openSmallTeamWithRetries = async (page: Page, team: string) => {
 export const openE2EChannel = async (page: Page, channel: E2EChannel = E2E_CHANNELS.scratch) => {
   const {team} = e2eAccounts()
   const header = threadHeaderTitle(page)
-  const title = (await header.count()) ? await header.innerText({timeout: 1_000}) : ''
-  if (title === `${team}#${channel}`) {
-    const other = channel === E2E_CHANNELS.short ? E2E_CHANNELS.scratch : E2E_CHANNELS.short
-    await openConversationByName(page, team, other)
-  }
-  await openConversationByName(page, team, channel)
+  // a header that is mid-navigation reads as no conversation open
+  const title = (await header.count()) ? await header.first().innerText({timeout: 1_000}).catch(() => '') : ''
+  if (title === `${team}#${channel}`) await openChannelFresh(page, channel)
+  else await openConversationByName(page, team, channel)
 }
 
 // Opens the user's conversation with themselves. Its header shows the user's full name when they
