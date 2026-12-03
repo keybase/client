@@ -391,6 +391,28 @@ describe('viewportResized', () => {
   ])
 })
 
+describe('listLeftEnd', () => {
+  runTable([
+    ['an end the list holds is pinned again', fresh, {type: 'listLeftEnd'}, pinEnd, fresh],
+    [
+      'so is one held with an edit in view',
+      state({holdingEdit: true, lastEditing: ord(15)}),
+      {type: 'listLeftEnd'},
+      pinEnd,
+      state({holdingEdit: true, lastEditing: ord(15)}),
+    ],
+    ['a reader holding the end is left where they are', busy, {type: 'listLeftEnd'}, leaveAlone, busy],
+    ['a target being centred is left to settle', centred(30), {type: 'listLeftEnd'}, leaveAlone, centred(30)],
+    [
+      'a revealed edit is left in view',
+      state({endOwner: 'reader', holdingEdit: true, lastEditing: ord(15)}),
+      {type: 'listLeftEnd'},
+      leaveAlone,
+      state({endOwner: 'reader', holdingEdit: true, lastEditing: ord(15)}),
+    ],
+  ])
+})
+
 describe('readerAtEnd', () => {
   runTable([
     ['hands the end back to the list', busy, {type: 'readerAtEnd'}, leaveAlone, {...busy, endOwner: 'list'}],

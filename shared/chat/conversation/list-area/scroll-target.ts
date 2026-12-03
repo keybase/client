@@ -71,6 +71,11 @@ export type ScrollEvent =
   // The reader's scroll came to rest at the end. The list's own scrolls coming to rest there report
   // nothing.
   | {type: 'readerAtEnd'}
+  // The list moved itself up and away from its end while its own end anchor was meant to hold it
+  // there. The desktop list's anchor lets go when rows are removed during its first scroll to the end
+  // (it takes the browser pulling scrollTop in to the shorter content for the reader scrolling up).
+  // The native list is inverted, and its end does not move when rows go.
+  | {type: 'listLeftEnd'}
   // The header's size as the list measured it. Only a list whose header comes before its end in
   // scroll order reports it: the native list is inverted, so its header sits at the far, oldest end
   // and growing it never moves the newest. The desktop list's own end anchor has no header trigger.
@@ -210,6 +215,10 @@ export const decideScroll = (state: ScrollTargetState, event: ScrollEvent): Scro
       }
     case 'readerAtEnd':
       return {directive: leaveAlone, state: {...state, endOwner: 'list'}}
+    case 'listLeftEnd':
+      // Only an end the list holds is taken back. A reader who scrolled away, a centred target and a
+      // reveal have each taken the end from it.
+      return {directive: state.endOwner === 'list' ? pinEnd : leaveAlone, state}
     case 'headerMeasured': {
       const previous = state.headerSize
       const next = {...state, headerSize: event.size}

@@ -316,7 +316,11 @@ export const useDesktopThreadScroll = (p: {
       const listState = listRef.current?.getState()
       if (!listState) return
       const maxScroll = scroller.scrollHeight - scroller.clientHeight
-      if (listMovedItself({from, listScroll: listState.scroll, maxScroll, now})) return
+      if (listMovedItself({from, listScroll: listState.scroll, maxScroll, now})) {
+        // Measured on the scroller: the list's own distance from its end lags its content shrinking.
+        if (anchorsEndRef.current && now < from && !atEnd(maxScroll - now)) dispatch({type: 'listLeftEnd'})
+        return
+      }
       dispatch(own.readerMoved())
     },
     [dispatch, listRef, own, scrollerOf]
