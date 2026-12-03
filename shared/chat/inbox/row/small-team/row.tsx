@@ -20,12 +20,14 @@ type SmallTeamRowProps = {
   channelname?: string
   isPinned: boolean
   isSelected: boolean
+  // desktop: on mobile the caller handles presses (the inbox's swipe actions)
   onClick?: () => void
   // the gear that replaces the timestamp on hover (desktop)
   gear?: GearProps
   // the name and snippet take no clicks, so a link or mention in the snippet can't act and a click
   // anywhere selects the row
   textClickThrough?: boolean
+  // desktop
   testID?: string
 }
 

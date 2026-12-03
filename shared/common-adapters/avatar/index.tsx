@@ -3,6 +3,7 @@ import {useState} from 'react'
 import * as Styles from '@/styles'
 import {useConfigState} from '@/stores/config'
 import {useUsersState} from '@/stores/users'
+import {useDarkModeState} from '@/stores/darkmode'
 import * as AvatarZus from './store'
 import {Pressable, View, useColorScheme} from 'react-native'
 import {navToProfile} from '@/constants/router'
@@ -205,7 +206,11 @@ function Avatar(p: Props) {
     !isTeam && username ? !!s.blockMap.get(username)?.chatBlocked : false
   )
   const httpSrv = useConfigState(s => s.httpSrv)
-  const mode = useColorScheme() === 'dark' ? 'dark' : 'light'
+  const colorScheme = useColorScheme()
+  // on desktop, the store: a remote window (the menubar widget) gets its theme from the main window,
+  // and its own color scheme can miss changes while it sits hidden
+  const desktopDark = useDarkModeState(s => s.isDarkMode())
+  const mode = (isMobile ? colorScheme === 'dark' : desktopDark) ? 'dark' : 'light'
   const {blankBg, errorUnderlay} = useNativeBgStyles()
   const borderTeamStyle = useBorderTeamStyle()
   const {address, token} = httpSrv

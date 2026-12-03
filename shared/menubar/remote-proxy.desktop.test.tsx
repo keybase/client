@@ -5,6 +5,8 @@ import * as T from '@/constants/types'
 import {act, cleanup, render, screen} from '@testing-library/react'
 import {resetAllStores} from '@/util/zustand'
 import {useCurrentUserState} from '@/stores/current-user'
+import {useConfigState} from '@/stores/config'
+import {useDarkModeState} from '@/stores/darkmode'
 import {metasReceived, participantInfoReceived} from '@/chat/inbox/metadata'
 import {syncInboxBadgeState} from '@/chat/inbox/badge-state'
 import {useInboxLayoutState} from '@/chat/inbox/layout-state'
@@ -121,4 +123,17 @@ test('a widget row draws team#channel, keeps its timestamp on hover and its text
   // Box2 draws pointerEvents="none" as this class (box.css)
   const clickThrough = screen.getByText('channel news').closest('.box2_pointerEvents_none')
   expect(clickThrough?.contains(screen.getByText('bigteam#random'))).toBe(true)
+})
+
+test("a widget row's avatars take the theme the main window sends, not the widget window's own", () => {
+  loadStores()
+  act(() => {
+    useConfigState.getState().dispatch.setHTTPSrvInfo('127.0.0.1:1234', 'token')
+    useDarkModeState.getState().dispatch.setSystemDarkMode(true)
+  })
+  const [, big] = getWidgetConversationSnapshot([{convID: smallID}, {convID: bigID}])
+  const {container} = render(<SmallTeamRow row={big!.row} isPinned={false} isSelected={false} />)
+
+  expect(container.innerHTML).toContain('typ=team&amp;name=bigteam')
+  expect(container.innerHTML).toContain('mode=dark')
 })
