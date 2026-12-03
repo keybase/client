@@ -1,10 +1,8 @@
 // A mirror of the remote menubar windows.
 import * as C from '@/constants'
 import * as FS from '@/constants/fs'
-import {getSmallLayoutRow, useInboxLayoutState} from '@/chat/inbox/layout-state'
-import {useInboxBadgeState} from '@/chat/inbox/badge-state'
-import {useInboxTypingState} from '@/chat/inbox/typing-state'
-import {getInboxRowSmall} from '@/chat/inbox/rows-state'
+import {useInboxLayoutState} from '@/chat/inbox/layout-state'
+import {getInboxRowIsPinned, getInboxRowSmall, subscribeInboxRowSmall} from '@/chat/inbox/rows-state'
 import {ensureWidgetMetas, useInboxMetadataState} from '@/chat/inbox/metadata'
 import {useConfigState} from '@/stores/config'
 import * as T from '@/constants/types'
@@ -130,45 +128,33 @@ export const getWidgetConversationSnapshot = (widgetList: ReadonlyArray<{convID:
 
   const conversations: Array<Conversation> = []
   const {metas} = useInboxMetadataState.getState()
-  const layoutState = useInboxLayoutState.getState()
   for (const {convID} of widgetList) {
     const meta = metas.get(convID)
-    if (!meta) {
+    if (meta?.conversationIDKey !== convID) {
       continue
     }
     const {badgeCount, trustedState, unreadCount, ...row} = getInboxRowSmall(convID)
+    const isBig = meta.teamType === 'big'
     conversations.push({
-      ...(meta.teamType === 'big' ? {channelname: meta.channelname} : {}),
+      ...(isBig ? {channelname: meta.channelname} : {}),
       conversationIDKey: convID,
-      isPinned: getSmallLayoutRow(layoutState, convID)?.isPinned ?? false,
-      row,
+      isPinned: getInboxRowIsPinned(convID),
+      row: {
+        ...row,
+        // a team row draws no participants, and a big channel's list can be long to send
+        participants: row.teamDisplayName ? [] : row.participants,
+        teamDisplayName: row.teamDisplayName || (isBig ? meta.tlfname : ''),
+      },
     })
   }
   return conversations
 }
 
-// the stores getInboxRowSmall reads
-const rowStores = [
-  useInboxMetadataState,
-  useInboxLayoutState,
-  useInboxBadgeState,
-  useInboxTypingState,
-  useCurrentUserState,
-] as const
-
 const useWidgetConversationList = (widgetList: ReadonlyArray<{convID: T.Chat.ConversationIDKey}> | undefined) => {
   const snapshotRef = React.useRef(emptyConversations)
 
   const subscribe = React.useCallback(
-    (onStoreChange: () => void) => {
-      if (!widgetList?.length) {
-        return () => {}
-      }
-      const unsubs = rowStores.map(store => store.subscribe(onStoreChange))
-      return () => {
-        unsubs.forEach(unsub => unsub())
-      }
-    },
+    (onStoreChange: () => void) => (widgetList?.length ? subscribeInboxRowSmall(onStoreChange) : () => {}),
     [widgetList]
   )
 

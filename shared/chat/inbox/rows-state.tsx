@@ -241,8 +241,21 @@ export const useInboxRowSmall = (id: string): InboxRowSmall => {
   )
 }
 
-// The same row useInboxRowSmall computes, read once from the stores (for the menubar widget's proxy,
-// which serializes rows to a window with no stores)
+// The same row useInboxRowSmall computes, read once from the stores, and a subscription to every store
+// it reads (for the menubar widget's proxy, which sends rows to a window whose chat stores are empty)
+export const subscribeInboxRowSmall = (onChange: () => void) => {
+  const unsubs = [
+    useInboxMetadataState.subscribe(onChange),
+    useInboxLayoutState.subscribe(onChange),
+    useInboxBadgeState.subscribe(onChange),
+    useInboxTypingState.subscribe(onChange),
+    useCurrentUserState.subscribe(onChange),
+  ]
+  return () => {
+    unsubs.forEach(unsub => unsub())
+  }
+}
+
 export const getInboxRowSmall = (id: T.Chat.ConversationIDKey): InboxRowSmall => {
   const {metas, participants} = useInboxMetadataState.getState()
   return computeSmallRow(
@@ -269,6 +282,9 @@ export const useInboxRowIsMuted = (id: string): boolean => {
 
 export const useInboxRowIsPinned = (id: string): boolean =>
   useInboxLayoutState(s => getSmallLayoutRow(s, id)?.isPinned ?? false)
+
+export const getInboxRowIsPinned = (id: T.Chat.ConversationIDKey): boolean =>
+  getSmallLayoutRow(useInboxLayoutState.getState(), id)?.isPinned ?? false
 
 // True only for the first pinned row in the layout, so "Move to top" hides off the
 // authoritative layout order instead of the laggy gregor-pushed pin list.

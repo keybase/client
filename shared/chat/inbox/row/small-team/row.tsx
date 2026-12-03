@@ -7,25 +7,7 @@ import {Avatars, TeamAvatar} from '@/chat/avatars'
 import {formatTimeForConversationList} from '@/util/timestamp'
 import type {InboxRowSmall} from '@/chat/inbox/rows-state'
 
-export type SmallTeamRowData = Pick<
-  InboxRowSmall,
-  | 'draft'
-  | 'hasBadge'
-  | 'hasResetUsers'
-  | 'hasUnread'
-  | 'isDecryptingSnippet'
-  | 'isLocked'
-  | 'isMuted'
-  | 'participantNeedToRekey'
-  | 'participants'
-  | 'snippet'
-  | 'snippetDecoration'
-  | 'teamDisplayName'
-  | 'timestamp'
-  | 'typingSnippet'
-  | 'youAreReset'
-  | 'youNeedToRekey'
->
+export type SmallTeamRowData = Omit<InboxRowSmall, 'badgeCount' | 'trustedState' | 'unreadCount'>
 
 type GearProps = {
   showPopup: () => void
@@ -39,17 +21,20 @@ type SmallTeamRowProps = {
   isPinned: boolean
   isSelected: boolean
   onClick?: () => void
-  // desktop only: the gear that replaces the timestamp on hover
+  // the gear that replaces the timestamp on hover (desktop)
   gear?: GearProps
+  // the name and snippet take no clicks, so a link or mention in the snippet can't act and a click
+  // anywhere selects the row
+  textClickThrough?: boolean
   testID?: string
 }
 
-// The inbox's small row drawn from data alone, so the menubar widget (a window with no stores) draws
-// the same row
+// The inbox's small row drawn from a row passed in rather than the chat stores, so the menubar widget
+// (whose chat stores are empty) draws the same row
 export const SmallTeamRow = (p: SmallTeamRowProps) => {
   const styles = useStyles()
   const theme = Kb.Styles.useTheme()
-  const {row, channelname, isPinned, isSelected, onClick, gear, testID} = p
+  const {row, channelname, isPinned, isSelected, onClick, gear, textClickThrough, testID} = p
 
   const {isMuted, isLocked, draft: rawDraft, teamDisplayName, hasBadge, hasUnread} = row
   const {hasResetUsers, youNeedToRekey, youAreReset, participantNeedToRekey, participants} = row
@@ -93,7 +78,13 @@ export const SmallTeamRow = (p: SmallTeamRowProps) => {
           participantTwo={participantTwo}
         />
       )}
-      <Kb.Box2 direction="vertical" fullHeight={true} justifyContent="center" style={styles.conversationRow}>
+      <Kb.Box2
+        direction="vertical"
+        fullHeight={true}
+        justifyContent="center"
+        pointerEvents={textClickThrough ? 'none' : undefined}
+        style={styles.conversationRow}
+      >
         <Kb.Box2 direction="vertical" justifyContent="flex-end" style={styles.withBottomLine} fullWidth={true}>
           <TopLine
             participants={participants}
@@ -207,7 +198,7 @@ const TopLine = (p: TopLineProps) => {
       <Kb.Text key="timestamp" type="BodyTiny" className={gear ? 'conversation-timestamp' : undefined} style={timestampStyle}>
         {timestampText}
       </Kb.Text>
-      {!isMobile && gear && (
+      {gear && (
         <TopLineGear subColor={subColor} isSelected={isSelected} showPopup={gear.showPopup} popupAnchor={gear.popupAnchor} />
       )}
       {hasBadge ? <Kb.Box2 direction="horizontal" key="unreadDot" style={styles.unreadDotStyle} /> : null}
@@ -462,6 +453,7 @@ const useStyles = Kb.Styles.createStyleHook(
         flexGrow: 1,
         paddingLeft: Kb.Styles.globalMargins.tiny,
       },
+
       draftLabel: {color: theme.orange},
       icon: {position: 'relative'} as const,
       innerBox: Kb.Styles.platformStyles({

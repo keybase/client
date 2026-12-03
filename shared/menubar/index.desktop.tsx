@@ -24,7 +24,7 @@ const {hideWindow, ctlQuit} = KB2.functions
 
 export type Conversation = {
   conversationIDKey: string
-  // set on a big team channel, which the app's inbox draws in its own section
+  // set only for a big team channel; the row draws it as team#channel
   channelname?: string
   isPinned: boolean
   row: SmallTeamRowData
@@ -127,6 +127,7 @@ const ChatPreview = (p: {conversationsToSend: ReadonlyArray<Conversation>; convL
           channelname={c.channelname}
           isPinned={c.isPinned}
           isSelected={false}
+          textClickThrough={true}
           onClick={() => R.remoteDispatch(RemoteGen.createOpenChatFromWidget({conversationIDKey: c.conversationIDKey}))}
         />
       ))}
@@ -496,8 +497,8 @@ const MenubarRender = (p: Props) => {
   const {loggedIn, daemonHandshakeState, httpSrvAddress, httpSrvToken} = p
   const setHTTPSrvInfo = useConfigState(s => s.dispatch.setHTTPSrvInfo)
   // Kb.Avatar (in the chat rows) reads the http server from the config store, which this window
-  // only gets through props
-  React.useEffect(() => {
+  // only gets through props; set before paint so avatars don't first draw as placeholders
+  React.useLayoutEffect(() => {
     setHTTPSrvInfo(httpSrvAddress, httpSrvToken)
   }, [httpSrvAddress, httpSrvToken, setHTTPSrvInfo])
 

@@ -10,6 +10,7 @@ import {syncInboxBadgeState} from '@/chat/inbox/badge-state'
 import {useInboxLayoutState} from '@/chat/inbox/layout-state'
 import {getInboxRowSmall} from '@/chat/inbox/rows-state'
 import {SmallTeamRow} from '@/chat/inbox/row/small-team/row'
+import {formatTimeForConversationList} from '@/util/timestamp'
 import {getWidgetConversationSnapshot} from './remote-proxy.desktop'
 
 const smallID = T.Chat.conversationIDToKey(new Uint8Array([1, 1, 1, 1]))
@@ -57,6 +58,11 @@ const loadStores = () => {
         trustedState: 'trusted',
       },
     ])
+    participantInfoReceived(bigID, {
+      all: ['testuser', 'testuser-mac', 'testuser-two'],
+      contactName: new Map(),
+      name: ['testuser', 'testuser-mac', 'testuser-two'],
+    })
     participantInfoReceived(smallID, {
       all: ['testuser', 'testuser-mac', 'testuser-two'],
       contactName: new Map(),
@@ -93,18 +99,26 @@ test("the widget's rows are the inbox's small rows; a big team channel keeps its
   const {badgeCount: _bb, trustedState: _bt, unreadCount: _bu, ...bigRow} = getInboxRowSmall(bigID)
   expect(rows).toEqual([
     {conversationIDKey: smallID, isPinned: true, row: smallRow},
-    {channelname: 'random', conversationIDKey: bigID, isPinned: false, row: bigRow},
+    // a team row draws no participants, so none are sent
+    {channelname: 'random', conversationIDKey: bigID, isPinned: false, row: {...bigRow, participants: []}},
   ])
   expect(smallRow).toMatchObject({hasBadge: true, hasUnread: true, participants: ['testuser-mac', 'testuser-two']})
   expect(bigRow.teamDisplayName).toBe('bigteam')
+  expect(bigRow.participants.length).toBeGreaterThan(0)
 })
 
-test('a row with no gear draws team#channel and keeps its timestamp on hover', () => {
+test('a widget row draws team#channel, keeps its timestamp on hover and its text takes no clicks', () => {
   loadStores()
   const [, big] = getWidgetConversationSnapshot([{convID: smallID}, {convID: bigID}])
-  const {container} = render(<SmallTeamRow row={big!.row} channelname={big!.channelname} isPinned={false} isSelected={false} />)
+  const {container} = render(
+    <SmallTeamRow row={big!.row} channelname={big!.channelname} isPinned={false} isSelected={false} textClickThrough={true} />
+  )
 
   expect(screen.getByText('bigteam#random')).toBeTruthy()
+  expect(screen.getByText(formatTimeForConversationList(2000))).toBeTruthy()
   expect(container.querySelector('.conversation-timestamp')).toBeNull()
   expect(container.querySelector('.conversation-gear')).toBeNull()
+  // Box2 draws pointerEvents="none" as this class (box.css)
+  const clickThrough = screen.getByText('channel news').closest('.box2_pointerEvents_none')
+  expect(clickThrough?.contains(screen.getByText('bigteam#random'))).toBe(true)
 })

@@ -8,7 +8,6 @@ import {BottomLineDisplay, SmallTeamRow} from './row'
 import {useOpenedRowState} from '../opened-row-state'
 import {useInboxRowIsPinned, useInboxRowSmall} from '@/chat/inbox/rows-state'
 import TeamMenu from '@/chat/conversation/info-panel/menu'
-
 export type Props = {
   conversationIDKey: string
   isSelected: boolean
@@ -61,7 +60,7 @@ const SmallTeam = (p: Props) => {
           isPinned={isPinned}
           isSelected={isSelected}
           onClick={onSelectConversation}
-          gear={{popupAnchor, showPopup}}
+          gear={isMobile ? undefined : {popupAnchor, showPopup}}
           testID={TestIDs.CHAT_INBOX_ROW}
         />
       </SwipeConvActions>
