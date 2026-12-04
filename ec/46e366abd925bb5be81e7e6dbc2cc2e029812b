@@ -1,0 +1,19 @@
+go/chat/logout_stop_test.go
+  s_5b3c73ff689675::t_9b87fb101fbdcb 119,137,141,143,160-161,170-171,177-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "ec46e366abd925bb5be81e7e6dbc2cc2e029812b",
+  "prompts": {},
+  "sessions": {
+    "s_5b3c73ff689675": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "17098366-f73b-4104-bdfd-32b66e809b0a",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
