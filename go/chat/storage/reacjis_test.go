@@ -334,3 +334,25 @@ func TestReacjiStoreHistoryIsCapped(t *testing.T) {
 		require.Contains(t, data.MtimeMap, name)
 	}
 }
+
+// History read from disk counts every alias of an emoji under one name, with
+// the latest mtime of any of them.
+func TestReacjiStoreMergesAliasesOnRead(t *testing.T) {
+	tc, k, uid := setupReacjiTest(t, "reacjiMergesAliases")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+	normalized, alias := ":ok_woman:", ":woman-gesturing-ok:"
+	require.Equal(t, normalized, NormalizeShortCode(alias))
+	require.NoError(t, store.encryptedDB(uid).Put(ctx, store.dbKey(uid), userDiskEntry[ReacjiInternalStorage]{
+		Version: reacjiDiskVersion,
+		Data: ReacjiInternalStorage{
+			FrequencyMap: map[string]int{normalized: 2, alias: 3, ":tada:": 1},
+			MtimeMap:     map[string]gregor1.Time{normalized: 1, alias: 5, ":tada:": 2},
+		},
+	}))
+
+	data := store.GetInternalStore(ctx, uid)
+	require.Equal(t, map[string]int{normalized: 5, ":tada:": 1}, data.FrequencyMap)
+	require.Equal(t, map[string]gregor1.Time{normalized: 5, ":tada:": 2}, data.MtimeMap)
+}

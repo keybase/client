@@ -49,7 +49,7 @@ func (c *userMemCache[T]) empty() T {
 
 // get returns a private copy of uid's data; see loadLocked.
 func (c *userMemCache[T]) get(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
-	uid gregor1.UID, fixup func(T) T,
+	uid gregor1.UID, fixup func(*T),
 ) (T, error) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
@@ -61,7 +61,7 @@ func (c *userMemCache[T]) get(ctx context.Context, db *encrypteddb.EncryptedDB, 
 // it, and writes the result (see writeLocked). A read error is returned
 // without writing anything.
 func (c *userMemCache[T]) update(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
-	uid gregor1.UID, fixup func(T) T, edit func(*T),
+	uid gregor1.UID, fixup func(*T), edit func(*T),
 ) error {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
@@ -73,29 +73,34 @@ func (c *userMemCache[T]) update(ctx context.Context, db *encrypteddb.EncryptedD
 	return c.writeLocked(ctx, db, key, uid, data, gen)
 }
 
-// loadLocked returns a private copy of uid's data and the generation to pass
-// to writeLocked, from memory or else from key in db. Data read from disk goes
-// through fixup, and is cached. An entry that can never be read (corrupt, or
-// boxed with a key this device no longer has) or that is in an older format is
-// deleted and treated as missing. Any other read error, including an entry
-// written by a newer client, is returned, and nothing is cached or deleted,
-// so a later write cannot replace the history with a near-empty one. Callers
-// hold opMu.
-func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
-	uid gregor1.UID, fixup func(T) T,
-) (T, uint64, error) {
+// cached returns a private copy of uid's data if it is in memory, and the
+// current generation.
+func (c *userMemCache[T]) cached(uid gregor1.UID) (data T, gen uint64, found bool) {
 	c.mu.Lock()
-	gen := c.gen
-	found := uid.Eq(c.uid)
-	data := c.empty()
-	if found {
-		data = c.data.deepCopy()
+	defer c.mu.Unlock()
+	if uid.Eq(c.uid) {
+		return c.data.deepCopy(), c.gen, true
 	}
-	c.mu.Unlock()
+	return data, c.gen, false
+}
+
+// loadLocked returns a private copy of uid's data and the generation to pass
+// to writeLocked, from memory or else from key in db. Data read from disk is
+// copied (so its maps are made), passed through fixup if it is not nil, and
+// cached. An entry that can never be read (corrupt, or boxed with a key this
+// device no longer has) or that is in an older format is deleted and treated
+// as missing. Any other read error, including an entry written by a newer
+// client, is returned, and nothing is cached or deleted, so a later write
+// cannot replace the history with a near-empty one. Callers hold opMu.
+func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
+	uid gregor1.UID, fixup func(*T),
+) (T, uint64, error) {
+	data, gen, found := c.cached(uid)
 	if found {
 		return data, gen, nil
 	}
 
+	data = c.empty()
 	var entry userDiskEntry[T]
 	found, err := db.Get(ctx, key, &entry)
 	switch {
@@ -115,7 +120,10 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 			return data, gen, err
 		}
 	default:
-		data = fixup(entry.Data)
+		data = entry.Data.deepCopy()
+		if fixup != nil {
+			fixup(&data)
+		}
 	}
 
 	c.mu.Lock()
@@ -130,10 +138,11 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 // writeLocked stores data for uid under key in db, then caches a copy of it,
 // unless a logout or DB nuke cleared the cache since gen was read; then it
 // writes nothing and fails with errMemCacheCleared. data is encoded (the
-// device key lookup, and boxing) before mu is taken. The disk write runs under
-// mu, so the gen check and the write are atomic, which means the logout and DB
-// nuke hooks can wait on one leveldb write. A DB nuke clears the files before it runs its hooks, so a write that
-// lands in between still goes into the fresh DB. Callers hold opMu.
+// device key lookup, and boxing) before mu is taken. The disk write runs
+// under mu, so the gen check and the write are atomic, which means the logout
+// and DB nuke hooks can wait on one leveldb write. A DB nuke clears the files
+// before it runs its hooks, so a write that lands in between still goes into
+// the fresh DB. Callers hold opMu.
 func (c *userMemCache[T]) writeLocked(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, data T, gen uint64,
 ) error {
@@ -158,7 +167,8 @@ func (c *userMemCache[T]) clearMemCaches() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	c.data = c.empty()
+	var zero T
+	c.data = zero
 	c.uid = nil
 }
 

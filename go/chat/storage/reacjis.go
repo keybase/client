@@ -76,6 +76,7 @@ func NewReacjiInternalStorage() ReacjiInternalStorage {
 	}
 }
 
+//nolint:unused // userMemCache calls it through its type constraint, which the linter misses
 func (r ReacjiInternalStorage) deepCopy() ReacjiInternalStorage {
 	res := NewReacjiInternalStorage()
 	maps.Copy(res.FrequencyMap, r.FrequencyMap)
@@ -84,8 +85,8 @@ func (r ReacjiInternalStorage) deepCopy() ReacjiInternalStorage {
 	return res
 }
 
-// reacjiMemCache is shared by every ReacjiStore; callers make a new one per
-// call.
+// reacjiMemCache is shared by every ReacjiStore; callers make a new
+// ReacjiStore per call.
 var reacjiMemCache = &userMemCache[ReacjiInternalStorage]{version: reacjiDiskVersion}
 
 type reacjiPair struct {
@@ -154,28 +155,11 @@ func (s *ReacjiStore) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
-// get returns a private copy of uid's data; see userMemCache.loadLocked.
-func (s *ReacjiStore) get(ctx context.Context, uid gregor1.UID) (ReacjiInternalStorage, error) {
-	cache, err := reacjiMemCache.get(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, normalizeReacjiAliases)
-	if err != nil {
-		s.Debug(ctx, "unable to read reacji map: %v", err)
-	}
-	return cache, err
-}
-
-// update applies edit to uid's data and saves it; see userMemCache.update.
-func (s *ReacjiStore) update(ctx context.Context, uid gregor1.UID, edit func(*ReacjiInternalStorage)) error {
-	err := reacjiMemCache.update(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, normalizeReacjiAliases, edit)
-	if err != nil {
-		s.Debug(ctx, "unable to update reacji map: %v", err)
-	}
-	return err
-}
-
-// normalizeReacjiAliases merges the counts of aliases of one emoji.
-func normalizeReacjiAliases(data ReacjiInternalStorage) ReacjiInternalStorage {
-	cache := data.deepCopy()
-	for name, freq := range data.FrequencyMap {
+// normalizeReacjiAliases merges the counts of aliases of one emoji, in place.
+// A name it adds is already normalized, so visiting it later in the same range
+// changes nothing.
+func normalizeReacjiAliases(cache *ReacjiInternalStorage) {
+	for name, freq := range cache.FrequencyMap {
 		normalized := NormalizeShortCode(name)
 		if name != normalized {
 			cache.FrequencyMap[normalized] += freq
@@ -186,7 +170,6 @@ func normalizeReacjiAliases(data ReacjiInternalStorage) ReacjiInternalStorage {
 			delete(cache.MtimeMap, name)
 		}
 	}
-	return cache
 }
 
 func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode string) error {
@@ -194,19 +177,20 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 		return nil
 	}
 	shortCode = NormalizeShortCode(shortCode)
-	return s.update(ctx, uid, func(cache *ReacjiInternalStorage) {
-		cache.FrequencyMap[shortCode]++
-		cache.MtimeMap[shortCode] = gregor1.ToTime(time.Now())
-		if len(cache.FrequencyMap) > reacjiMaxHistory {
-			// rank all but the new reacji, which scores below anything used twice
-			rest := maps.Clone(cache.FrequencyMap)
-			delete(rest, shortCode)
-			for _, p := range rankReacjis(rest, cache.MtimeMap)[reacjiMaxHistory-1:] {
-				delete(cache.FrequencyMap, p.name)
-				delete(cache.MtimeMap, p.name)
+	return reacjiMemCache.update(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, normalizeReacjiAliases,
+		func(cache *ReacjiInternalStorage) {
+			cache.FrequencyMap[shortCode]++
+			cache.MtimeMap[shortCode] = gregor1.ToTime(time.Now())
+			if len(cache.FrequencyMap) > reacjiMaxHistory {
+				// rank all but the new reacji, which scores below anything used twice
+				rest := maps.Clone(cache.FrequencyMap)
+				delete(rest, shortCode)
+				for _, p := range rankReacjis(rest, cache.MtimeMap)[reacjiMaxHistory-1:] {
+					delete(cache.FrequencyMap, p.name)
+					delete(cache.MtimeMap, p.name)
+				}
 			}
-		}
-	})
+		})
 }
 
 func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
@@ -215,16 +199,18 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 	if skinTone > 5 {
 		skinTone = 0
 	}
-	return s.update(ctx, uid, func(cache *ReacjiInternalStorage) {
-		cache.SkinTone = skinTone
-	})
+	return reacjiMemCache.update(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, normalizeReacjiAliases,
+		func(cache *ReacjiInternalStorage) {
+			cache.SkinTone = skinTone
+		})
 }
 
 // GetInternalStore returns a copy of uid's data, or empty data if it cannot be
 // read.
 func (s *ReacjiStore) GetInternalStore(ctx context.Context, uid gregor1.UID) ReacjiInternalStorage {
-	cache, err := s.get(ctx, uid)
+	cache, err := reacjiMemCache.get(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, normalizeReacjiAliases)
 	if err != nil {
+		s.Debug(ctx, "unable to read reacji map: %v", err)
 		return NewReacjiInternalStorage()
 	}
 	return cache
@@ -242,10 +228,7 @@ func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1
 
 	// Everything below works on a private copy and saves nothing, so a failed
 	// harvest only leaves an emoji out of this result.
-	cache, err := s.get(ctx, uid)
-	if err != nil {
-		cache = NewReacjiInternalStorage()
-	}
+	cache := s.GetInternalStore(ctx, uid)
 
 	customMap := make(map[string]string)
 	customMapNoAnim := make(map[string]string)

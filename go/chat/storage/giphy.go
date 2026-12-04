@@ -40,13 +40,15 @@ func NewGiphyInternalStorage() GiphyInternalStorage {
 	}
 }
 
+//nolint:unused // userMemCache calls it through its type constraint, which the linter misses
 func (g GiphyInternalStorage) deepCopy() GiphyInternalStorage {
 	res := NewGiphyInternalStorage()
 	maps.Copy(res.Results, g.Results)
 	return res
 }
 
-// giphyMemCache is shared by every GiphyStore; callers make a new one per call.
+// giphyMemCache is shared by every GiphyStore; callers make a new GiphyStore
+// per call.
 var giphyMemCache = &userMemCache[GiphyInternalStorage]{version: giphyDiskVersion}
 
 type GiphyStore struct {
@@ -86,7 +88,7 @@ func (s *GiphyStore) dbKey(uid gregor1.UID) libkb.DbKey {
 }
 
 func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
-	err := giphyMemCache.update(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, GiphyInternalStorage.deepCopy,
+	return giphyMemCache.update(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, nil,
 		func(cache *GiphyInternalStorage) {
 			resultItem, ok := cache.Results[giphy.TargetUrl]
 			if !ok {
@@ -104,10 +106,6 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 				}
 			}
 		})
-	if err != nil {
-		s.Debug(ctx, "unable to update giphy map: %v", err)
-	}
-	return err
 }
 
 type giphyFrequencyResultWithScore struct {
@@ -135,7 +133,7 @@ func rankGiphyResults(results map[string]GiphyResultFrequency) []giphyFrequencyR
 // GiphyResults returns the user's most frequently used giphy results.
 // Results are ordered by frequency and then alphabetically but may be empty
 func (s *GiphyStore) GiphyResults(ctx context.Context, uid gregor1.UID, limit int) []chat1.GiphySearchResult {
-	cache, err := giphyMemCache.get(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, GiphyInternalStorage.deepCopy)
+	cache, err := giphyMemCache.get(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, nil)
 	if err != nil {
 		s.Debug(ctx, "unable to read giphy map: %v", err)
 		return nil
