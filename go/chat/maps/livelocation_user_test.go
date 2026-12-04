@@ -224,3 +224,23 @@ func TestLiveLocationStopAllTrackingIsDurable(t *testing.T) {
 	<-l.Stop(ctx)
 	require.False(t, run(alice).ActivelyTracking(ctx), "a stop with a cancelled context left the saved trackers")
 }
+
+// A Start with no user starts nothing and leaves every user's saved trackers.
+func TestLiveLocationStartWithoutUser(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationStartWithoutUser", 0)
+	run := trackerRuns(t, tc, newLiveLocationTestGlobals(tc, &fakeWatchChatUI{}))
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+
+	l := run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	<-l.Stop(ctx)
+
+	l = run(nil)
+	require.True(t, run(alice).ActivelyTracking(ctx), "a Start with no user deleted the saved trackers")
+	l.Lock()
+	started := l.run != nil
+	l.Unlock()
+	require.False(t, started, "a Start with no user started a run")
+}

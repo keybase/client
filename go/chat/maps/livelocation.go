@@ -67,6 +67,11 @@ func NewLiveLocationTracker(g *globals.Context) *LiveLocationTracker {
 
 func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	defer l.Trace(ctx, nil, "Start")()
+	// with no user, ClearAllExcept would delete every user's saved trackers
+	if uid.IsNil() {
+		l.Debug(ctx, "Start: no user, not starting")
+		return
+	}
 	l.Lock()
 	defer l.Unlock()
 	if l.run != nil && l.uid.Eq(uid) {
