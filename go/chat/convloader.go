@@ -231,9 +231,7 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 		return
 	}
 	b.Debug(ctx, "Start")
-	if b.run != nil {
-		b.endRunLocked()
-	}
+	b.endRunLocked()
 	run := newConvLoaderRun()
 	b.run = run
 	if b.suspendCount > 0 {
@@ -247,16 +245,16 @@ func (b *BackgroundConvLoader) Stop(ctx context.Context) chan struct{} {
 	b.Lock()
 	defer b.Unlock()
 	b.Debug(ctx, "Stop")
-	if b.run != nil {
-		b.endRunLocked()
-	}
+	b.endRunLocked()
 	return b.stopped.Wait()
 }
 
-// endRunLocked stops the current run and cancels its loads, and leaves the
-// run for Stop to wait on. Callers hold b's lock and have checked that b has a
-// run.
+// endRunLocked stops the current run, if there is one, cancels its loads,
+// and leaves the run for Stop to wait on. Callers hold b's lock.
 func (b *BackgroundConvLoader) endRunLocked() {
+	if b.run == nil {
+		return
+	}
 	close(b.run.stopCh)
 	b.cancelActiveLoadsLocked()
 	b.stopped.Add(&b.run.eg)
@@ -283,7 +281,7 @@ func (b *BackgroundConvLoader) Queue(ctx context.Context, job types.ConvLoaderJo
 		b.Debug(ctx, "Queue: stopped, dropping: %s", job)
 		return nil
 	}
-	if run, ok := ctx.Value(convLoaderRunKey{}).(*convLoaderRun); ok && isClosed(run.stopCh) {
+	if run, ok := ctx.Value(convLoaderRunKey{}).(*convLoaderRun); ok && run != b.run {
 		b.Debug(ctx, "Queue: the run that queued this job has stopped, dropping: %s", job)
 		return nil
 	}
@@ -480,15 +478,6 @@ func (b *BackgroundConvLoader) sleepOrStop(d time.Duration, stopCh chan struct{}
 	}
 }
 
-func isClosed(ch chan struct{}) bool {
-	select {
-	case <-ch:
-		return true
-	default:
-		return false
-	}
-}
-
 func (b *BackgroundConvLoader) retriableError(err error) bool {
 	if IsOfflineError(err) != OfflineErrorKindOnline {
 		return true
@@ -519,7 +508,7 @@ func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid grego
 	b.Lock()
 	// a Stop or Start since the load loop took task has cancelled the active
 	// loads; this one must not start after that
-	if isClosed(run.stopCh) {
+	if run != b.run {
 		b.Unlock()
 		return nil
 	}
