@@ -2,12 +2,15 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/types"
+	"github.com/keybase/client/go/encrypteddb"
 	"github.com/keybase/client/go/externalstest"
 	"github.com/keybase/client/go/kbtest"
+	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/stretchr/testify/require"
@@ -65,4 +68,38 @@ func TestEmojiSourceAliasLookupIsPerUser(t *testing.T) {
 	s = NewDevConvEmojiSource(g, nil)
 	require.True(t, harvestsAlias(t, s, alice, "cake"), "the previous user's lookup was lost")
 	require.False(t, harvestsAlias(t, s, alice, "stale"))
+}
+
+// Harvesting resolves every custom reacji on each call, so the lookup read
+// from disk is kept in memory, and so is a lookup the current user failed to
+// save; a logout or DB nuke drops it.
+func TestEmojiSourceAliasLookupStaysInMemory(t *testing.T) {
+	tc := externalstest.SetupTest(t, "emojiAliasInMemory", 1)
+	defer tc.Cleanup()
+	g := globals.NewContext(tc.G, &globals.ChatContext{})
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+	alice := gregor1.UID(devices.SwitchTo(tc, "testuser").ToBytes())
+	party := map[string]chat1.Emoji{"party": stockAliasEmoji("party", ":tada:")}
+
+	require.NoError(t, NewDevConvEmojiSource(g, nil).putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
+	s := NewDevConvEmojiSource(g, nil)
+	require.True(t, harvestsAlias(t, s, alice, "party"))
+	require.NoError(t, tc.G.LocalChatDb.Delete(s.dbKey(alice)))
+	require.True(t, harvestsAlias(t, s, alice, "party"), "the lookup read from disk was not kept")
+
+	require.NoError(t, s.OnLogout(libkb.NewMetaContextForTest(tc)))
+	require.False(t, harvestsAlias(t, s, alice, "party"), "the lookup outlived the logout")
+
+	s = NewDevConvEmojiSource(g, nil)
+	s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB {
+		return encrypteddb.New(tc.G, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
+			func(context.Context) ([32]byte, error) { return [32]byte{}, errors.New("disk unavailable") })
+	}
+	require.Error(t, s.putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
+	require.True(t, harvestsAlias(t, s, alice, "party"), "a lookup that failed to save was dropped")
+	require.NoError(t, s.OnDbNuke(libkb.NewMetaContextForTest(tc)))
+	s.aliasLookupLock.Lock()
+	require.Nil(t, s.aliasLookup, "the lookup outlived the DB nuke")
+	s.aliasLookupLock.Unlock()
 }

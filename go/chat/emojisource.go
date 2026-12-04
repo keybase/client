@@ -154,9 +154,37 @@ func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID
 		return nil, err
 	}
 	if !found {
-		return make(map[string]chat1.Emoji), nil
+		res = make(map[string]chat1.Emoji)
 	}
-	return res, nil
+	s.cacheAliasLookupLocked(uid, res)
+	return maps.Clone(res), nil
+}
+
+// cacheAliasLookupLocked keeps lookup in memory, if it is the active user's.
+// Callers hold aliasLookupLock.
+func (s *DevConvEmojiSource) cacheAliasLookupLocked(uid gregor1.UID, lookup map[string]chat1.Emoji) {
+	if !uid.Eq(gregor1.UID(s.G().ActiveDevice.UID().ToBytes())) {
+		return
+	}
+	s.aliasLookup = lookup
+	s.aliasLookupUID = uid
+}
+
+func (s *DevConvEmojiSource) clearAliasLookup() {
+	s.aliasLookupLock.Lock()
+	defer s.aliasLookupLock.Unlock()
+	s.aliasLookup = nil
+	s.aliasLookupUID = nil
+}
+
+func (s *DevConvEmojiSource) OnLogout(mctx libkb.MetaContext) error {
+	s.clearAliasLookup()
+	return nil
+}
+
+func (s *DevConvEmojiSource) OnDbNuke(mctx libkb.MetaContext) error {
+	s.clearAliasLookup()
+	return nil
 }
 
 func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID,
@@ -168,14 +196,10 @@ func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID
 	}
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	// saving fails unless uid is the active user, so a fetch that finishes
-	// after an account switch leaves the next user's lookup alone
-	if err := s.encryptedDB(uid).Put(ctx, s.dbKey(uid), aliasLookup); err != nil {
-		return err
-	}
-	s.aliasLookup = aliasLookup
-	s.aliasLookupUID = uid
-	return nil
+	// a fetch that finishes after an account switch leaves the next user's
+	// lookup alone
+	s.cacheAliasLookupLocked(uid, aliasLookup)
+	return s.encryptedDB(uid).Put(ctx, s.dbKey(uid), aliasLookup)
 }
 
 func (s *DevConvEmojiSource) addAdvanced(ctx context.Context, uid gregor1.UID,
