@@ -41,13 +41,7 @@ func newTrackStorage(g *globals.Context) *trackStorage {
 }
 
 func (t *trackStorage) encryptedDB(uid gregor1.UID) *encrypteddb.EncryptedDB {
-	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return storage.GetSecretBoxKeyWithUID(ctx, t.G().ExternalG(), uid)
-	}
-	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
-		return g.LocalChatDb
-	}
-	return encrypteddb.New(t.G().ExternalG(), dbFn, keyFn)
+	return storage.NewUserEncryptedDB(t.G().ExternalG(), uid)
 }
 
 func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {

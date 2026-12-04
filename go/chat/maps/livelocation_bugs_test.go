@@ -41,12 +41,17 @@ var (
 // context down only after every tracker has exited, instead of under them.
 // Start must be called so goTrackerLocked will actually launch trackers
 // (it no-ops when !l.started).
-func newLiveLocationBugsTestTracker(t *testing.T, tc libkb.TestContext, chatUI libkb.ChatUI) *LiveLocationTracker {
-	t.Cleanup(tc.Cleanup)
+// newLiveLocationTestGlobals sets up what a tracker needs to run without a
+// server: a mock chat helper and chatUI.
+func newLiveLocationTestGlobals(tc libkb.TestContext, chatUI libkb.ChatUI) *globals.Context {
 	tc.G.ChatHelper = kbtest.NewMockChatHelper()
 	tc.G.SetUIRouter(kbtest.NewMockUIRouter(chatUI))
-	g := globals.NewContext(tc.G, &globals.ChatContext{CtxFactory: nilCtxFactory{}})
-	l := NewLiveLocationTracker(g)
+	return globals.NewContext(tc.G, &globals.ChatContext{CtxFactory: nilCtxFactory{}})
+}
+
+func newLiveLocationBugsTestTracker(t *testing.T, tc libkb.TestContext, chatUI libkb.ChatUI) *LiveLocationTracker {
+	t.Cleanup(tc.Cleanup)
+	l := NewLiveLocationTracker(newLiveLocationTestGlobals(tc, chatUI))
 	l.Start(context.Background(), watchBugsTestUID)
 	t.Cleanup(func() {
 		l.StopAllTracking(context.Background())

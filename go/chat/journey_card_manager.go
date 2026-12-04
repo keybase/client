@@ -173,19 +173,13 @@ func NewJourneyCardManagerSingleUser(g *globals.Context, ri func() chat1.RemoteI
 		// lru.New only panics if size <= 0
 		log.Panicf("Could not create lru cache: %v", err)
 	}
-	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
-		return g.LocalChatDb
-	}
-	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return storage.GetSecretBoxKeyWithUID(ctx, g.ExternalG(), uid)
-	}
 	return &JourneyCardManagerSingleUser{
 		Contextified: globals.NewContextified(g),
 		ri:           ri,
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "JourneyCardManager", false),
 		uid:          uid,
 		lru:          lru,
-		encryptedDB:  encrypteddb.New(g.ExternalG(), dbFn, keyFn),
+		encryptedDB:  storage.NewUserEncryptedDB(g.ExternalG(), uid),
 	}
 }
 

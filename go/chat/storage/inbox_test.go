@@ -1003,18 +1003,13 @@ func setupInboxNoSignupTest(t *testing.T, name string, keyFn encrypteddb.KeyFn) 
 		keybase1.UserVersion{Uid: kuid, EldestSeqno: 1}, deviceID, nil, nil, "testuser-mac", 0,
 		libkb.KeychainModeNone))
 	inbox := NewInbox(tc.Context())
-	inbox.encryptedDB = newTestEncryptedDB(tc.G, keyFn)
+	inbox.encryptedDB = encrypteddb.New(tc.G,
+		func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb }, keyFn)
 	return tc, inbox, gregor1.UID(kuid.ToBytes())
 }
 
 func fixedKeyFn(key *[32]byte) encrypteddb.KeyFn {
 	return func(context.Context) ([32]byte, error) { return *key, nil }
-}
-
-// newTestEncryptedDB is the chat local DB behind a caller-controlled secretbox
-// key function, for tests that have no server-signed-up user.
-func newTestEncryptedDB(g *libkb.GlobalContext, keyFn encrypteddb.KeyFn) *encrypteddb.EncryptedDB {
-	return encrypteddb.New(g, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb }, keyFn)
 }
 
 func TestInboxUndecryptableIsClearedThenMisses(t *testing.T) {

@@ -55,7 +55,8 @@ func TestGiphyStoreConcurrentStores(t *testing.T) {
 	wg.Wait()
 
 	var entry giphyDiskEntry
-	found, err := newTestEncryptedDB(tc.G, k.fn).Get(ctx, newTestGiphyStore(tc, k).dbKey(uid), &entry)
+	store := newTestGiphyStore(tc, k)
+	found, err := store.encryptedDB(uid).Get(ctx, store.dbKey(uid), &entry)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, workers*iters, entry.Data.Results[giphy.TargetUrl].Count)

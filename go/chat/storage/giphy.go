@@ -47,74 +47,7 @@ func (g GiphyInternalStorage) deepCopy() GiphyInternalStorage {
 	return res
 }
 
-// giphyMemCacheImpl stores and hands out copies, so no caller ever holds the
-// cached map.
-type giphyMemCacheImpl struct {
-	sync.RWMutex
-
-	// gen counts clears (logout, DB nuke), so data read before one is never
-	// written back after it.
-	gen  uint64
-	uid  gregor1.UID
-	data GiphyInternalStorage
-}
-
-func newGiphyMemCacheImpl() *giphyMemCacheImpl {
-	return &giphyMemCacheImpl{
-		data: NewGiphyInternalStorage(),
-	}
-}
-
-// Get returns a copy of uid's data, if cached, and the generation to pass to Put.
-func (i *giphyMemCacheImpl) Get(uid gregor1.UID) (bool, GiphyInternalStorage, uint64) {
-	i.RLock()
-	defer i.RUnlock()
-	if !uid.Eq(i.uid) {
-		return false, NewGiphyInternalStorage(), i.gen
-	}
-	return true, i.data.deepCopy(), i.gen
-}
-
-// Put caches a copy of data for uid, unless the cache was cleared since gen
-// was read; then it does nothing. If write is set, it runs first, under the
-// cache lock, and data is cached only if it succeeds.
-func (i *giphyMemCacheImpl) Put(uid gregor1.UID, data GiphyInternalStorage, gen uint64,
-	write func() error,
-) error {
-	i.Lock()
-	defer i.Unlock()
-	if gen != i.gen {
-		return nil
-	}
-	if write != nil {
-		if err := write(); err != nil {
-			return err
-		}
-	}
-	i.uid = uid
-	i.data = data.deepCopy()
-	return nil
-}
-
-func (i *giphyMemCacheImpl) clearMemCaches() {
-	i.Lock()
-	defer i.Unlock()
-	i.gen++
-	i.data = NewGiphyInternalStorage()
-	i.uid = nil
-}
-
-func (i *giphyMemCacheImpl) OnLogout(mctx libkb.MetaContext) error {
-	i.clearMemCaches()
-	return nil
-}
-
-func (i *giphyMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
-	i.clearMemCaches()
-	return nil
-}
-
-var giphyMemCache = newGiphyMemCacheImpl()
+var giphyMemCache = &userMemCache[GiphyInternalStorage]{}
 
 // giphyStoreLock serializes every GiphyStore's read-modify-write of the shared
 // giphyMemCache and disk entry. Callers make a new GiphyStore per call, so a
@@ -189,9 +122,13 @@ func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (
 			s.Debug(ctx, "unable to delete cache entry: %v", err)
 		}
 	default:
-		cache = entry.Data.deepCopy()
+		cache = entry.Data
+		if cache.Results == nil {
+			cache.Results = make(map[string]GiphyResultFrequency)
+		}
 	}
-	return cache, gen, giphyMemCache.Put(uid, cache, gen, nil)
+	giphyMemCache.Put(uid, cache, gen)
+	return cache, gen, nil
 }
 
 func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
@@ -214,19 +151,10 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 		}
 	}
 
-	// Write to disk and then memory, unless a logout or DB nuke cleared the
-	// memory cache after gen was read. The key is fetched before that check,
-	// since fetching it can wait on the logout.
-	dat, err := s.encryptedDB(uid).Encode(ctx, giphyDiskEntry{
+	return giphyMemCache.write(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, cache, giphyDiskEntry{
 		Version: giphyDiskVersion,
 		Data:    cache,
-	})
-	if err != nil {
-		return err
-	}
-	return giphyMemCache.Put(uid, cache, gen, func() error {
-		return s.encryptedDB(uid).PutRaw(s.dbKey(uid), dat)
-	})
+	}, gen)
 }
 
 type giphyFrequencyResultWithScore struct {

@@ -13,7 +13,7 @@ import (
 func (l *LiveLocationTracker) currentWorkCtx() context.Context {
 	l.Lock()
 	defer l.Unlock()
-	return l.trackerCtxLocked()
+	return l.workCtx
 }
 
 // Start while already started for the same user (the login hooks run again

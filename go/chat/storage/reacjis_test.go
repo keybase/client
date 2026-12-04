@@ -241,51 +241,21 @@ func TestReacjiStoreFailedHarvestKeepsHistory(t *testing.T) {
 		store.GetInternalStore(ctx, uid).FrequencyMap)
 }
 
-// testDevices switches the active device between users without a server
-// signup. Each user keeps one device encryption key, so data a user wrote
-// stays readable when the test switches back to them.
-type testDevices struct {
-	t    *testing.T
-	tc   kbtest.ChatTestContext
-	keys map[string]libkb.NaclDHKeyPair
-}
-
-func (d *testDevices) switchTo(username string) gregor1.UID {
-	if d.keys == nil {
-		d.keys = make(map[string]libkb.NaclDHKeyPair)
-	}
-	key, ok := d.keys[username]
-	if !ok {
-		var err error
-		key, err = libkb.GenerateNaclDHKeyPair()
-		require.NoError(d.t, err)
-		d.keys[username] = key
-	}
-	require.NoError(d.t, d.tc.G.ActiveDevice.Clear())
-	kuid := libkb.UsernameToUID(username)
-	deviceID, err := libkb.NewDeviceID()
-	require.NoError(d.t, err)
-	require.NoError(d.t, d.tc.G.ActiveDevice.Set(libkb.NewMetaContextForTest(d.tc.TestContext),
-		keybase1.UserVersion{Uid: kuid, EldestSeqno: 1}, deviceID, nil, key, username+"-mac", 0,
-		libkb.KeychainModeNone))
-	return gregor1.UID(kuid.ToBytes())
-}
-
 // A call still running for the previous user must not read or write that
 // user's entry with the new user's key.
 func TestReacjiStoreLeftoverCallAfterSwitch(t *testing.T) {
 	tc, _, _ := setupReacjiTest(t, "reacjiLeftoverCall")
 	defer tc.Cleanup()
 	ctx := context.TODO()
-	devices := &testDevices{t: t, tc: tc}
+	var devices kbtest.TestDevices
 	store := NewReacjiStore(tc.Context())
 
-	alice := devices.switchTo("testuser")
+	alice := gregor1.UID(devices.SwitchTo(tc.TestContext, "testuser").ToBytes())
 	require.NoError(t, store.PutReacji(ctx, alice, ":tada:"))
 
 	// the memory cache still holds alice's data, as it does for a call that
 	// read it just before the switch
-	devices.switchTo("testuser2")
+	devices.SwitchTo(tc.TestContext, "testuser2")
 	require.Error(t, store.PutReacji(ctx, alice, ":tada:"))
 	reacjiMemCache.clearMemCaches()
 	require.Error(t, store.PutReacji(ctx, alice, ":tada:"))
@@ -294,7 +264,7 @@ func TestReacjiStoreLeftoverCallAfterSwitch(t *testing.T) {
 	require.NoError(t, tc.G.ActiveDevice.Clear())
 	require.ErrorAs(t, store.PutReacji(ctx, alice, ":tada:"), &libkb.LoginRequiredError{})
 
-	devices.switchTo("testuser")
+	devices.SwitchTo(tc.TestContext, "testuser")
 	reacjiMemCache.clearMemCaches()
 	require.Equal(t, map[string]int{":tada:": 1}, store.GetInternalStore(ctx, alice).FrequencyMap)
 }

@@ -83,74 +83,7 @@ func (r ReacjiInternalStorage) deepCopy() ReacjiInternalStorage {
 	return res
 }
 
-// reacjiMemCacheImpl stores and hands out copies, so no caller ever holds the
-// cached maps.
-type reacjiMemCacheImpl struct {
-	sync.RWMutex
-
-	// gen counts clears (logout, DB nuke), so data read before one is never
-	// written back after it.
-	gen  uint64
-	uid  gregor1.UID
-	data ReacjiInternalStorage
-}
-
-func newReacjiMemCacheImpl() *reacjiMemCacheImpl {
-	return &reacjiMemCacheImpl{
-		data: NewReacjiInternalStorage(),
-	}
-}
-
-// Get returns a copy of uid's data, if cached, and the generation to pass to Put.
-func (i *reacjiMemCacheImpl) Get(uid gregor1.UID) (bool, ReacjiInternalStorage, uint64) {
-	i.RLock()
-	defer i.RUnlock()
-	if !uid.Eq(i.uid) {
-		return false, NewReacjiInternalStorage(), i.gen
-	}
-	return true, i.data.deepCopy(), i.gen
-}
-
-// Put caches a copy of data for uid, unless the cache was cleared since gen
-// was read; then it does nothing. If write is set, it runs first, under the
-// cache lock, and data is cached only if it succeeds.
-func (i *reacjiMemCacheImpl) Put(uid gregor1.UID, data ReacjiInternalStorage, gen uint64,
-	write func() error,
-) error {
-	i.Lock()
-	defer i.Unlock()
-	if gen != i.gen {
-		return nil
-	}
-	if write != nil {
-		if err := write(); err != nil {
-			return err
-		}
-	}
-	i.uid = uid
-	i.data = data.deepCopy()
-	return nil
-}
-
-func (i *reacjiMemCacheImpl) clearMemCaches() {
-	i.Lock()
-	defer i.Unlock()
-	i.gen++
-	i.data = NewReacjiInternalStorage()
-	i.uid = nil
-}
-
-func (i *reacjiMemCacheImpl) OnLogout(mctx libkb.MetaContext) error {
-	i.clearMemCaches()
-	return nil
-}
-
-func (i *reacjiMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
-	i.clearMemCaches()
-	return nil
-}
-
-var reacjiMemCache = newReacjiMemCacheImpl()
+var reacjiMemCache = &userMemCache[ReacjiInternalStorage]{}
 
 // reacjiStoreLock serializes every ReacjiStore's read-modify-write of the
 // shared reacjiMemCache and disk entry. Callers make a new ReacjiStore per
@@ -253,7 +186,8 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 			}
 		}
 	}
-	return cache, gen, reacjiMemCache.Put(uid, cache, gen, nil)
+	reacjiMemCache.Put(uid, cache, gen)
+	return cache, gen, nil
 }
 
 func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode string) error {
@@ -272,20 +206,13 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 	return s.putLocked(ctx, uid, cache, gen)
 }
 
-// putLocked writes cache to disk and then to the memory cache, unless a logout
-// or DB nuke cleared the memory cache after gen was read. The key is fetched
-// before that check, since fetching it can wait on the logout.
+// putLocked writes cache to disk and then to the memory cache; see
+// userMemCache.write.
 func (s *ReacjiStore) putLocked(ctx context.Context, uid gregor1.UID, cache ReacjiInternalStorage, gen uint64) error {
-	dat, err := s.encryptedDB(uid).Encode(ctx, reacjiDiskEntry{
+	return reacjiMemCache.write(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, cache, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
-	})
-	if err != nil {
-		return err
-	}
-	return reacjiMemCache.Put(uid, cache, gen, func() error {
-		return s.encryptedDB(uid).PutRaw(s.dbKey(uid), dat)
-	})
+	}, gen)
 }
 
 func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
