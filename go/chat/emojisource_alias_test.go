@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/keybase/client/go/chat/globals"
+	"github.com/keybase/client/go/chat/storage"
 	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/encrypteddb"
 	"github.com/keybase/client/go/externalstest"
@@ -102,4 +104,50 @@ func TestEmojiSourceAliasLookupStaysInMemory(t *testing.T) {
 	s.aliasLookupLock.Lock()
 	require.Nil(t, s.aliasLookup, "the lookup outlived the DB nuke")
 	s.aliasLookupLock.Unlock()
+}
+
+// The logout and DB nuke hooks must not wait on a lookup read that is waiting
+// on its key, and what that read returns must not be kept after them.
+func TestEmojiSourceAliasLookupClearDoesNotWaitOnDisk(t *testing.T) {
+	tc := externalstest.SetupTest(t, "emojiAliasClearNoWait", 1)
+	defer tc.Cleanup()
+	g := globals.NewContext(tc.G, &globals.ChatContext{})
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	party := map[string]chat1.Emoji{"party": stockAliasEmoji("party", ":tada:")}
+	require.NoError(t, NewDevConvEmojiSource(g, nil).putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
+
+	s := NewDevConvEmojiSource(g, nil)
+	fetching := make(chan struct{})
+	release := make(chan struct{})
+	s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB {
+		return encrypteddb.New(tc.G, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
+			func(ctx context.Context) ([32]byte, error) {
+				close(fetching)
+				<-release
+				return storage.GetSecretBoxKeyWithUID(ctx, tc.G, alice)
+			})
+	}
+	read := make(chan bool)
+	go func() { read <- harvestsAlias(t, s, alice, "party") }()
+	<-fetching
+
+	cleared := make(chan struct{})
+	go func() {
+		_ = s.OnLogout(libkb.NewMetaContextForTest(tc))
+		close(cleared)
+	}()
+	select {
+	case <-cleared:
+	case <-time.After(time.Second):
+		close(release)
+		<-read
+		require.FailNow(t, "the logout hook waited on the lookup read")
+	}
+	close(release)
+	require.True(t, <-read)
+	s.aliasLookupLock.Lock()
+	defer s.aliasLookupLock.Unlock()
+	require.Nil(t, s.aliasLookup, "a lookup read before the logout was kept after it")
 }

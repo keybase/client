@@ -93,10 +93,18 @@ type DevConvEmojiSource struct {
 	globals.Contextified
 	utils.DebugLabeler
 
+	// aliasLookupOpLock serializes getAliasLookup and putAliasLookup, which
+	// read and write the lookup on disk. The logout and DB nuke hooks don't
+	// take it, so they never wait on disk.
+	aliasLookupOpLock sync.Mutex
+	// aliasLookupLock guards the in-memory lookup below.
 	aliasLookupLock sync.Mutex
 	aliasLookup     map[string]chat1.Emoji
 	// aliasLookupUID is the user aliasLookup belongs to.
 	aliasLookupUID gregor1.UID
+	// aliasLookupGen counts clears, so a lookup read before one is not kept
+	// after it.
+	aliasLookupGen uint64
 	ri             func() chat1.RemoteInterface
 	encryptedDB    func(uid gregor1.UID) *encrypteddb.EncryptedDB
 
@@ -139,25 +147,39 @@ func (s *DevConvEmojiSource) dbKey(uid gregor1.UID) libkb.DbKey {
 }
 
 func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID) (res map[string]chat1.Emoji, err error) {
-	s.aliasLookupLock.Lock()
-	defer s.aliasLookupLock.Unlock()
-	if s.aliasLookup != nil && s.aliasLookupUID.Eq(uid) {
-		res = make(map[string]chat1.Emoji, len(s.aliasLookup))
-		maps.Copy(res, s.aliasLookup)
+	s.aliasLookupOpLock.Lock()
+	defer s.aliasLookupOpLock.Unlock()
+	res, gen, found := s.cachedAliasLookup(uid)
+	if found {
 		return res, nil
 	}
 	res = make(map[string]chat1.Emoji)
 	s.Debug(ctx, "getAliasLookup: missed alias lookup, reading from disk")
 	// Rebuilt by the next full emoji fetch when the stored lookup is unusable.
-	found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &res)
+	found, err = s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &res)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		res = make(map[string]chat1.Emoji)
 	}
-	s.cacheAliasLookupLocked(uid, res)
+	s.aliasLookupLock.Lock()
+	defer s.aliasLookupLock.Unlock()
+	if gen == s.aliasLookupGen {
+		s.cacheAliasLookupLocked(uid, res)
+	}
 	return maps.Clone(res), nil
+}
+
+// cachedAliasLookup returns a copy of uid's lookup if it is in memory, and the
+// current clear count.
+func (s *DevConvEmojiSource) cachedAliasLookup(uid gregor1.UID) (res map[string]chat1.Emoji, gen uint64, found bool) {
+	s.aliasLookupLock.Lock()
+	defer s.aliasLookupLock.Unlock()
+	if s.aliasLookup != nil && s.aliasLookupUID.Eq(uid) {
+		return maps.Clone(s.aliasLookup), s.aliasLookupGen, true
+	}
+	return nil, s.aliasLookupGen, false
 }
 
 // cacheAliasLookupLocked keeps lookup in memory, if it is the active user's.
@@ -173,6 +195,7 @@ func (s *DevConvEmojiSource) cacheAliasLookupLocked(uid gregor1.UID, lookup map[
 func (s *DevConvEmojiSource) clearAliasLookup() {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
+	s.aliasLookupGen++
 	s.aliasLookup = nil
 	s.aliasLookupUID = nil
 }
@@ -194,11 +217,13 @@ func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID
 	if opts.OnlyInTeam {
 		return nil
 	}
-	s.aliasLookupLock.Lock()
-	defer s.aliasLookupLock.Unlock()
+	s.aliasLookupOpLock.Lock()
+	defer s.aliasLookupOpLock.Unlock()
 	// a fetch that finishes after an account switch leaves the next user's
 	// lookup alone
+	s.aliasLookupLock.Lock()
 	s.cacheAliasLookupLocked(uid, aliasLookup)
+	s.aliasLookupLock.Unlock()
 	return s.encryptedDB(uid).Put(ctx, s.dbKey(uid), aliasLookup)
 }
 
