@@ -34,11 +34,12 @@ type userMemCache[T interface{ deepCopy() T }] struct {
 	// key fetch or disk read.
 	opMu sync.Mutex
 
+	// mu guards the fields below.
 	mu sync.Mutex
-	// gen counts clears (logout, DB nuke), which it counts when their hooks
-	// run. Data read before a clear is never cached after it, and is not
-	// written back once the hook has run; a write can still land between the
-	// clear starting and its hook (see writeLocked).
+	// gen counts clears (the logout and DB nuke hooks). Data read before a
+	// clear is never cached after it, and is not written back once the clear
+	// has run; a write can still land between a logout or DB nuke starting
+	// and its hook (see writeLocked).
 	gen  uint64
 	uid  gregor1.UID
 	data T

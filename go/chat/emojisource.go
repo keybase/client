@@ -93,17 +93,17 @@ type DevConvEmojiSource struct {
 	globals.Contextified
 	utils.DebugLabeler
 
-	// aliasLookupOpLock serializes getAliasLookup and putAliasLookup, which
-	// read and write the lookup on disk. The logout and DB nuke hooks don't
-	// take it, so they never wait on disk.
+	// aliasLookupOpLock serializes getAliasLookup and putAliasLookup. Clears
+	// do not take it, so a logout or DB nuke never waits on a key fetch or
+	// disk read.
 	aliasLookupOpLock sync.Mutex
-	// aliasLookupLock guards the in-memory lookup below.
+	// aliasLookupLock guards aliasLookup, aliasLookupUID and aliasLookupGen.
 	aliasLookupLock sync.Mutex
 	aliasLookup     map[string]chat1.Emoji
 	// aliasLookupUID is the user aliasLookup belongs to.
 	aliasLookupUID gregor1.UID
-	// aliasLookupGen counts clears, so a lookup read before one is not kept
-	// after it.
+	// aliasLookupGen counts clears (the logout and DB nuke hooks). A lookup
+	// read before a clear is never cached after it.
 	aliasLookupGen uint64
 	ri             func() chat1.RemoteInterface
 	encryptedDB    func(uid gregor1.UID) *encrypteddb.EncryptedDB
