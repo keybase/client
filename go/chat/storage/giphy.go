@@ -18,6 +18,8 @@ import (
 
 const (
 	giphyDiskVersion = 2
+	// giphyMaxResults caps the saved history; the UI shows at most 7.
+	giphyMaxResults = 100
 )
 
 // track frequency/mtime of giphy search results that are sent.
@@ -206,6 +208,11 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 	resultItem.Count++
 	resultItem.Mtime = gregor1.ToTime(time.Now())
 	cache.Results[giphy.TargetUrl] = resultItem
+	if len(cache.Results) > giphyMaxResults {
+		for _, p := range rankGiphyResults(cache.Results)[giphyMaxResults:] {
+			delete(cache.Results, p.result.Result.TargetUrl)
+		}
+	}
 
 	// Write to disk and then memory, unless a logout or DB nuke cleared the
 	// memory cache after gen was read. The key is fetched before that check,
@@ -227,6 +234,23 @@ type giphyFrequencyResultWithScore struct {
 	score  float64
 }
 
+// rankGiphyResults orders results by score (frequency and mtime) and then
+// alphabetically.
+func rankGiphyResults(results map[string]GiphyResultFrequency) []giphyFrequencyResultWithScore {
+	pairs := make([]giphyFrequencyResultWithScore, 0, len(results))
+	for _, res := range results {
+		score := ScoreByFrequencyAndMtime(res.Count, res.Mtime)
+		pairs = append(pairs, giphyFrequencyResultWithScore{result: res, score: score})
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].score == pairs[j].score {
+			return pairs[i].result.Result.TargetUrl < pairs[j].result.Result.TargetUrl
+		}
+		return pairs[i].score > pairs[j].score
+	})
+	return pairs
+}
+
 // GiphyResults returns the user's most frequently used giphy results.
 // Results are ordered by frequency and then alphabetically but may be empty
 func (s *GiphyStore) GiphyResults(ctx context.Context, uid gregor1.UID, limit int) []chat1.GiphySearchResult {
@@ -237,18 +261,7 @@ func (s *GiphyStore) GiphyResults(ctx context.Context, uid gregor1.UID, limit in
 		return nil
 	}
 
-	pairs := make([]giphyFrequencyResultWithScore, 0, len(cache.Results))
-	for _, res := range cache.Results {
-		score := ScoreByFrequencyAndMtime(res.Count, res.Mtime)
-		pairs = append(pairs, giphyFrequencyResultWithScore{result: res, score: score})
-	}
-	// sort by frequency and then alphabetically
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].score == pairs[j].score {
-			return pairs[i].result.Result.TargetUrl < pairs[j].result.Result.TargetUrl
-		}
-		return pairs[i].score > pairs[j].score
-	})
+	pairs := rankGiphyResults(cache.Results)
 	if len(pairs) > limit {
 		pairs = pairs[:limit]
 	}

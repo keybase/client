@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -118,4 +119,26 @@ func TestGiphyStoreCorruptEntryIsDropped(t *testing.T) {
 	require.NoError(t, store.Put(ctx, uid, giphy2))
 	giphyMemCache.clearMemCaches()
 	require.Equal(t, []chat1.GiphySearchResult{giphy2}, store.GiphyResults(ctx, uid, 5))
+}
+
+// The saved history keeps the best-scoring results up to a cap.
+func TestGiphyStoreResultsAreCapped(t *testing.T) {
+	tc, k, uid := setupGiphyTest(t, "giphyCapped")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestGiphyStore(tc, k)
+
+	keep := chat1.GiphySearchResult{TargetUrl: "url-keep"}
+	require.NoError(t, store.Put(ctx, uid, keep))
+	require.NoError(t, store.Put(ctx, uid, keep))
+	// the rest tie on score, so the alphabetically last one goes first
+	for i := range giphyMaxResults {
+		require.NoError(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: fmt.Sprintf("url%03d", i)}))
+	}
+
+	giphyMemCache.clearMemCaches()
+	results := store.GiphyResults(ctx, uid, giphyMaxResults+1)
+	require.Len(t, results, giphyMaxResults)
+	require.Equal(t, keep, results[0])
+	require.Equal(t, fmt.Sprintf("url%03d", giphyMaxResults-2), results[len(results)-1].TargetUrl)
 }
