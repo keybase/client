@@ -41,6 +41,7 @@ func NewGiphyInternalStorage() GiphyInternalStorage {
 	}
 }
 
+//nolint:unused // userMemCache calls it through its type constraint, which the linter misses
 func (g GiphyInternalStorage) deepCopy() GiphyInternalStorage {
 	res := NewGiphyInternalStorage()
 	maps.Copy(res.Results, g.Results)
