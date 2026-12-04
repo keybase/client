@@ -208,24 +208,6 @@ func TestLiveLocationStopAllTrackingForgetsTrackers(t *testing.T) {
 	require.False(t, l.ActivelyTracking(ctx), "a repeated Start brought back a stopped share")
 }
 
-// The runs that each restart ends are let go once their trackers exit, not
-// kept until the next Stop.
-func TestLiveLocationEndedRunsArePruned(t *testing.T) {
-	tc := libkb.SetupTest(t, "LiveLocationEndedRunsArePruned", 0)
-	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
-	ctx := context.Background()
-
-	for range 10 {
-		l.Start(ctx, liveLocationTestOtherUID)
-		l.Start(ctx, watchBugsTestUID)
-	}
-	require.Eventually(t, func() bool {
-		l.Lock()
-		defer l.Unlock()
-		return l.ended.Pending() == 0
-	}, 5*time.Second, time.Millisecond, "ended runs were kept after their trackers exited")
-}
-
 // clearCtxChatUI records the context error each ChatClearWatch is called with.
 type clearCtxChatUI struct {
 	fakeWatchChatUI

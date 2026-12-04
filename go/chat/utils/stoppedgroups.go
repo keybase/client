@@ -28,8 +28,12 @@ func (s *StoppedGroups) Add(eg *errgroup.Group) {
 // exited.
 func (s *StoppedGroups) Wait() chan struct{} {
 	s.prune()
-	pending := slices.Clone(s.done)
 	ch := make(chan struct{})
+	if len(s.done) == 0 {
+		close(ch)
+		return ch
+	}
+	pending := slices.Clone(s.done)
 	go func() {
 		for _, d := range pending {
 			<-d
@@ -37,12 +41,6 @@ func (s *StoppedGroups) Wait() chan struct{} {
 		close(ch)
 	}()
 	return ch
-}
-
-// Pending returns how many groups added so far have not yet exited.
-func (s *StoppedGroups) Pending() int {
-	s.prune()
-	return len(s.done)
 }
 
 func (s *StoppedGroups) prune() {

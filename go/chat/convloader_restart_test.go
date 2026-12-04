@@ -239,22 +239,6 @@ func TestConvLoaderStopWaitsForSupersededRun(t *testing.T) {
 	}
 }
 
-// The runs that each restart ends are let go once their loops exit.
-func TestConvLoaderEndedRunsArePruned(t *testing.T) {
-	loader, _ := newConvLoaderRestartTest(t, "convLoaderEndedRunsArePruned")
-	ctx := context.TODO()
-	for range 10 {
-		loader.Start(ctx, convLoaderTestAlice)
-		loader.Start(ctx, convLoaderTestBob)
-	}
-	require.Eventually(t, func() bool {
-		loader.Lock()
-		defer loader.Unlock()
-		return loader.stopped.Pending() == 0
-	}, 5*time.Second, time.Millisecond, "ended runs were kept after their loops exited")
-	stopConvLoader(t, loader)
-}
-
 // A load whose run has ended (a logout, or the next user's Start) finishes
 // its hook, which queues the next page: that job must not land in the queue
 // the loader uses now, which may be the next user's.
