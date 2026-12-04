@@ -3,6 +3,9 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
+	"runtime"
 	"testing"
 	"time"
 
@@ -201,4 +204,45 @@ func TestEmojiSourceAliasLookupFetchOvertakenByClear(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, found, "a fetch overtaken by a %s saved its lookup", name)
 	}
+}
+
+// harvestBytes returns the bytes allocated per fast harvest of one alias, with
+// lookup saved as uid's alias lookup.
+func harvestBytes(t *testing.T, g *globals.Context, uid gregor1.UID, lookup map[string]chat1.Emoji) uint64 {
+	ctx := context.TODO()
+	s := NewDevConvEmojiSource(g, nil)
+	require.NoError(t, s.putAliasLookupNow(ctx, uid, lookup, chat1.EmojiFetchOpts{}))
+	require.True(t, harvestsAlias(t, s, uid, "party"))
+	const calls = 50
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range calls {
+		if _, err := s.Harvest(ctx, ":party:", uid, chat1.ConversationID{}, types.EmojiHarvestModeFast); err != nil {
+			require.NoError(t, err)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	return (after.TotalAlloc - before.TotalAlloc) / calls
+}
+
+// Showing the reacji picker harvests each custom reacji in the user's history
+// on every call, so one harvest must not cost more with a larger alias lookup.
+func TestEmojiSourceHarvestCostIsIndependentOfLookupSize(t *testing.T) {
+	tc := externalstest.SetupTest(t, "emojiHarvestCost", 1)
+	defer tc.Cleanup()
+	g := globals.NewContext(tc.G, &globals.ChatContext{})
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+
+	small := map[string]chat1.Emoji{"party": stockAliasEmoji("party", ":tada:")}
+	large := maps.Clone(small)
+	for i := range 20000 {
+		alias := fmt.Sprintf("emoji%d", i)
+		large[alias] = stockAliasEmoji(alias, ":tada:")
+	}
+	smallBytes := harvestBytes(t, g, alice, small)
+	largeBytes := harvestBytes(t, g, alice, large)
+	require.Less(t, largeBytes, 2*smallBytes+64*1024,
+		"a harvest allocated %d bytes with a large lookup, %d with a small one", largeBytes, smallBytes)
 }

@@ -42,15 +42,16 @@ func TestEmojiAliasLookupUndecryptableIsMiss(t *testing.T) {
 	require.NoError(t, newSource().putAliasLookupNow(ctx, uid, written, chat1.EmojiFetchOpts{}))
 
 	key[0] = 2
-	res, err := newSource().getAliasLookup(ctx, uid)
+	res, empty, err := newSource().getAliases(ctx, uid, []string{"party"})
 	require.NoError(t, err)
 	require.Empty(t, res)
+	require.True(t, empty)
 	_, found, err := g.LocalChatDb.GetRaw(newSource().dbKey(uid))
 	require.NoError(t, err)
 	require.False(t, found, "undecryptable alias lookup must be deleted")
 
 	require.NoError(t, newSource().putAliasLookupNow(ctx, uid, written, chat1.EmojiFetchOpts{}))
-	res, err = newSource().getAliasLookup(ctx, uid)
+	res, _, err = newSource().getAliases(ctx, uid, []string{"party"})
 	require.NoError(t, err)
 	require.Equal(t, written, res)
 }

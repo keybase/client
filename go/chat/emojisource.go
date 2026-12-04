@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"image/gif"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"sort"
@@ -97,7 +96,7 @@ type DevConvEmojiSource struct {
 	globals.Contextified
 	utils.DebugLabeler
 
-	// aliasLookupOpLock serializes getAliasLookup and putAliasLookup. Clears
+	// aliasLookupOpLock serializes getAliases and putAliasLookup. Clears
 	// do not take it, so a logout or DB nuke never waits on a key fetch or
 	// disk read.
 	aliasLookupOpLock sync.Mutex
@@ -150,40 +149,60 @@ func (s *DevConvEmojiSource) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
-func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID) (res map[string]chat1.Emoji, err error) {
+// getAliases returns the entries of uid's alias lookup for names, and whether
+// the lookup is empty. The active user's lookup is kept in memory once read
+// from disk, and only the entries asked for are copied out of it.
+func (s *DevConvEmojiSource) getAliases(ctx context.Context, uid gregor1.UID, names []string) (
+	res map[string]chat1.Emoji, empty bool, err error,
+) {
 	s.aliasLookupOpLock.Lock()
 	defer s.aliasLookupOpLock.Unlock()
-	res, gen, found := s.cachedAliasLookup(uid)
+	res, empty, gen, found := s.cachedAliases(uid, names)
 	if found {
-		return res, nil
+		return res, empty, nil
 	}
-	res = make(map[string]chat1.Emoji)
-	s.Debug(ctx, "getAliasLookup: missed alias lookup, reading from disk")
+	lookup := make(map[string]chat1.Emoji)
+	s.Debug(ctx, "getAliases: missed alias lookup, reading from disk")
 	// Rebuilt by the next full emoji fetch when the stored lookup is unusable.
-	found, err = s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &res)
+	found, err = s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &lookup)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !found {
-		res = make(map[string]chat1.Emoji)
+		lookup = make(map[string]chat1.Emoji)
 	}
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
 	if gen == s.aliasLookupGen {
-		s.cacheAliasLookupLocked(uid, res)
+		s.cacheAliasLookupLocked(uid, lookup)
 	}
-	return maps.Clone(res), nil
+	res, empty = pickAliases(lookup, names)
+	return res, empty, nil
 }
 
-// cachedAliasLookup returns a copy of uid's lookup if it is in memory, and the
-// current clear count.
-func (s *DevConvEmojiSource) cachedAliasLookup(uid gregor1.UID) (res map[string]chat1.Emoji, gen uint64, found bool) {
+// cachedAliases returns what getAliases does if uid's lookup is in memory,
+// and the current clear count.
+func (s *DevConvEmojiSource) cachedAliases(uid gregor1.UID, names []string) (
+	res map[string]chat1.Emoji, empty bool, gen uint64, found bool,
+) {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
 	if s.aliasLookup != nil && s.aliasLookupUID.Eq(uid) {
-		return maps.Clone(s.aliasLookup), s.aliasLookupGen, true
+		res, empty = pickAliases(s.aliasLookup, names)
+		return res, empty, s.aliasLookupGen, true
 	}
-	return nil, s.aliasLookupGen, false
+	return nil, false, s.aliasLookupGen, false
+}
+
+// pickAliases returns lookup's entries for names, and whether lookup is empty.
+func pickAliases(lookup map[string]chat1.Emoji, names []string) (map[string]chat1.Emoji, bool) {
+	res := make(map[string]chat1.Emoji, len(names))
+	for _, name := range names {
+		if emoji, ok := lookup[name]; ok {
+			res[name] = emoji
+		}
+	}
+	return res, len(lookup) == 0
 }
 
 // cacheAliasLookupLocked keeps lookup in memory, if it is the active user's.
@@ -955,7 +974,11 @@ func (s *DevConvEmojiSource) Harvest(ctx context.Context, body string, uid grego
 	ctx = globals.CtxMakeEmojiHarvester(ctx)
 	defer s.Trace(ctx, &err, "Harvest: mode: %v", mode)()
 	s.Debug(ctx, "Harvest: %d matches found", len(matches))
-	aliasMap, err := s.getAliasLookup(ctx, uid)
+	names := make([]string, 0, len(matches))
+	for _, match := range matches {
+		names = append(names, match.name)
+	}
+	aliasMap, empty, err := s.getAliases(ctx, uid, names)
 	if err != nil {
 		s.Debug(ctx, "Harvest: failed to get alias lookup: %s", err)
 		return res, err
@@ -964,7 +987,7 @@ func (s *DevConvEmojiSource) Harvest(ctx context.Context, body string, uid grego
 	switch mode {
 	case types.EmojiHarvestModeNormal:
 		shouldSync = true
-		if len(aliasMap) == 0 {
+		if empty {
 			s.Debug(ctx, "Harvest: no alias map, fetching fresh")
 			_, aliasMap, err = s.getNoSet(ctx, uid, &convID, chat1.EmojiFetchOpts{
 				GetCreationInfo: false,
@@ -982,7 +1005,7 @@ func (s *DevConvEmojiSource) Harvest(ctx context.Context, body string, uid grego
 	if len(aliasMap) == 0 {
 		return nil, nil
 	}
-	s.Debug(ctx, "Harvest: num emojis: alias: %d", len(aliasMap))
+	s.Debug(ctx, "Harvest: alias entries: %d", len(aliasMap))
 	for _, match := range matches {
 		// try group map first
 		if emoji, ok := aliasMap[match.name]; ok {
