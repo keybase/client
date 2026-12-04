@@ -19,6 +19,9 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// clearWatchTimeout bounds the call that clears a tracker's position watch.
+const clearWatchTimeout = 5 * time.Second
+
 type LiveLocationTracker struct {
 	globals.Contextified
 	utils.DebugLabeler
@@ -439,7 +442,11 @@ func (l *LiveLocationTracker) tracker(ctx context.Context, uid gregor1.UID, t *l
 		return err
 	}
 	defer func() {
-		if err := l.getChatUI(ctx).ChatClearWatch(ctx, watchID); err != nil {
+		// ctx may be cancelled already (Stop, logout, a new chat session),
+		// and the watch must be cleared all the same
+		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clearWatchTimeout)
+		defer cancel()
+		if err := l.getChatUI(clearCtx).ChatClearWatch(clearCtx, watchID); err != nil {
 			l.Debug(ctx, "tracker[%v]: error clearing watch: %+v", watchID, err)
 		}
 	}()

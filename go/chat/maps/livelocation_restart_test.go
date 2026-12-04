@@ -172,3 +172,34 @@ func TestLiveLocationEndedRunsArePruned(t *testing.T) {
 		return l.ended.Pending() == 0
 	}, 5*time.Second, time.Millisecond, "ended runs were kept after their trackers exited")
 }
+
+// clearCtxChatUI records the context error each ChatClearWatch is called with.
+type clearCtxChatUI struct {
+	fakeWatchChatUI
+	clears chan error
+}
+
+func (u *clearCtxChatUI) ChatClearWatch(ctx context.Context, _ chat1.LocationWatchID) error {
+	u.clears <- ctx.Err()
+	return ctx.Err()
+}
+
+// A new chat session cancels the trackers' context, and the next run adds a
+// fresh watch: the old watch must still be cleared, not fail on the
+// cancelled context.
+func TestLiveLocationCancelledTrackerClearsWatch(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationCancelledTrackerClearsWatch", 0)
+	ui := &clearCtxChatUI{clears: make(chan error, 10)}
+	l := newLiveLocationBugsTestTracker(t, tc, ui)
+	ctx := context.Background()
+
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
+	l.G().PrepareChatSession()
+	select {
+	case err := <-ui.clears:
+		require.NoError(t, err, "the watch was cleared with a cancelled context")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the cancelled tracker never cleared its watch")
+	}
+}
