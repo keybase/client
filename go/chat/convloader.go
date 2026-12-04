@@ -145,7 +145,6 @@ func NewBackgroundConvLoader(g *globals.Context) *BackgroundConvLoader {
 		Contextified:  globals.NewContextified(g),
 		DebugLabeler:  utils.NewDebugLabeler(g.ExternalG(), "BackgroundConvLoader", false),
 		stopCh:        make(chan struct{}),
-		suspendCh:     make(chan chan struct{}, 10),
 		identNotifier: NewCachingIdentifyNotifier(g),
 		clock:         clockwork.NewRealClock(),
 		resumeWait:    time.Second,
@@ -222,10 +221,14 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 	b.newQueue()
 	b.started = true
 	b.uid = uid
-	// each run keeps its own queue and load channel, so a run that is still
-	// shutting down never takes the next run's tasks
-	stopCh, queue, loadCh := b.stopCh, b.queue, b.loadCh
-	b.eg.Go(func() error { return b.loop(uid, stopCh, queue, loadCh) })
+	// each run keeps its own queue, load and suspend channels, so a run that
+	// is still shutting down never takes the next run's tasks or suspends
+	b.suspendCh = make(chan chan struct{}, 10)
+	if b.suspendCount > 0 {
+		b.suspendCh <- b.resumeCh
+	}
+	stopCh, queue, loadCh, suspendCh := b.stopCh, b.queue, b.loadCh, b.suspendCh
+	b.eg.Go(func() error { return b.loop(uid, stopCh, queue, loadCh, suspendCh) })
 	b.eg.Go(func() error { return b.loadLoop(uid, stopCh, queue, loadCh) })
 }
 
@@ -262,10 +265,10 @@ func (b *BackgroundConvLoader) Queue(ctx context.Context, job types.ConvLoaderJo
 		b.Debug(ctx, "Queue: refusing to queue in background loader context: convID: %s", job)
 		return nil
 	}
+	// hold the lock so a Start cannot replace the queue under the push
 	b.Lock()
-	queue := b.queue
-	b.Unlock()
-	return b.enqueue(ctx, queue, clTask{job: job})
+	defer b.Unlock()
+	return b.enqueue(ctx, b.queue, clTask{job: job})
 }
 
 func (b *BackgroundConvLoader) cancelActiveLoadsLocked() (canceled bool) {
@@ -342,7 +345,7 @@ func (b *BackgroundConvLoader) enqueue(ctx context.Context, queue *jobQueue, tas
 }
 
 func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue *jobQueue,
-	loadCh chan *clTask,
+	loadCh chan *clTask, suspendCh chan chan struct{},
 ) error {
 	bgctx := context.Background()
 	b.Debug(bgctx, "loop: starting conv loader loop for %s", uid)
@@ -389,11 +392,18 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue
 			// neither have any data on them.
 			select {
 			case <-b.clock.After(duration):
-			case ch := <-b.suspendCh:
+			case ch := <-suspendCh:
 				b.Debug(bgctx, "loop: pulled queue task, but suspended, so waiting")
 				if !waitForResume(ch) {
 					return nil
 				}
+			case <-stopCh:
+				b.Debug(bgctx, "loop: shutting down for %s", uid)
+				return nil
+			}
+			if isClosed(stopCh) {
+				b.Debug(bgctx, "loop: shutting down for %s", uid)
+				return nil
 			}
 			b.Debug(bgctx, "loop: pulled queued task: %s", task.job)
 			select {
@@ -401,7 +411,7 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue
 			default:
 				b.Debug(bgctx, "loop: failed to dispatch load, queue full")
 			}
-		case ch := <-b.suspendCh:
+		case ch := <-suspendCh:
 			b.Debug(bgctx, "loop: received suspend")
 			if !waitForResume(ch) {
 				return nil
@@ -421,8 +431,9 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, stopCh chan struct{}, q
 	for {
 		select {
 		case task := <-loadCh:
+			// both cases of the select can be ready; a stopped run takes no more work
 			switch {
-			case !b.isRunning():
+			case isClosed(stopCh):
 				b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
 				return nil
 			case b.isSuspended():
@@ -439,11 +450,25 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, stopCh chan struct{}, q
 					}
 				}
 			}
-			b.clock.Sleep(b.loadWait)
+			select {
+			case <-b.clock.After(b.loadWait):
+			case <-stopCh:
+				b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
+				return nil
+			}
 		case <-stopCh:
 			b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
 			return nil
 		}
+	}
+}
+
+func isClosed(ch chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
 	}
 }
 

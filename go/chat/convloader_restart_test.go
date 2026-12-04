@@ -1,39 +1,101 @@
 package chat
 
 import (
+	"bytes"
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/keybase/client/go/chat/globals"
+	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/externalstest"
 	"github.com/keybase/client/go/libkb"
+	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
+	"github.com/keybase/clockwork"
 	"github.com/stretchr/testify/require"
 )
+
+var (
+	convLoaderTestAlice = gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
+	convLoaderTestBob   = gregor1.UID(libkb.UsernameToUID("testuser2").ToBytes())
+)
+
+func newConvLoaderRestartTest(t *testing.T, name string) (*BackgroundConvLoader, clockwork.FakeClock) {
+	tc := externalstest.SetupTest(t, name, 1)
+	t.Cleanup(tc.Cleanup)
+	tc.G.ConnectionManager = libkb.NewConnectionManager()
+	g := globals.NewContext(tc.G, &globals.ChatContext{})
+	g.CtxFactory = NewCtxFactory(g)
+	loader := NewBackgroundConvLoader(g)
+	clock := clockwork.NewFakeClock()
+	loader.clock = clock
+	return loader, clock
+}
+
+// countedJob needs no server: it skips the thread pull and only counts the
+// loads that reach its hook.
+func countedJob(loads *atomic.Int32) types.ConvLoaderJob {
+	return types.ConvLoaderJob{
+		ConvID:     chat1.ConversationID(bytes.Repeat([]byte{1}, 32)),
+		Pagination: &chat1.Pagination{Num: 0},
+		PostLoadHook: func(context.Context, chat1.ThreadView, types.ConvLoaderJob) {
+			loads.Add(1)
+		},
+	}
+}
+
+func stopConvLoader(t *testing.T, loader *BackgroundConvLoader) {
+	select {
+	case <-loader.Stop(context.TODO()):
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Stop timed out")
+	}
+}
 
 // Start while already started (a login hook run twice, or a login racing a
 // logout) must not leave the previous run's goroutines reading the queue and
 // load channel the new run uses.
 func TestConvLoaderRestartWhileRunning(t *testing.T) {
-	tc := externalstest.SetupTest(t, "convLoaderRestart", 1)
-	defer tc.Cleanup()
-	tc.G.ConnectionManager = libkb.NewConnectionManager()
-	loader := NewBackgroundConvLoader(globals.NewContext(tc.G, &globals.ChatContext{}))
+	loader, _ := newConvLoaderRestartTest(t, "convLoaderRestart")
 	ctx := context.TODO()
-	alice := gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
-	bob := gregor1.UID(libkb.UsernameToUID("testuser2").ToBytes())
-
 	for i := range 20 {
 		if i%2 == 0 {
-			loader.Start(ctx, alice)
+			loader.Start(ctx, convLoaderTestAlice)
 		} else {
-			loader.Start(ctx, bob)
+			loader.Start(ctx, convLoaderTestBob)
 		}
 	}
-	select {
-	case <-loader.Stop(ctx):
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "Stop timed out")
-	}
+	stopConvLoader(t, loader)
+}
+
+// A run waiting out the delay before a task must still stop when the next
+// run starts.
+func TestConvLoaderStopDuringTaskDelay(t *testing.T) {
+	loader, clock := newConvLoaderRestartTest(t, "convLoaderStopDuringTaskDelay")
+	ctx := context.TODO()
+	var loads atomic.Int32
+
+	loader.Start(ctx, convLoaderTestAlice)
+	require.NoError(t, loader.Queue(ctx, countedJob(&loads)))
+	clock.BlockUntil(1)
+	loader.Start(ctx, convLoaderTestBob)
+	stopConvLoader(t, loader)
+}
+
+// A run pausing after a load must still stop when the next run starts.
+func TestConvLoaderStopDuringLoadPause(t *testing.T) {
+	loader, clock := newConvLoaderRestartTest(t, "convLoaderStopDuringLoadPause")
+	ctx := context.TODO()
+	var loads atomic.Int32
+
+	loader.Start(ctx, convLoaderTestAlice)
+	require.NoError(t, loader.Queue(ctx, countedJob(&loads)))
+	clock.BlockUntil(1)
+	clock.Advance(time.Hour)
+	require.Eventually(t, func() bool { return loads.Load() == 1 }, 5*time.Second, time.Millisecond)
+	clock.BlockUntil(1)
+	loader.Start(ctx, convLoaderTestBob)
+	stopConvLoader(t, loader)
 }
