@@ -254,3 +254,22 @@ func TestConvLoaderEndedRunsArePruned(t *testing.T) {
 	}, 5*time.Second, time.Millisecond, "ended runs were kept after their loops exited")
 	stopConvLoader(t, loader)
 }
+
+// A load whose run has ended (a logout, or the next user's Start) finishes
+// its hook, which queues the next page: that job must not land in the queue
+// the loader uses now, which may be the next user's.
+func TestConvLoaderEndedRunQueuesNoPage(t *testing.T) {
+	loader, _ := newConvLoaderRestartTest(t, "convLoaderEndedRunQueuesNoPage")
+	loader.G().ConvLoader = loader
+	stopCh := make(chan struct{})
+	job := countedJob(new(atomic.Int32))
+	job.PostLoadHook = func(ctx context.Context, _ chat1.ThreadView, job types.ConvLoaderJob) {
+		close(stopCh)
+		tv := chat1.ThreadView{Pagination: &chat1.Pagination{Next: []byte("next")}}
+		newConvLoaderPagebackHook(loader.G(), 0, 2)(ctx, tv, job)
+	}
+	require.Nil(t, loader.load(context.TODO(), clTask{job: job}, convLoaderTestAlice, stopCh))
+	loader.Lock()
+	defer loader.Unlock()
+	require.Zero(t, loader.queue.queue.Len(), "the ended run's next page was queued")
+}

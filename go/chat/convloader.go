@@ -276,8 +276,17 @@ func (b *BackgroundConvLoader) Queue(ctx context.Context, job types.ConvLoaderJo
 	// hold the lock so a Start cannot replace the queue under the push
 	b.Lock()
 	defer b.Unlock()
+	if runStopCh, ok := ctx.Value(convLoaderRunKey{}).(chan struct{}); ok && isClosed(runStopCh) {
+		b.Debug(ctx, "Queue: the run that queued this job has stopped, dropping: %s", job)
+		return nil
+	}
 	return b.enqueue(ctx, b.queue, clTask{job: job})
 }
+
+// convLoaderRunKey marks a context with the stop channel of the run whose
+// load it came from, so a job queued from that load's hook after the run
+// stopped is dropped instead of joining a later run's queue.
+type convLoaderRunKey struct{}
 
 func (b *BackgroundConvLoader) cancelActiveLoadsLocked() (canceled bool) {
 	for _, activeLoad := range b.activeLoads {
@@ -516,7 +525,7 @@ func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid grego
 	al.Ctx, al.CancelFn = context.WithCancel(
 		globals.ChatCtx(utils.MakeConvLoaderContext(ictx), b.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil,
 			b.identNotifier))
-	ctx := al.Ctx
+	ctx := context.WithValue(al.Ctx, convLoaderRunKey{}, stopCh)
 	alKey := b.addActiveLoadLocked(al)
 	b.Unlock()
 	if b.testingNameInfoSource != nil {
@@ -580,8 +589,13 @@ func newConvLoaderPagebackHook(g *globals.Context, curCalls, maxCalls int) func(
 		job.Pagination.Previous = nil
 		job.Priority = types.ConvLoaderPriorityLow
 		job.PostLoadHook = newConvLoaderPagebackHook(g, curCalls+1, maxCalls)
-		// Create a new context here so that we don't trip conv loader blocking rule
+		// Create a new context here so that we don't trip conv loader blocking rule,
+		// keeping the mark of the run the load came from
+		run := ctx.Value(convLoaderRunKey{})
 		ctx = globals.BackgroundChatCtx(ctx, g)
+		if run != nil {
+			ctx = context.WithValue(ctx, convLoaderRunKey{}, run)
+		}
 		if err := g.ConvLoader.Queue(ctx, job); err != nil {
 			g.GetLog().CDebugf(ctx, "newConvLoaderPagebackHook: failed to queue job: job: %s err: %s",
 				job, err)
