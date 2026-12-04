@@ -445,17 +445,12 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, run *convLoaderRun) err
 	for {
 		select {
 		case task := <-run.loadCh:
-			// both cases of the select can be ready; a stopped run takes no more work
-			switch {
-			case isClosed(run.stopCh):
-				b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
-				return nil
-			case b.isSuspended():
+			if b.isSuspended() {
 				b.Debug(bgctx, "loadLoop: suspended, re-enqueueing task: %s", task.job)
 				if err := b.enqueue(bgctx, run, *task); err != nil {
 					b.Debug(bgctx, "enqueue error %s", err)
 				}
-			default:
+			} else {
 				b.Debug(bgctx, "loadLoop: running task: %s", task.job)
 				nextTask := b.load(bgctx, *task, uid, run)
 				if nextTask != nil {
