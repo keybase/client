@@ -3,6 +3,7 @@ package maps
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/storage"
@@ -45,10 +46,17 @@ func (t *trackStorage) encryptedDB(uid gregor1.UID) *encrypteddb.EncryptedDB {
 	return storage.NewUserEncryptedDB(t.G().ExternalG(), uid)
 }
 
+const (
+	// legacyTracksKey is the key of the trackers saved before they were kept
+	// per user; each user's key is this, a colon and the uid.
+	legacyTracksKey     = "tracks"
+	userTracksKeyPrefix = legacyTracksKey + ":"
+)
+
 func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {
 	return libkb.DbKey{
 		Typ: libkb.DBChatLocation,
-		Key: "tracks:" + uid.String(),
+		Key: userTracksKeyPrefix + uid.String(),
 	}
 }
 
@@ -58,7 +66,7 @@ func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {
 // for users whose key this device no longer has. A failed delete does not
 // stop the rest; the failures are returned together.
 func (t *trackStorage) ClearAllExcept(keep gregor1.UID) error {
-	prefix := libkb.DbKey{Typ: libkb.DBChatLocation, Key: "tracks"}
+	prefix := libkb.DbKey{Typ: libkb.DBChatLocation, Key: legacyTracksKey}
 	keys, err := t.G().LocalChatDb.KeysWithPrefixes(prefix.ToBytes())
 	if err != nil {
 		return err
@@ -70,7 +78,9 @@ func (t *trackStorage) ClearAllExcept(keep gregor1.UID) error {
 	}
 	var errs []error
 	for key := range keys {
-		if key == kept {
+		// the prefix also matches other keys that start with it
+		isTrackers := key.Key == legacyTracksKey || strings.HasPrefix(key.Key, userTracksKeyPrefix)
+		if !isTrackers || key == kept {
 			continue
 		}
 		if err := t.G().LocalChatDb.Delete(key); err != nil {

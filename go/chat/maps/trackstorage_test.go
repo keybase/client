@@ -82,3 +82,23 @@ func TestTrackStorageClearAllExceptKeepsGoingPastErrors(t *testing.T) {
 	}
 	require.Equal(t, 1, left, "a failed delete stopped the rest")
 }
+
+// ClearAllExcept deletes the per-user trackers and the legacy shared ones,
+// and no other key of their type.
+func TestTrackStorageClearAllExceptOnlyTrackers(t *testing.T) {
+	tc := libkb.SetupTest(t, "TrackStorageClearAllExceptOnlyTrackers", 0)
+	defer tc.Cleanup()
+	ts := newTrackStorage(globals.NewContext(tc.G, &globals.ChatContext{}))
+	legacy := libkb.DbKey{Typ: libkb.DBChatLocation, Key: "tracks"}
+	other := libkb.DbKey{Typ: libkb.DBChatLocation, Key: "tracksettings"}
+	user := ts.dbKey(gregor1.UID{0, 1})
+	for _, key := range []libkb.DbKey{legacy, other, user} {
+		require.NoError(t, tc.G.LocalChatDb.PutRaw(key, []byte("data")))
+	}
+	require.NoError(t, ts.ClearAllExcept(nil))
+	for key, want := range map[libkb.DbKey]bool{legacy: false, other: true, user: false} {
+		_, found, err := tc.G.LocalChatDb.GetRaw(key)
+		require.NoError(t, err)
+		require.Equal(t, want, found, key.Key)
+	}
+}
