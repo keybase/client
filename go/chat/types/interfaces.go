@@ -573,8 +573,9 @@ type LiveLocationKey string
 
 type LiveLocationTracker interface {
 	Resumable
-	GetCurrentPosition(ctx context.Context, convID chat1.ConversationID, msgID chat1.MessageID)
-	StartTracking(ctx context.Context, convID chat1.ConversationID, msgID chat1.MessageID, endTime time.Time)
+	GetCurrentPosition(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID, msgID chat1.MessageID)
+	StartTracking(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID, msgID chat1.MessageID,
+		endTime time.Time)
 	LocationUpdate(ctx context.Context, coord chat1.Coordinate)
 	GetCoordinates(ctx context.Context, key LiveLocationKey) []chat1.Coordinate
 	GetEndTime(ctx context.Context, key LiveLocationKey) *time.Time

@@ -131,7 +131,7 @@ func TestFailedWatchLeavesNoTracker(t *testing.T) {
 	ui := &failingWatchChatUI{}
 	l := newLiveLocationBugsTestTracker(t, tc, ui)
 
-	l.StartTracking(context.Background(), watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	l.StartTracking(context.Background(), watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	require.Eventually(t, func() bool {
 		return ui.attempts.Load() > 0
 	}, 10*time.Second, time.Millisecond, "watch was never attempted")
@@ -175,7 +175,7 @@ func TestLastCoordRace(t *testing.T) {
 	msgID := chat1.MessageID(0)
 	for time.Now().Before(deadline) && msgID < 500 {
 		msgID++
-		l.StartTracking(context.Background(), watchBugsTestConvID, msgID, time.Now().Add(time.Hour))
+		l.StartTracking(context.Background(), watchBugsTestUID, watchBugsTestConvID, msgID, time.Now().Add(time.Hour))
 	}
 	close(stop)
 	<-updatesDone
@@ -201,7 +201,7 @@ func TestStopDuringStartTracking(t *testing.T) {
 		firstID := chat1.MessageID(2*i + 1)
 		secondID := chat1.MessageID(2*i + 2)
 		watchesBefore := ui.Watches()
-		l.StartTracking(context.Background(), watchBugsTestConvID, firstID, time.Now().Add(time.Hour))
+		l.StartTracking(context.Background(), watchBugsTestUID, watchBugsTestConvID, firstID, time.Now().Add(time.Hour))
 		require.Eventually(t, func() bool { return ui.Watches() > watchesBefore }, 2*time.Second, time.Millisecond,
 			"first tracker's watch never started")
 
@@ -209,7 +209,7 @@ func TestStopDuringStartTracking(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			l.StartTracking(context.Background(), watchBugsTestConvID, secondID, time.Now().Add(time.Hour))
+			l.StartTracking(context.Background(), watchBugsTestUID, watchBugsTestConvID, secondID, time.Now().Add(time.Hour))
 		}()
 		stopped := l.Stop(context.Background())
 		wg.Wait()
