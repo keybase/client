@@ -27,6 +27,8 @@ func init() {
 
 const (
 	reacjiDiskVersion = 3
+	// reacjiMaxHistory caps the saved history; the UI shows 5.
+	reacjiMaxHistory = 100
 )
 
 // If the user has less than 5 favorite reacjis we stuff these defaults in.
@@ -102,6 +104,23 @@ func newReacjiPair(name string, freq int, score float64) reacjiPair {
 		freq:  freq,
 		score: score,
 	}
+}
+
+// rankReacjis orders reacjis by score (frequency and mtime) and then
+// alphabetically.
+func rankReacjis(freqs map[string]int, mtimes map[string]gregor1.Time) []reacjiPair {
+	pairs := make([]reacjiPair, 0, len(freqs))
+	for name, freq := range freqs {
+		score := ScoreByFrequencyAndMtime(freq, mtimes[name])
+		pairs = append(pairs, newReacjiPair(name, freq, score))
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].score == pairs[j].score {
+			return pairs[i].name < pairs[j].name
+		}
+		return pairs[i].score > pairs[j].score
+	})
+	return pairs
 }
 
 type reacjiDiskEntry struct {
@@ -203,6 +222,15 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 	shortCode = NormalizeShortCode(shortCode)
 	cache.FrequencyMap[shortCode]++
 	cache.MtimeMap[shortCode] = gregor1.ToTime(time.Now())
+	if len(cache.FrequencyMap) > reacjiMaxHistory {
+		// rank all but the new reacji, which scores below anything used twice
+		rest := maps.Clone(cache.FrequencyMap)
+		delete(rest, shortCode)
+		for _, p := range rankReacjis(rest, cache.MtimeMap)[reacjiMaxHistory-1:] {
+			delete(cache.FrequencyMap, p.name)
+			delete(cache.MtimeMap, p.name)
+		}
+	}
 	return s.putLocked(ctx, uid, cache, gen)
 }
 
@@ -309,19 +337,7 @@ func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1
 		}
 	}
 
-	pairs := make([]reacjiPair, 0, len(cache.FrequencyMap))
-	for name, freq := range cache.FrequencyMap {
-		mtime := cache.MtimeMap[name]
-		score := ScoreByFrequencyAndMtime(freq, mtime)
-		pairs = append(pairs, newReacjiPair(name, freq, score))
-	}
-	// sort by frequency and then alphabetically
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].score == pairs[j].score {
-			return pairs[i].name < pairs[j].name
-		}
-		return pairs[i].score > pairs[j].score
-	})
+	pairs := rankReacjis(cache.FrequencyMap, cache.MtimeMap)
 	reacjis := make([]keybase1.UserReacji, 0, len(pairs))
 	for _, p := range pairs {
 		if len(reacjis) >= len(DefaultTopReacjis) && p.freq == 0 {

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -272,4 +273,31 @@ func TestReacjiStoreLeftoverCallAfterSwitch(t *testing.T) {
 	devices.SwitchTo(tc.TestContext, "testuser")
 	reacjiMemCache.clearMemCaches()
 	require.Equal(t, map[string]int{":tada:": 1}, store.GetInternalStore(ctx, alice).FrequencyMap)
+}
+
+// The history is capped, but never by evicting the reacji being saved: a new
+// one scores below every reacji used more than once.
+func TestReacjiStoreHistoryIsCapped(t *testing.T) {
+	tc, k, uid := setupReacjiTest(t, "reacjiCapped")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+
+	for i := range reacjiMaxHistory {
+		name := fmt.Sprintf(":custom%03d:", i)
+		require.NoError(t, store.PutReacji(ctx, uid, name))
+		require.NoError(t, store.PutReacji(ctx, uid, name))
+	}
+	require.NoError(t, store.PutReacji(ctx, uid, ":custom-fresh:"))
+
+	reacjiMemCache.clearMemCaches()
+	data := store.GetInternalStore(ctx, uid)
+	require.Len(t, data.FrequencyMap, reacjiMaxHistory)
+	require.Contains(t, data.FrequencyMap, ":custom-fresh:")
+	// the rest tie on score, so the alphabetically last one went
+	require.NotContains(t, data.FrequencyMap, fmt.Sprintf(":custom%03d:", reacjiMaxHistory-1))
+	require.Len(t, data.MtimeMap, reacjiMaxHistory)
+	for name := range data.FrequencyMap {
+		require.Contains(t, data.MtimeMap, name)
+	}
 }
