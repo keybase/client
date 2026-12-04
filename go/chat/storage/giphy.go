@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/keybase/client/go/chat/globals"
@@ -41,19 +40,14 @@ func NewGiphyInternalStorage() GiphyInternalStorage {
 	}
 }
 
-//nolint:unused // userMemCache calls it through its type constraint, which the linter misses
 func (g GiphyInternalStorage) deepCopy() GiphyInternalStorage {
 	res := NewGiphyInternalStorage()
 	maps.Copy(res.Results, g.Results)
 	return res
 }
 
+// giphyMemCache is shared by every GiphyStore; callers make a new one per call.
 var giphyMemCache = &userMemCache[GiphyInternalStorage]{version: giphyDiskVersion}
-
-// giphyStoreLock serializes every GiphyStore's read-modify-write of the shared
-// giphyMemCache and disk entry. Callers make a new GiphyStore per call, so a
-// per-store lock would not cover them.
-var giphyStoreLock sync.Mutex
 
 type GiphyStore struct {
 	globals.Contextified
@@ -91,52 +85,29 @@ func (s *GiphyStore) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
-// populateCacheLocked returns a private copy of uid's data and the memory
-// cache generation it was read at; see userMemCache.load.
-func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (GiphyInternalStorage, uint64, error) {
-	cache, gen, err := giphyMemCache.load(ctx, s.encryptedDB(uid), s.dbKey(uid), uid,
-		func(data GiphyInternalStorage) GiphyInternalStorage {
-			if data.Results == nil {
-				data.Results = make(map[string]GiphyResultFrequency)
+func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
+	err := giphyMemCache.update(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, GiphyInternalStorage.deepCopy,
+		func(cache *GiphyInternalStorage) {
+			resultItem, ok := cache.Results[giphy.TargetUrl]
+			if !ok {
+				resultItem.Result = giphy
 			}
-			return data
+			resultItem.Count++
+			resultItem.Mtime = gregor1.ToTime(time.Now())
+			cache.Results[giphy.TargetUrl] = resultItem
+			if len(cache.Results) > giphyMaxResults {
+				// rank all but the new pick, which scores below anything used twice
+				rest := maps.Clone(cache.Results)
+				delete(rest, giphy.TargetUrl)
+				for _, p := range rankGiphyResults(rest)[giphyMaxResults-1:] {
+					delete(cache.Results, p.result.Result.TargetUrl)
+				}
+			}
 		})
 	if err != nil {
-		s.Debug(ctx, "unable to read giphy map: %v", err)
+		s.Debug(ctx, "unable to update giphy map: %v", err)
 	}
-	return cache, gen, err
-}
-
-// putLocked writes cache to disk and then to the memory cache; see
-// userMemCache.write.
-func (s *GiphyStore) putLocked(ctx context.Context, uid gregor1.UID, cache GiphyInternalStorage, gen uint64) error {
-	return giphyMemCache.write(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, cache, gen)
-}
-
-func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
-	giphyStoreLock.Lock()
-	defer giphyStoreLock.Unlock()
-	cache, gen, err := s.populateCacheLocked(ctx, uid)
-	if err != nil {
-		return err
-	}
-	resultItem, ok := cache.Results[giphy.TargetUrl]
-	if !ok {
-		resultItem.Result = giphy
-	}
-	resultItem.Count++
-	resultItem.Mtime = gregor1.ToTime(time.Now())
-	cache.Results[giphy.TargetUrl] = resultItem
-	if len(cache.Results) > giphyMaxResults {
-		// rank all but the new pick, which scores below anything used twice
-		rest := maps.Clone(cache.Results)
-		delete(rest, giphy.TargetUrl)
-		for _, p := range rankGiphyResults(rest)[giphyMaxResults-1:] {
-			delete(cache.Results, p.result.Result.TargetUrl)
-		}
-	}
-
-	return s.putLocked(ctx, uid, cache, gen)
+	return err
 }
 
 type giphyFrequencyResultWithScore struct {
@@ -164,10 +135,9 @@ func rankGiphyResults(results map[string]GiphyResultFrequency) []giphyFrequencyR
 // GiphyResults returns the user's most frequently used giphy results.
 // Results are ordered by frequency and then alphabetically but may be empty
 func (s *GiphyStore) GiphyResults(ctx context.Context, uid gregor1.UID, limit int) []chat1.GiphySearchResult {
-	giphyStoreLock.Lock()
-	cache, _, err := s.populateCacheLocked(ctx, uid)
-	giphyStoreLock.Unlock()
+	cache, err := giphyMemCache.get(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, GiphyInternalStorage.deepCopy)
 	if err != nil {
+		s.Debug(ctx, "unable to read giphy map: %v", err)
 		return nil
 	}
 

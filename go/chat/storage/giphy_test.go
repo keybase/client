@@ -2,9 +2,7 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"sync"
 	"testing"
 
 	"github.com/keybase/client/go/kbtest"
@@ -27,100 +25,25 @@ func newTestGiphyStore(tc kbtest.ChatTestContext, k *testKey) *GiphyStore {
 	return s
 }
 
-// Callers make a fresh GiphyStore per call while the data lives in the
-// package-level giphyMemCache, so stores used from different goroutines must
-// not share the cached map.
-func TestGiphyStoreConcurrentStores(t *testing.T) {
-	tc, k, uid := setupGiphyTest(t, "giphyConcurrent")
-	defer tc.Cleanup()
-	ctx := context.TODO()
-	giphy := chat1.GiphySearchResult{TargetUrl: "url1"}
-
-	const workers = 8
-	const iters = 25
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range iters {
-				if err := newTestGiphyStore(tc, k).Put(ctx, uid, giphy); err != nil {
-					t.Error(err)
-					return
-				}
-				newTestGiphyStore(tc, k).GiphyResults(ctx, uid, 5)
-			}
-		}()
-	}
-	wg.Wait()
-
-	var entry userDiskEntry[GiphyInternalStorage]
-	store := newTestGiphyStore(tc, k)
-	found, err := store.encryptedDB(uid).Get(ctx, store.dbKey(uid), &entry)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, workers*iters, entry.Data.Results[giphy.TargetUrl].Count)
-}
-
-// A logout or DB nuke that lands while a put waits on the device key must not
-// have the cleared data written back to memory or disk.
-func TestGiphyStoreNukeDuringPut(t *testing.T) {
-	tc, k, uid := setupGiphyTest(t, "giphyNukeDuringPut")
+// The loading, caching and failure handling is shared with ReacjiStore and
+// tested there; this checks that picks are saved and ranked.
+func TestGiphyStorePutAndRank(t *testing.T) {
+	tc, k, uid := setupGiphyTest(t, "giphyPutAndRank")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestGiphyStore(tc, k)
-
-	require.NoError(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url1"}))
-	k.onFetch = func() {
-		_, err := tc.G.LocalChatDb.Nuke()
-		require.NoError(t, err)
-		require.NoError(t, giphyMemCache.OnDbNuke(libkb.NewMetaContextForTest(tc.TestContext)))
-	}
-	// dropped, so the caller must not report it saved
-	require.ErrorIs(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url2"}), errMemCacheCleared)
-
-	_, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(uid))
-	require.NoError(t, err)
-	require.False(t, found, "the nuked entry was written back to disk")
 	require.Empty(t, store.GiphyResults(ctx, uid, 5))
-}
-
-// An entry that cannot be read right now (here: the key is unavailable) must
-// not be replaced by a near-empty map, nor cached as empty.
-func TestGiphyStoreReadErrorKeepsHistory(t *testing.T) {
-	tc, k, uid := setupGiphyTest(t, "giphyReadError")
-	defer tc.Cleanup()
-	ctx := context.TODO()
-	store := newTestGiphyStore(tc, k)
 
 	giphy1 := chat1.GiphySearchResult{TargetUrl: "url1"}
-	require.NoError(t, store.Put(ctx, uid, giphy1))
-	giphyMemCache.clearMemCaches()
-
-	k.err = errors.New("key unavailable")
-	require.Error(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url2"}))
-	require.Empty(t, store.GiphyResults(ctx, uid, 5))
-
-	k.err = nil
-	require.Equal(t, []chat1.GiphySearchResult{giphy1}, store.GiphyResults(ctx, uid, 5))
-}
-
-// A corrupt entry is dropped, so puts start a fresh history instead of
-// failing forever.
-func TestGiphyStoreCorruptEntryIsDropped(t *testing.T) {
-	tc, k, uid := setupGiphyTest(t, "giphyCorrupt")
-	defer tc.Cleanup()
-	ctx := context.TODO()
-	store := newTestGiphyStore(tc, k)
-
-	require.NoError(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url1"}))
-	giphyMemCache.clearMemCaches()
-	require.NoError(t, tc.G.LocalChatDb.PutRaw(store.dbKey(uid), []byte("not a box")))
-
 	giphy2 := chat1.GiphySearchResult{TargetUrl: "url2"}
+	require.NoError(t, store.Put(ctx, uid, giphy1))
 	require.NoError(t, store.Put(ctx, uid, giphy2))
+	require.NoError(t, store.Put(ctx, uid, giphy2))
+	require.Equal(t, []chat1.GiphySearchResult{giphy2, giphy1}, store.GiphyResults(ctx, uid, 5))
+	require.Equal(t, []chat1.GiphySearchResult{giphy2}, store.GiphyResults(ctx, uid, 1))
+
 	giphyMemCache.clearMemCaches()
-	require.Equal(t, []chat1.GiphySearchResult{giphy2}, store.GiphyResults(ctx, uid, 5))
+	require.Equal(t, []chat1.GiphySearchResult{giphy2, giphy1}, store.GiphyResults(ctx, uid, 5))
 }
 
 // The history is capped, but never by evicting the pick being saved: a new

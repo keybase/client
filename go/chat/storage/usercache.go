@@ -27,10 +27,15 @@ type userDiskEntry[T any] struct {
 type userMemCache[T interface{ deepCopy() T }] struct {
 	version int
 
-	mu sync.RWMutex
+	// opMu serializes get and update, across every store that shares this
+	// cache. Clears do not take it, so a logout or DB nuke never waits on a
+	// key fetch or disk read.
+	opMu sync.Mutex
+
+	mu sync.Mutex
 	// gen counts clears (logout, DB nuke). Data read before a clear is never
 	// cached after it, and is written back only if the write lands between a
-	// DB nuke and its hooks (see write).
+	// DB nuke and its hooks (see writeLocked).
 	gen  uint64
 	uid  gregor1.UID
 	data T
@@ -42,24 +47,51 @@ func (c *userMemCache[T]) empty() T {
 	return zero.deepCopy()
 }
 
-// load returns a private copy of uid's data and the generation to pass to
-// write, from memory or else from key in db. Data read from disk goes through
-// fixup, and is cached. An entry that can never be read (corrupt, or boxed
-// with a key this device no longer has) or that is in an older format is
+// get returns a private copy of uid's data; see loadLocked.
+func (c *userMemCache[T]) get(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
+	uid gregor1.UID, fixup func(T) T,
+) (T, error) {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	data, _, err := c.loadLocked(ctx, db, key, uid, fixup)
+	return data, err
+}
+
+// update loads uid's data (see loadLocked), applies edit to a private copy of
+// it, and writes the result (see writeLocked). A read error is returned
+// without writing anything.
+func (c *userMemCache[T]) update(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
+	uid gregor1.UID, fixup func(T) T, edit func(*T),
+) error {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	data, gen, err := c.loadLocked(ctx, db, key, uid, fixup)
+	if err != nil {
+		return err
+	}
+	edit(&data)
+	return c.writeLocked(ctx, db, key, uid, data, gen)
+}
+
+// loadLocked returns a private copy of uid's data and the generation to pass
+// to writeLocked, from memory or else from key in db. Data read from disk goes
+// through fixup, and is cached. An entry that can never be read (corrupt, or
+// boxed with a key this device no longer has) or that is in an older format is
 // deleted and treated as missing. Any other read error, including an entry
 // written by a newer client, is returned, and nothing is cached or deleted,
-// so a later write cannot replace the history with a near-empty one.
-func (c *userMemCache[T]) load(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
+// so a later write cannot replace the history with a near-empty one. Callers
+// hold opMu.
+func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, fixup func(T) T,
 ) (T, uint64, error) {
-	c.mu.RLock()
+	c.mu.Lock()
 	gen := c.gen
 	found := uid.Eq(c.uid)
 	data := c.empty()
 	if found {
 		data = c.data.deepCopy()
 	}
-	c.mu.RUnlock()
+	c.mu.Unlock()
 	if found {
 		return data, gen, nil
 	}
@@ -95,15 +127,14 @@ func (c *userMemCache[T]) load(ctx context.Context, db *encrypteddb.EncryptedDB,
 	return data, gen, nil
 }
 
-// write stores data for uid under key in db, then caches a copy of it, unless
-// a logout or DB nuke cleared the cache since gen was read; then it writes
-// nothing and fails with errMemCacheCleared. data is encoded (an in-memory key
-// lookup, and boxing) before the cache lock is taken. The disk write runs
-// under the cache lock, so the gen check and the write are atomic, which means
-// the logout and DB nuke hooks can wait on one leveldb write. A DB nuke clears
-// the files before it runs its hooks, so a write that lands in between still
-// goes into the fresh DB.
-func (c *userMemCache[T]) write(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
+// writeLocked stores data for uid under key in db, then caches a copy of it,
+// unless a logout or DB nuke cleared the cache since gen was read; then it
+// writes nothing and fails with errMemCacheCleared. data is encoded (the
+// device key lookup, and boxing) before mu is taken. The disk write runs under
+// mu, so the gen check and the write are atomic, which means the logout and DB
+// nuke hooks can wait on one leveldb write. A DB nuke clears the files before it runs its hooks, so a write that
+// lands in between still goes into the fresh DB. Callers hold opMu.
+func (c *userMemCache[T]) writeLocked(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, data T, gen uint64,
 ) error {
 	dat, err := db.Encode(ctx, userDiskEntry[T]{Version: c.version, Data: data})
