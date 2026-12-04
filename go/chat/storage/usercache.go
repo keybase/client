@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/keybase/client/go/chat/utils"
 	"github.com/keybase/client/go/encrypteddb"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/gregor1"
@@ -98,12 +99,6 @@ func (c *userMemCache[T]) cached(uid gregor1.UID) (data T, gen uint64, found boo
 	}
 }
 
-// isActive reports whether uid is the user logged in on db's device. Only
-// their data is kept in memory.
-func isActive(db *encrypteddb.EncryptedDB, uid gregor1.UID) bool {
-	return uid.Eq(gregor1.UID(db.G().ActiveDevice.UID().ToBytes()))
-}
-
 // keepReadFailure keeps err, from reading uid's entry, for later reads, unless
 // a clear has happened since gen was read or uid is not the active user. It
 // returns err.
@@ -112,7 +107,7 @@ func (c *userMemCache[T]) keepReadFailure(db *encrypteddb.EncryptedDB, uid grego
 ) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen == c.gen && isActive(db, uid) {
+	if gen == c.gen && utils.IsActiveUser(db.G(), uid) {
 		c.failedUID = uid
 		c.failErr = err
 	}
@@ -178,7 +173,7 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen == c.gen && isActive(db, uid) {
+	if gen == c.gen && utils.IsActiveUser(db.G(), uid) {
 		c.uid = uid
 		c.data = data.deepCopy()
 	}
@@ -210,7 +205,7 @@ func (c *userMemCache[T]) writeLocked(ctx context.Context, db *encrypteddb.Encry
 	if err := db.PutRaw(key, dat); err != nil {
 		return err
 	}
-	if isActive(db, uid) {
+	if utils.IsActiveUser(db.G(), uid) {
 		c.uid = uid
 		c.data = data.deepCopy()
 	}

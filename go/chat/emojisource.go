@@ -185,7 +185,7 @@ func (s *DevConvEmojiSource) cachedAliasLookup(uid gregor1.UID) (res map[string]
 // cacheAliasLookupLocked keeps lookup in memory, if it is the active user's.
 // Callers hold aliasLookupLock.
 func (s *DevConvEmojiSource) cacheAliasLookupLocked(uid gregor1.UID, lookup map[string]chat1.Emoji) {
-	if !uid.Eq(gregor1.UID(s.G().ActiveDevice.UID().ToBytes())) {
+	if !utils.IsActiveUser(s.G().ExternalG(), uid) {
 		return
 	}
 	s.aliasLookup = lookup
