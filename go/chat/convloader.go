@@ -153,8 +153,7 @@ func NewBackgroundConvLoader(g *globals.Context) *BackgroundConvLoader {
 	}
 	b.identNotifier.ResetOnGUIConnect()
 	b.newQueue()
-	stopCh := b.stopCh
-	go func() { _ = b.monitorAppState(stopCh) }()
+	go b.monitorAppState()
 
 	return b
 }
@@ -169,38 +168,36 @@ func (b *BackgroundConvLoader) removeActiveLoadLocked(key string) {
 	delete(b.activeLoads, key)
 }
 
-func (b *BackgroundConvLoader) monitorAppState(stopCh chan struct{}) error {
+// monitorAppState suspends and resumes the loader as the app goes to the
+// background and back. It runs as long as the loader, across every Start and
+// Stop.
+func (b *BackgroundConvLoader) monitorAppState() {
 	ctx := context.Background()
 	b.Debug(ctx, "monitorAppState: starting up")
 
 	suspended := false
 	state := keybase1.MobileAppState_FOREGROUND
 	for {
-		select {
-		case <-b.G().MobileAppState.NextUpdate(state):
-			state = b.G().MobileAppState.State()
-			switch state {
-			case keybase1.MobileAppState_FOREGROUND, keybase1.MobileAppState_BACKGROUNDACTIVE:
-				b.Debug(ctx, "monitorAppState: active state: %v", state)
-				// Only resume if we had suspended earlier (frontend can spam us with these)
-				if suspended {
-					b.Debug(ctx, "monitorAppState: resuming load thread")
-					b.Resume(ctx)
-					suspended = false
-				}
-			case keybase1.MobileAppState_BACKGROUND:
-				b.Debug(ctx, "monitorAppState: backgrounded, suspending load thread")
-				if !suspended {
-					b.Suspend(ctx)
-					suspended = true
-				}
+		<-b.G().MobileAppState.NextUpdate(state)
+		state = b.G().MobileAppState.State()
+		switch state {
+		case keybase1.MobileAppState_FOREGROUND, keybase1.MobileAppState_BACKGROUNDACTIVE:
+			b.Debug(ctx, "monitorAppState: active state: %v", state)
+			// Only resume if we had suspended earlier (frontend can spam us with these)
+			if suspended {
+				b.Debug(ctx, "monitorAppState: resuming load thread")
+				b.Resume(ctx)
+				suspended = false
 			}
-			if b.appStateCh != nil {
-				b.appStateCh <- struct{}{}
+		case keybase1.MobileAppState_BACKGROUND:
+			b.Debug(ctx, "monitorAppState: backgrounded, suspending load thread")
+			if !suspended {
+				b.Suspend(ctx)
+				suspended = true
 			}
-		case <-stopCh:
-			b.Debug(ctx, "monitorAppState: shutting down")
-			return nil
+		}
+		if b.appStateCh != nil {
+			b.appStateCh <- struct{}{}
 		}
 	}
 }

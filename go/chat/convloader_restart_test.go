@@ -13,6 +13,7 @@ import (
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
+	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/keybase/clockwork"
 	"github.com/stretchr/testify/require"
 )
@@ -97,5 +98,28 @@ func TestConvLoaderStopDuringLoadPause(t *testing.T) {
 	require.Eventually(t, func() bool { return loads.Load() == 1 }, 5*time.Second, time.Millisecond)
 	clock.BlockUntil(1)
 	loader.Start(ctx, convLoaderTestBob)
+	stopConvLoader(t, loader)
+}
+
+// Backgrounding the app suspends the loader for every run, not only the
+// first one.
+func TestConvLoaderSuspendsOnBackgroundAfterRestart(t *testing.T) {
+	loader, _ := newConvLoaderRestartTest(t, "convLoaderSuspendAfterRestart")
+	ctx := context.TODO()
+	appStateCh := make(chan struct{}, 10)
+	loader.appStateCh = appStateCh
+
+	loader.Start(ctx, convLoaderTestAlice)
+	stopConvLoader(t, loader)
+	loader.Start(ctx, convLoaderTestBob)
+	loader.Start(ctx, convLoaderTestAlice)
+
+	loader.G().MobileAppState.Update(keybase1.MobileAppState_BACKGROUND)
+	select {
+	case <-appStateCh:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the app state change was never handled")
+	}
+	require.True(t, loader.isSuspended())
 	stopConvLoader(t, loader)
 }
