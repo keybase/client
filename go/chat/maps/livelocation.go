@@ -140,7 +140,9 @@ func (l *LiveLocationTracker) endRunLocked() {
 // ensureRunLocked makes sure the trackers run on a live context. A new chat
 // session cancels the current one, which ends every tracker goroutine but
 // leaves the trackers in memory and on disk; then this runs fresh copies of
-// them on a new run. Callers hold l's lock and have checked that l is started.
+// them on a new run, with the coordinates still queued for the old ones (only
+// LocationUpdate queues them, under l's lock). Callers hold l's lock and have
+// checked that l is started.
 func (l *LiveLocationTracker) ensureRunLocked() {
 	if l.run.ctx.Err() == nil {
 		return
@@ -150,6 +152,7 @@ func (l *LiveLocationTracker) ensureRunLocked() {
 	old := l.trackers
 	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	for key, t := range old {
+		t.Drain(chat1.Coordinate{})
 		t = newLocationTrackFromDisk(t.ToDisk())
 		l.trackers[key] = t
 		l.goTrackerLocked(t)

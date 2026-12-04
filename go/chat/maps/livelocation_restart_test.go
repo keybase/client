@@ -265,3 +265,31 @@ func TestLiveLocationTrackingAgainReplacesTracker(t *testing.T) {
 	require.Empty(t, helper.uids, "the replaced tracker posted a final map")
 	helper.Unlock()
 }
+
+// Coordinates a tracker has been sent but not yet taken in when a new chat
+// session cancels it are carried over to the copy that runs on.
+func TestLiveLocationNewChatSessionKeepsQueuedCoords(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationNewChatSessionKeepsQueuedCoords", 0)
+	ui := &blockingWatchChatUI{started: make(chan struct{}, 10), release: make(chan struct{})}
+	l := newLiveLocationBugsTestTracker(t, tc, ui)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(ui.release) }) }
+	t.Cleanup(release)
+	ctx := context.Background()
+
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	select {
+	case <-ui.started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the tracker never started its watch")
+	}
+	// the tracker is held in startWatch, so these stay queued
+	first := chat1.Coordinate{Lat: 1, Lon: 1}
+	l.LocationUpdate(ctx, first)
+	l.LocationUpdate(ctx, chat1.Coordinate{Lat: 2, Lon: 2})
+
+	l.G().PrepareChatSession()
+	l.Start(ctx, watchBugsTestUID)
+	key := newLocationTrack(watchBugsTestConvID, 1, time.Time{}, false, 0, false).Key()
+	require.Contains(t, l.GetCoordinates(ctx, key), first, "a queued coordinate was lost")
+}
