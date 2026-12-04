@@ -47,12 +47,6 @@ func countedJob(loads *atomic.Int32) types.ConvLoaderJob {
 	}
 }
 
-func (b *BackgroundConvLoader) isRunning() bool {
-	b.Lock()
-	defer b.Unlock()
-	return b.started
-}
-
 func stopConvLoader(t *testing.T, loader *BackgroundConvLoader) {
 	select {
 	case <-loader.Stop(context.TODO()):
@@ -89,6 +83,7 @@ func TestConvLoaderStopDuringTaskDelay(t *testing.T) {
 	clock.BlockUntil(1)
 	loader.Start(ctx, convLoaderTestBob)
 	stopConvLoader(t, loader)
+	require.Zero(t, loads.Load(), "the stopped run loaded its task")
 }
 
 // A run pausing after a load must still stop when the next run starts.
@@ -179,4 +174,33 @@ func TestConvLoaderStoppedRunStartsNoLoad(t *testing.T) {
 	close(stopCh)
 	require.Nil(t, loader.load(context.TODO(), clTask{job: countedJob(&loads)}, convLoaderTestAlice, stopCh))
 	require.Zero(t, loads.Load())
+}
+
+// Stop waits for its own run only: a Start right after it must not hold
+// Stop's channel open on the next run's loops.
+func TestConvLoaderStopWaitsOnlyForItsRun(t *testing.T) {
+	loader, clock := newConvLoaderRestartTest(t, "convLoaderStopWaitsOnlyForItsRun")
+	ctx := context.TODO()
+	loading := make(chan struct{})
+	release := make(chan struct{})
+	job := countedJob(new(atomic.Int32))
+	job.PostLoadHook = func(context.Context, chat1.ThreadView, types.ConvLoaderJob) {
+		close(loading)
+		<-release
+	}
+
+	loader.Start(ctx, convLoaderTestAlice)
+	require.NoError(t, loader.Queue(ctx, job))
+	clock.BlockUntil(1)
+	clock.Advance(time.Hour)
+	<-loading
+	stopped := loader.Stop(ctx)
+	loader.Start(ctx, convLoaderTestBob)
+	close(release)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Stop waited on the next run")
+	}
+	stopConvLoader(t, loader)
 }

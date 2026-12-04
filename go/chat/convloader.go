@@ -123,7 +123,7 @@ type BackgroundConvLoader struct {
 	resumeCh      chan struct{}
 	loadCh        chan *clTask
 	identNotifier types.IdentifyNotifier
-	eg            errgroup.Group
+	eg            *errgroup.Group
 
 	clock      clockwork.Clock
 	resumeWait time.Duration
@@ -144,7 +144,6 @@ func NewBackgroundConvLoader(g *globals.Context) *BackgroundConvLoader {
 	b := &BackgroundConvLoader{
 		Contextified:  globals.NewContextified(g),
 		DebugLabeler:  utils.NewDebugLabeler(g.ExternalG(), "BackgroundConvLoader", false),
-		stopCh:        make(chan struct{}),
 		identNotifier: NewCachingIdentifyNotifier(g),
 		clock:         clockwork.NewRealClock(),
 		resumeWait:    time.Second,
@@ -152,7 +151,7 @@ func NewBackgroundConvLoader(g *globals.Context) *BackgroundConvLoader {
 		activeLoads:   make(map[string]activeLoad),
 	}
 	b.identNotifier.ResetOnGUIConnect()
-	b.newQueue()
+	b.newRunLocked()
 	go b.monitorAppState()
 
 	return b
@@ -215,16 +214,11 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 	}
 	b.Debug(ctx, "Start")
 	if b.started {
-		close(b.stopCh)
-		b.stopCh = make(chan struct{})
-		b.cancelActiveLoadsLocked()
+		b.endRunLocked()
 	}
-	b.newQueue()
+	b.newRunLocked()
 	b.started = true
 	b.uid = uid
-	// each run keeps its own queue, load and suspend channels, so a run that
-	// is still shutting down never takes the next run's tasks or suspends
-	b.suspendCh = make(chan chan struct{}, 10)
 	if b.suspendCount > 0 {
 		b.suspendCh <- b.resumeCh
 	}
@@ -237,21 +231,38 @@ func (b *BackgroundConvLoader) Stop(ctx context.Context) chan struct{} {
 	b.Lock()
 	defer b.Unlock()
 	b.Debug(ctx, "Stop")
-	b.cancelActiveLoadsLocked()
 	ch := make(chan struct{})
-	if b.started {
-		b.started = false
-		b.uid = nil
-		close(b.stopCh)
-		b.stopCh = make(chan struct{})
-		go func() {
-			_ = b.eg.Wait()
-			close(ch)
-		}()
-	} else {
+	if !b.started {
 		close(ch)
+		return ch
 	}
+	eg := b.endRunLocked()
+	go func() {
+		_ = eg.Wait()
+		close(ch)
+	}()
 	return ch
+}
+
+// newRunLocked makes the next run's queue, channels and group. Each run keeps
+// its own, so a run that is still shutting down never takes the next run's
+// tasks or suspends, and a Stop waits on its own run's loops only.
+func (b *BackgroundConvLoader) newRunLocked() {
+	b.queue = newJobQueue(1000)
+	b.loadCh = make(chan *clTask, 100)
+	b.suspendCh = make(chan chan struct{}, 10)
+	b.stopCh = make(chan struct{})
+	b.eg = &errgroup.Group{}
+}
+
+// endRunLocked stops the current run and cancels its loads, and returns the
+// group its loops run in.
+func (b *BackgroundConvLoader) endRunLocked() *errgroup.Group {
+	b.started = false
+	b.uid = nil
+	close(b.stopCh)
+	b.cancelActiveLoadsLocked()
+	return b.eg
 }
 
 func (b *BackgroundConvLoader) setTestingNameInfoSource(ni types.NameInfoSource) {
@@ -404,10 +415,6 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue
 				b.Debug(bgctx, "loop: shutting down for %s", uid)
 				return nil
 			}
-			if isClosed(stopCh) {
-				b.Debug(bgctx, "loop: shutting down for %s", uid)
-				return nil
-			}
 			b.Debug(bgctx, "loop: pulled queued task: %s", task.job)
 			select {
 			case loadCh <- &task:
@@ -473,11 +480,6 @@ func isClosed(ch chan struct{}) bool {
 	default:
 		return false
 	}
-}
-
-func (b *BackgroundConvLoader) newQueue() {
-	b.queue = newJobQueue(1000)
-	b.loadCh = make(chan *clTask, 100)
 }
 
 func (b *BackgroundConvLoader) retriableError(err error) bool {

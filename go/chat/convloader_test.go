@@ -414,3 +414,9 @@ func TestConvLoaderStartStopRace(t *testing.T) {
 	}
 	require.False(t, loader.isRunning())
 }
+
+func (b *BackgroundConvLoader) isRunning() bool {
+	b.Lock()
+	defer b.Unlock()
+	return b.started
+}
