@@ -7,6 +7,7 @@ import * as RemoteGen from '@/constants/remote-actions'
 import * as FsUtil from '@/util/kbfs'
 import * as TimestampUtil from '@/util/timestamp'
 import Filename from '@/fs/common/filename'
+import {SmallTeamRow, type SmallTeamRowData} from '@/chat/inbox/row/small-team/row'
 import KB2 from '@/util/electron'
 import OutOfDate from './out-of-date'
 import Upload from '@/fs/footer/upload'
@@ -15,6 +16,7 @@ import {Loading} from '@/fs/simple-screens'
 import {isLinux, isDarwin} from '@/constants/platform'
 import {type _InnerMenuItem} from '@/common-adapters/floating-menu/menu-layout'
 import {useUploadCountdown} from '@/fs/footer/use-upload-countdown'
+import {useConfigState} from '@/stores/config'
 import {useDarkModeState} from '@/stores/darkmode'
 import * as TestIDs from '@/tests/e2e/shared/test-ids'
 
@@ -22,15 +24,10 @@ const {hideWindow, ctlQuit} = KB2.functions
 
 export type Conversation = {
   conversationIDKey: string
-  teamType?: T.Chat.TeamType
-  tlfname?: string
-  teamname?: string
-  timestamp?: number
+  // set only for a big team channel; the row draws it as team#channel
   channelname?: string
-  snippetDecorated?: string
-  hasBadge?: true
-  hasUnread?: true
-  participants?: Array<string>
+  isPinned: boolean
+  row: SmallTeamRowData
 }
 
 export type RemoteTlfUpdates = {
@@ -111,71 +108,9 @@ const UploadWithCountdown = (p: UWCDProps) => {
   return <Upload {...np} />
 }
 
-// Inline chat row for the menubar conversation list.
-const ChatRow = (p: {conv: Conversation; httpSrvAddress: string; httpSrvToken: string; username: string}) => {
+const ChatPreview = (p: {conversationsToSend: ReadonlyArray<Conversation>; convLimit?: number}) => {
   const styles = useStyles()
-  const {conv, httpSrvAddress, httpSrvToken, username} = p
-  const isTeam = conv.teamType !== 'adhoc'
-  const name = isTeam ? conv.tlfname || '' : conv.participants?.filter(u => u !== username).join(', ') || conv.tlfname || ''
-  const avatarName = isTeam ? conv.tlfname || '' : conv.participants?.find(u => u !== username) || ''
-  const timestamp = conv.timestamp ? TimestampUtil.formatTimeForConversationList(conv.timestamp) : ''
-
-  return (
-    <Kb.ClickableBox
-      onClick={() => R.remoteDispatch(RemoteGen.createOpenChatFromWidget({conversationIDKey: conv.conversationIDKey}))}
-      direction="horizontal"
-      fullWidth={true}
-      alignItems="center"
-      gap="tiny"
-      style={styles.chatRowInner}
-    >
-      <HttpAvatar
-        name={avatarName}
-        isTeam={isTeam}
-        size={48}
-        httpSrvAddress={httpSrvAddress}
-        httpSrvToken={httpSrvToken}
-      />
-      <Kb.Box2 direction="vertical" flex={1} overflow="hidden">
-        <Kb.Box2 direction="horizontal" fullWidth={true} alignItems="center" justifyContent="space-between">
-          <Kb.Box2 direction="horizontal" alignItems="center" gap="xtiny" overflow="hidden" style={styles.chatRowNameLeft}>
-            <Kb.Text type={conv.hasUnread ? 'BodyBold' : 'BodySemibold'} lineClamp={1} style={styles.chatRowName}>
-              {isTeam && conv.channelname ? `${name}#${conv.channelname}` : name}
-            </Kb.Text>
-            {conv.hasBadge && <Kb.Box2 direction="vertical" style={styles.chatBadge} />}
-          </Kb.Box2>
-          {!!timestamp && (
-            <Kb.Text
-              type="BodyTiny"
-              style={Kb.Styles.collapseStyles([
-                styles.chatTimestamp,
-                conv.hasUnread && Kb.Styles.globalStyles.fontBold,
-              ])}
-            >
-              {timestamp}
-            </Kb.Text>
-          )}
-        </Kb.Box2>
-        {!!conv.snippetDecorated && (
-          <Kb.Text
-            type="BodySmall"
-            lineClamp={1}
-            style={Kb.Styles.collapseStyles([
-              conv.hasUnread ? styles.chatSnippetUnread : styles.chatSnippet,
-              conv.hasUnread && Kb.Styles.globalStyles.fontBold,
-            ])}
-          >
-            {conv.snippetDecorated}
-          </Kb.Text>
-        )}
-      </Kb.Box2>
-    </Kb.ClickableBox>
-  )
-}
-
-const ChatPreview = (p: {conversationsToSend: ReadonlyArray<Conversation>; convLimit?: number; httpSrvAddress: string; httpSrvToken: string; username: string}) => {
-  const styles = useStyles()
-  const {conversationsToSend, convLimit, httpSrvAddress, httpSrvToken, username} = p
+  const {conversationsToSend, convLimit} = p
   const convs = conversationsToSend.slice(0, convLimit ?? conversationsToSend.length)
 
   const openInbox = () => {
@@ -186,7 +121,15 @@ const ChatPreview = (p: {conversationsToSend: ReadonlyArray<Conversation>; convL
   return (
     <Kb.Box2 direction="vertical" fullWidth={true} style={styles.chatContainer}>
       {convs.map(c => (
-        <ChatRow key={c.conversationIDKey} conv={c} httpSrvAddress={httpSrvAddress} httpSrvToken={httpSrvToken} username={username} />
+        <SmallTeamRow
+          key={c.conversationIDKey}
+          row={c.row}
+          channelname={c.channelname}
+          isPinned={c.isPinned}
+          isSelected={false}
+          textClickThrough={true}
+          onClick={() => R.remoteDispatch(RemoteGen.createOpenChatFromWidget({conversationIDKey: c.conversationIDKey}))}
+        />
       ))}
       <Kb.Box2 direction="horizontal" fullWidth={true} centerChildren={true} style={styles.buttonContainer}>
         <Kb.Button label="Open inbox" onClick={openInbox} small={true} mode="Secondary" />
@@ -474,19 +417,13 @@ const LoggedIn = (p: Props) => {
   const styles = useStyles()
   const {endEstimate, files, following, kbfsDaemonStatus, totalSyncingBytes, fileName} = p
   const {outOfDate, conversationsToSend, remoteTlfUpdates} = p
-  const {httpSrvAddress, httpSrvToken, username} = p
+  const {httpSrvAddress, httpSrvToken} = p
 
   return (
     <>
       <OutOfDate outOfDate={outOfDate} />
       <Kb.ScrollView style={Kb.Styles.globalStyles.flexGrow}>
-        <ChatPreview
-          convLimit={5}
-          conversationsToSend={conversationsToSend}
-          httpSrvAddress={httpSrvAddress}
-          httpSrvToken={httpSrvToken}
-          username={username}
-        />
+        <ChatPreview convLimit={5} conversationsToSend={conversationsToSend} />
         {kbfsDaemonStatus.rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected ? (
           <FilesPreview
             remoteTlfUpdates={remoteTlfUpdates}
@@ -557,7 +494,14 @@ const LoggedOut = (p: {daemonHandshakeState: T.Config.DaemonHandshakeState; logg
 
 const MenubarRender = (p: Props) => {
   const styles = useStyles()
-  const {loggedIn, daemonHandshakeState} = p
+  const {loggedIn, daemonHandshakeState, httpSrvAddress, httpSrvToken} = p
+  const setHTTPSrvInfo = useConfigState(s => s.dispatch.setHTTPSrvInfo)
+  // Kb.Avatar (in the chat rows) reads the http server from the config store, which this window
+  // only gets through props; set before paint so avatars don't first draw as placeholders
+  React.useLayoutEffect(() => {
+    setHTTPSrvInfo(httpSrvAddress, httpSrvToken)
+  }, [httpSrvAddress, httpSrvToken, setHTTPSrvInfo])
+
   let content: React.ReactNode
   if (daemonHandshakeState === 'done' && loggedIn) {
     content = <LoggedIn {...p} />
@@ -667,22 +611,10 @@ const useStyles = Kb.Styles.createStyleHook(theme => ({
   buttonContainer: {
     ...Kb.Styles.marginV(Kb.Styles.globalMargins.tiny),
   },
-  chatBadge: {
-    backgroundColor: theme.blue,
-    borderRadius: Kb.Styles.borderRadius,
-    ...Kb.Styles.size(8),
-  },
   chatContainer: {
     backgroundColor: theme.white,
     color: theme.black,
   },
-  chatRowInner: Kb.Styles.padding(Kb.Styles.globalMargins.xtiny, Kb.Styles.globalMargins.xsmall),
-  chatRowName: {flexShrink: 1},
-
-  chatRowNameLeft: {flexShrink: 1},
-  chatSnippet: {color: theme.black_50},
-  chatSnippetUnread: {color: theme.black},
-  chatTimestamp: {color: theme.black_50, flexShrink: 0, marginLeft: Kb.Styles.globalMargins.tiny},
   fileIcon: {
     flexShrink: 0,
     ...Kb.Styles.size(16),
