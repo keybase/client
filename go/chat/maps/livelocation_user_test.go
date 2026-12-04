@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/keybase/client/go/chat/globals"
+	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
@@ -17,28 +18,69 @@ import (
 var liveLocationTestOtherUID = gregor1.UID([]byte{0, 2})
 
 // The last coordinate is the previous user's location: the next user's maps
-// must not show it.
-func TestLiveLocationStopForgetsLastCoord(t *testing.T) {
-	tc := libkb.SetupTest(t, "LiveLocationStopForgetsLastCoord", 0)
+// must not show it, whether the next user's Start or a logout ends the run.
+func TestLiveLocationOtherUserForgetsLastCoord(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationOtherUserForgetsLastCoord", 0)
 	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
 	ctx := context.Background()
 
 	l.LocationUpdate(ctx, chat1.Coordinate{Lat: 1, Lon: 2})
 	l.Start(ctx, liveLocationTestOtherUID)
 	require.Equal(t, []chat1.Coordinate{{}}, l.GetCoordinates(ctx, "none"))
-}
 
-// A fix that arrives while the tracker is stopped is old by the next Start,
-// which must not show it as the last coordinate.
-func TestLiveLocationIgnoresFixWhileStopped(t *testing.T) {
-	tc := libkb.SetupTest(t, "LiveLocationIgnoresFixWhileStopped", 0)
-	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
-	ctx := context.Background()
-
+	l.LocationUpdate(ctx, chat1.Coordinate{Lat: 3, Lon: 4})
 	<-l.Stop(ctx)
-	l.LocationUpdate(ctx, chat1.Coordinate{Lat: 1, Lon: 2})
+	require.NoError(t, l.OnLogout(libkb.NewMetaContextForTest(tc)))
 	l.Start(ctx, watchBugsTestUID)
 	require.Equal(t, []chat1.Coordinate{{}}, l.GetCoordinates(ctx, "none"))
+}
+
+// A fix only arrives while a user is logged in, so one that arrives while the
+// tracker is stopped is that user's, and their next Start shows it.
+func TestLiveLocationKeepsFixWhileStopped(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationKeepsFixWhileStopped", 0)
+	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
+	ctx := context.Background()
+	fix := chat1.Coordinate{Lat: 1, Lon: 2}
+
+	<-l.Stop(ctx)
+	l.LocationUpdate(ctx, fix)
+	l.Start(ctx, watchBugsTestUID)
+	require.Equal(t, []chat1.Coordinate{fix}, l.GetCoordinates(ctx, "none"))
+}
+
+func (l *LiveLocationTracker) trackerCoords(key types.LiveLocationKey) []chat1.Coordinate {
+	l.Lock()
+	defer l.Unlock()
+	if t, ok := l.trackers[key]; ok {
+		return t.GetCoords()
+	}
+	return nil
+}
+
+// iOS can wake the service with a fix before the login hooks start the
+// tracker: the saved trackers it restores show that fix at once.
+func TestLiveLocationFixBeforeStartReachesRestoredTrackers(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationFixBeforeStart", 0)
+	g := newLiveLocationTestGlobals(tc, &fakeWatchChatUI{})
+	run := trackerRuns(t, tc, g)
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	l := run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	<-l.Stop(ctx)
+
+	fix := chat1.Coordinate{Lat: 1, Lon: 2}
+	l = NewLiveLocationTracker(g)
+	t.Cleanup(func() { <-l.Stop(ctx) })
+	l.LocationUpdate(ctx, fix)
+	l.Start(ctx, alice)
+	key := newLocationTrack(watchBugsTestConvID, 1, time.Time{}, false, 0, false).Key()
+	require.Eventually(t, func() bool {
+		coords := l.trackerCoords(key)
+		return len(coords) > 0 && coords[len(coords)-1].Eq(fix)
+	}, 5*time.Second, time.Millisecond, "the restored tracker never got the fix")
 }
 
 // getMessageRecorder records the users a map update reads messages as.

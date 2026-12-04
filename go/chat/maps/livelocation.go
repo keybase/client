@@ -85,7 +85,11 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 		l.restoreLocked(ctx)
 		return
 	}
-	// another user's run (a login racing a logout) ends first
+	// another user's run (a login racing a logout) ends first, and its last
+	// coordinate is that user's
+	if l.run != nil {
+		l.lastCoord = chat1.Coordinate{}
+	}
 	l.stopLocked()
 	// saved trackers outlive a Stop, so a share carries on after a restart;
 	// another user's Start ends them
@@ -123,7 +127,6 @@ func (l *LiveLocationTracker) stopLocked() {
 	}
 	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	l.uid = nil
-	l.lastCoord = chat1.Coordinate{}
 }
 
 // newRunLocked starts a run on the current chat session's context.
@@ -166,13 +169,14 @@ func (l *LiveLocationTracker) ensureRunLocked() {
 	}
 }
 
-// OnLogout stops the trackers, if the service has not already, and deletes
-// every user's saved trackers. It runs after the active device is cleared, so
-// it cannot tell whose they are.
+// OnLogout stops the trackers, if the service has not already, and forgets
+// the last coordinate and deletes every user's saved trackers. It runs after
+// the active device is cleared, so it cannot tell whose they are.
 func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
 	l.Lock()
 	defer l.Unlock()
 	l.stopLocked()
+	l.lastCoord = chat1.Coordinate{}
 	if err := l.storage.ClearAllExcept(nil); err != nil {
 		l.Debug(mctx.Ctx(), "OnLogout: failed to clear saved trackers: %s", err)
 	}
@@ -589,12 +593,6 @@ func (l *LiveLocationTracker) LocationUpdate(ctx context.Context, coord chat1.Co
 			func(curState keybase1.MobileAppState) bool {
 				return curState == keybase1.MobileAppState_BACKGROUND
 			})
-	}
-	// Stop forgets the last coordinate; one kept from now until the next Start
-	// would be shown as that run's latest.
-	if l.run == nil {
-		l.Debug(ctx, "LocationUpdate: not started, ignoring coordinate")
-		return
 	}
 	if l.lastCoord.Eq(coord) {
 		l.Debug(ctx, "LocationUpdate: ignoring dup coordinate")
