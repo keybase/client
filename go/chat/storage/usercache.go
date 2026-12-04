@@ -123,16 +123,26 @@ func (c *userMemCache[T]) keepReadFailure(db *encrypteddb.EncryptedDB, uid grego
 	return err
 }
 
+// newerOnDisk reports whether key's entry in db has a version newer than c's.
+// It reads only the version, so it works when Data can't be decoded (a newer
+// client changed its layout).
+func (c *userMemCache[T]) newerOnDisk(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey) bool {
+	var entry struct{ Version int }
+	found, err := db.Get(ctx, key, &entry)
+	return err == nil && found && entry.Version > c.version
+}
+
 // loadLocked returns a private copy of uid's data and the generation to pass
 // to writeLocked, from memory or else from key in db. Data read from disk is
 // copied (so its maps are made), passed through fixup if it is not nil, and
-// cached if uid is the active user. An entry that can never be read (corrupt, or boxed with a key this
-// device no longer has) or that is in an older format is deleted and treated
-// as missing. Any other read error is returned, and nothing is deleted, so a
-// later write cannot replace the history with a near-empty one. Of those, an
-// entry written by a newer client is kept failing in memory until a clear;
-// the rest (such as no key yet) are tried again on the next call. Callers
-// hold opMu.
+// cached if uid is the active user. An entry written by a newer client (a
+// newer box, or a newer entry version, even one whose data this client can't
+// decode) fails, and is kept failing in memory until a clear. Any other entry
+// that can never be read (corrupt, or boxed with a key this device no longer
+// has) or that is in an older format is deleted and treated as missing. Other
+// read errors (such as no key yet) are returned and tried again on the next
+// call. A failed read deletes nothing else, so a later write cannot replace
+// the history with a near-empty one. Callers hold opMu.
 func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, fixup func(*T),
 ) (T, uint64, error) {
@@ -147,6 +157,9 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 	switch {
 	case errors.Is(err, encrypteddb.ErrUnsupportedVersion):
 		return data, gen, c.keepReadFailure(db, uid, gen, err)
+	case errors.Is(err, encrypteddb.ErrUndecodable) && c.newerOnDisk(ctx, db, key):
+		return data, gen, c.keepReadFailure(db, uid, gen,
+			fmt.Errorf("entry from a newer client can't be decoded: %v", err))
 	case encrypteddb.IsUnusableData(err):
 		if err := db.Delete(ctx, key); err != nil {
 			return data, gen, err

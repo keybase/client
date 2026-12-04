@@ -196,6 +196,10 @@ func TestReacjiStoreUnusableEntryIsDropped(t *testing.T) {
 		{"other key", func(_ *testing.T, _ kbtest.ChatTestContext, _ *ReacjiStore, _ gregor1.UID, k *testKey) {
 			k.key = [32]byte{2}
 		}},
+		{"undecodable data", func(t *testing.T, _ kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID, _ *testKey) {
+			require.NoError(t, store.encryptedDB(uid).Put(context.TODO(), store.dbKey(uid),
+				userDiskEntry[string]{Version: reacjiDiskVersion, Data: "not reacjis"}))
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tc, k, uid := setupReacjiTest(t, "reacjiUnusable")
@@ -230,6 +234,10 @@ func TestReacjiStoreNewerEntryIsKept(t *testing.T) {
 		{"newer format", func(t *testing.T, _ kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID) {
 			require.NoError(t, store.encryptedDB(uid).Put(context.TODO(), store.dbKey(uid),
 				userDiskEntry[ReacjiInternalStorage]{Version: reacjiDiskVersion + 1}))
+		}},
+		{"newer format, data this client can't decode", func(t *testing.T, _ kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID) {
+			require.NoError(t, store.encryptedDB(uid).Put(context.TODO(), store.dbKey(uid),
+				userDiskEntry[string]{Version: reacjiDiskVersion + 1, Data: "a newer layout"}))
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
