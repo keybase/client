@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
@@ -92,27 +93,35 @@ func TestLiveLocationStartDeletesLegacyTrackers(t *testing.T) {
 	require.True(t, found, "the legacy trackers were cleared again")
 }
 
-// Saved trackers outlive a Stop (the service shutting down), so a live share
-// carries on after a restart; a logout, or the next user's Start, ends them.
-func TestLiveLocationSavedTrackersLifetime(t *testing.T) {
-	tc := libkb.SetupTest(t, "LiveLocationSavedTrackersLifetime", 0)
-	defer tc.Cleanup()
-	g := newLiveLocationTestGlobals(tc, &fakeWatchChatUI{})
-	mctx := libkb.NewMetaContextForTest(tc)
+// trackerRuns returns run, which starts uid on a new tracker as a fresh
+// process would: the previous one was killed, not stopped. It takes over tc's
+// teardown, so every tracker it made stops before tc is torn down.
+func trackerRuns(t *testing.T, tc libkb.TestContext, g *globals.Context) func(uid gregor1.UID) *LiveLocationTracker {
+	t.Cleanup(tc.Cleanup)
 	ctx := context.Background()
-	var devices kbtest.TestDevices
 	var runs []*LiveLocationTracker
-	defer func() {
+	t.Cleanup(func() {
 		for _, l := range runs {
+			l.StopAllTracking(ctx)
 			<-l.Stop(ctx)
 		}
-	}()
-	run := func(uid gregor1.UID) *LiveLocationTracker {
+	})
+	return func(uid gregor1.UID) *LiveLocationTracker {
 		l := NewLiveLocationTracker(g)
 		runs = append(runs, l)
 		l.Start(ctx, uid)
 		return l
 	}
+}
+
+// Saved trackers outlive a Stop (the service shutting down), so a live share
+// carries on after a restart; a logout, or the next user's Start, ends them.
+func TestLiveLocationSavedTrackersLifetime(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationSavedTrackersLifetime", 0)
+	run := trackerRuns(t, tc, newLiveLocationTestGlobals(tc, &fakeWatchChatUI{}))
+	mctx := libkb.NewMetaContextForTest(tc)
+	ctx := context.Background()
+	var devices kbtest.TestDevices
 	alice := devices.SwitchTo(tc, "testuser")
 
 	l := run(alice)
@@ -139,4 +148,67 @@ func TestLiveLocationSavedTrackersLifetime(t *testing.T) {
 	l.Start(ctx, bob)
 	devices.SwitchTo(tc, "testuser")
 	require.False(t, run(alice).ActivelyTracking(ctx), "the next user's Start left the saved trackers")
+}
+
+// Saved trackers belong to the user who started them: after the app is killed
+// and another user logs in, that user gets none of them, and they are deleted.
+func TestLiveLocationSavedTrackersArePerUser(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationSavedTrackersArePerUser", 0)
+	run := trackerRuns(t, tc, newLiveLocationTestGlobals(tc, &fakeWatchChatUI{}))
+	var devices kbtest.TestDevices
+	ctx := context.Background()
+
+	alice := devices.SwitchTo(tc, "testuser")
+	run(alice).StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+
+	bob := devices.SwitchTo(tc, "testuser2")
+	l := run(bob)
+	require.False(t, l.ActivelyTracking(ctx), "the other user's trackers were restored")
+	_, found, err := tc.G.LocalChatDb.GetRaw(l.storage.dbKey(alice))
+	require.NoError(t, err)
+	require.False(t, found, "the other user's trackers were left on disk")
+
+	l.StartTracking(ctx, bob, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
+	require.True(t, run(bob).ActivelyTracking(ctx), "the user's own trackers were not restored")
+}
+
+// The logout hooks run after the active device is cleared, and maybe in a
+// process whose tracker never started: they still delete the saved trackers.
+func TestLiveLocationLogoutBeforeStartClearsSavedTrackers(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationLogoutBeforeStart", 0)
+	g := newLiveLocationTestGlobals(tc, &fakeWatchChatUI{})
+	run := trackerRuns(t, tc, g)
+	var devices kbtest.TestDevices
+	ctx := context.Background()
+
+	alice := devices.SwitchTo(tc, "testuser")
+	run(alice).StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+
+	require.NoError(t, tc.G.ActiveDevice.Clear())
+	require.NoError(t, NewLiveLocationTracker(g).OnLogout(libkb.NewMetaContextForTest(tc)))
+
+	devices.SwitchTo(tc, "testuser")
+	require.False(t, run(alice).ActivelyTracking(ctx), "a logout left the saved trackers")
+}
+
+// Trackers saved with a device key the user no longer has can never be read:
+// Start deletes them instead of failing to read them forever.
+func TestLiveLocationUnreadableSavedTrackersAreDropped(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationUnreadableSavedTrackers", 0)
+	run := trackerRuns(t, tc, newLiveLocationTestGlobals(tc, &fakeWatchChatUI{}))
+	ctx := context.Background()
+
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	l := run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	<-l.Stop(ctx)
+
+	var newDevice kbtest.TestDevices
+	newDevice.SwitchTo(tc, "testuser")
+	l = run(alice)
+	require.False(t, l.ActivelyTracking(ctx))
+	_, found, err := tc.G.LocalChatDb.GetRaw(l.storage.dbKey(alice))
+	require.NoError(t, err)
+	require.False(t, found, "the unreadable trackers were left on disk")
 }

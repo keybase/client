@@ -51,17 +51,25 @@ func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
-// ClearLegacy deletes the trackers saved before they were kept per user.
-func (t *trackStorage) ClearLegacy() error {
-	return t.G().LocalChatDb.Delete(libkb.DbKey{
-		Typ: libkb.DBChatLocation,
-		Key: "tracks",
-	})
-}
-
-// Clear deletes uid's trackers. It needs no key, so it works mid-logout.
-func (t *trackStorage) Clear(ctx context.Context, uid gregor1.UID) error {
-	return t.encryptedDB(uid).Delete(ctx, t.dbKey(uid))
+// ClearAllExcept deletes the saved trackers of every user but keep (of
+// everyone, if keep is nil), and those saved before they were kept per user.
+// It finds them by key prefix, so it needs no key and works mid-logout and
+// for users whose key this device no longer has.
+func (t *trackStorage) ClearAllExcept(ctx context.Context, keep gregor1.UID) error {
+	prefix := libkb.DbKey{Typ: libkb.DBChatLocation, Key: "tracks"}
+	keys, err := t.G().LocalChatDb.KeysWithPrefixes(prefix.ToBytes())
+	if err != nil {
+		return err
+	}
+	for key := range keys {
+		if !keep.IsNil() && key == t.dbKey(keep) {
+			continue
+		}
+		if err := t.G().LocalChatDb.Delete(key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t *trackStorage) Save(ctx context.Context, uid gregor1.UID, trackers []*locationTrack) error {
@@ -77,7 +85,7 @@ func (t *trackStorage) Save(ctx context.Context, uid gregor1.UID, trackers []*lo
 
 func (t *trackStorage) Restore(ctx context.Context, uid gregor1.UID) (res []*locationTrack, err error) {
 	var dat diskTrackStorage
-	found, err := t.encryptedDB(uid).Get(ctx, t.dbKey(uid), &dat)
+	found, err := t.encryptedDB(uid).GetOrDropUnusable(ctx, t.dbKey(uid), &dat)
 	if err != nil {
 		return res, err
 	}

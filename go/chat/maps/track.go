@@ -99,7 +99,7 @@ func (t *locationTrack) ToDisk() diskLocationTrack {
 		Coords:             t.GetCoords(),
 		GetCurrentPosition: t.getCurrentPosition,
 		MaxCoords:          t.maxCoords,
-		Stopped:            t.stopped,
+		Stopped:            t.IsStopped(),
 	}
 }
 
