@@ -32,11 +32,6 @@ type LiveLocationTracker struct {
 	updateInterval time.Duration
 	uid            gregor1.UID
 	started        bool
-	// sweptUID is the user whose Start last deleted every other user's saved
-	// trackers, so another Start for that user skips the scan. Saved trackers
-	// outlive a Stop, so a share carries on after a restart; they end at
-	// logout or at another user's Start.
-	sweptUID gregor1.UID
 	// run is what tracker goroutines run on; ended holds the ended runs whose
 	// trackers have not exited, for Stop to wait on.
 	run       *trackerRun
@@ -86,13 +81,10 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 		// a login racing a logout: end the previous user's run first
 		l.stopLocked()
 	}
-	if !l.sweptUID.Eq(uid) {
-		if err := l.storage.ClearAllExcept(ctx, uid); err != nil {
-			l.Debug(ctx, "Start: failed to clear other users' trackers: %s", err)
-			l.sweptUID = nil
-		} else {
-			l.sweptUID = uid
-		}
+	// saved trackers outlive a Stop, so a share carries on after a restart;
+	// another user's Start ends them
+	if err := l.storage.ClearAllExcept(ctx, uid); err != nil {
+		l.Debug(ctx, "Start: failed to clear other users' trackers: %s", err)
 	}
 	l.uid = uid
 	l.started = true
@@ -179,7 +171,6 @@ func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
 	if err := l.storage.ClearAllExcept(mctx.Ctx(), nil); err != nil {
 		l.Debug(mctx.Ctx(), "OnLogout: failed to clear saved trackers: %s", err)
 	}
-	l.sweptUID = nil
 	return nil
 }
 
@@ -203,9 +194,9 @@ func (l *LiveLocationTracker) goTrackerLocked(t *locationTrack) {
 // removeTrackerLocked forgets t, which has ended (expired, stopped by the
 // user, or unable to watch the position), in memory and on disk. Callers hold
 // l's lock. It saves with a background context, so a cancellation that races
-// the tracker's exit does not skip the write. It does nothing once uid's run
-// has stopped (stopLocked already forgot uid's trackers), and leaves alone a
-// tracker that has since been replaced under the same key.
+// the tracker's exit does not skip the write. It does nothing unless uid is
+// still the running user (stopLocked forgot uid's trackers when uid stopped),
+// and leaves alone a tracker that has since been replaced under the same key.
 func (l *LiveLocationTracker) removeTrackerLocked(uid gregor1.UID, t *locationTrack) {
 	if !uid.Eq(l.uid) {
 		return

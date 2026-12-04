@@ -83,14 +83,6 @@ func TestLiveLocationStartDeletesLegacyTrackers(t *testing.T) {
 	_, found, err := tc.G.LocalChatDb.GetRaw(legacyKey)
 	require.NoError(t, err)
 	require.False(t, found, "the legacy trackers were left on disk")
-
-	// once is enough: nothing writes that key any more
-	require.NoError(t, tc.G.LocalChatDb.PutRaw(legacyKey, []byte("old trackers")))
-	l.Start(ctx, watchBugsTestUID)
-	<-l.Stop(ctx)
-	_, found, err = tc.G.LocalChatDb.GetRaw(legacyKey)
-	require.NoError(t, err)
-	require.True(t, found, "the legacy trackers were cleared again")
 }
 
 // trackerRuns returns run, which starts uid on a new tracker as a fresh
@@ -146,30 +138,10 @@ func TestLiveLocationSavedTrackersLifetime(t *testing.T) {
 	l.StartTracking(ctx, alice, watchBugsTestConvID, 3, time.Now().Add(time.Hour))
 	bob := devices.SwitchTo(tc, "testuser2")
 	l.Start(ctx, bob)
+	l.StartTracking(ctx, bob, watchBugsTestConvID, 4, time.Now().Add(time.Hour))
+	require.True(t, run(bob).ActivelyTracking(ctx), "the user's own trackers were not restored")
 	devices.SwitchTo(tc, "testuser")
 	require.False(t, run(alice).ActivelyTracking(ctx), "the next user's Start left the saved trackers")
-}
-
-// Saved trackers belong to the user who started them: after the app is killed
-// and another user logs in, that user gets none of them, and they are deleted.
-func TestLiveLocationSavedTrackersArePerUser(t *testing.T) {
-	tc := libkb.SetupTest(t, "LiveLocationSavedTrackersArePerUser", 0)
-	run := trackerRuns(t, tc, newLiveLocationTestGlobals(tc, &fakeWatchChatUI{}))
-	var devices kbtest.TestDevices
-	ctx := context.Background()
-
-	alice := devices.SwitchTo(tc, "testuser")
-	run(alice).StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
-
-	bob := devices.SwitchTo(tc, "testuser2")
-	l := run(bob)
-	require.False(t, l.ActivelyTracking(ctx), "the other user's trackers were restored")
-	_, found, err := tc.G.LocalChatDb.GetRaw(l.storage.dbKey(alice))
-	require.NoError(t, err)
-	require.False(t, found, "the other user's trackers were left on disk")
-
-	l.StartTracking(ctx, bob, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
-	require.True(t, run(bob).ActivelyTracking(ctx), "the user's own trackers were not restored")
 }
 
 // The logout hooks run after the active device is cleared, and maybe in a
