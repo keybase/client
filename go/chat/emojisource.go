@@ -100,7 +100,8 @@ type DevConvEmojiSource struct {
 	// do not take it, so a logout or DB nuke never waits on a key fetch or
 	// disk read.
 	aliasLookupOpLock sync.Mutex
-	// aliasLookupLock guards aliasLookup, aliasLookupUID and aliasLookupGen.
+	// aliasLookupLock guards aliasLookup, aliasLookupUID, aliasLookupGen,
+	// aliasFetches and the saved fetch fields.
 	aliasLookupLock sync.Mutex
 	aliasLookup     map[string]chat1.Emoji
 	// aliasLookupUID is the user aliasLookup belongs to.
@@ -108,8 +109,15 @@ type DevConvEmojiSource struct {
 	// aliasLookupGen counts clears (the logout and DB nuke hooks). A lookup
 	// read or fetched before a clear is never cached or saved after it.
 	aliasLookupGen uint64
-	ri             func() chat1.RemoteInterface
-	encryptedDB    func(uid gregor1.UID) *encrypteddb.EncryptedDB
+	// aliasFetches counts the full fetches started. savedFetchSeq is the
+	// number of the last one whose lookup putAliasLookup kept for
+	// savedFetchUID; a fetch for that user that started before it keeps
+	// nothing.
+	aliasFetches  uint64
+	savedFetchSeq uint64
+	savedFetchUID gregor1.UID
+	ri            func() chat1.RemoteInterface
+	encryptedDB   func(uid gregor1.UID) *encrypteddb.EncryptedDB
 
 	// testing
 	tempDir                  string
@@ -233,21 +241,30 @@ func (s *DevConvEmojiSource) OnDbNuke(mctx libkb.MetaContext) error {
 	return nil
 }
 
-// aliasLookupGeneration returns the current clear count, for a fetch to pass
-// to putAliasLookup.
-func (s *DevConvEmojiSource) aliasLookupGeneration() uint64 {
-	s.aliasLookupLock.Lock()
-	defer s.aliasLookupLock.Unlock()
-	return s.aliasLookupGen
+// aliasFetch is when a fetch that may save the alias lookup started: the
+// clear count, and its number among the fetches started.
+type aliasFetch struct {
+	gen uint64
+	seq uint64
 }
 
-// putAliasLookup keeps and saves uid's lookup from a full fetch that started
-// at clear count gen. If a clear has run since, it does neither and fails
-// with errAliasLookupCleared. The lookup is encoded (the key fetch) before
+// startAliasFetch returns a fetch starting now, for it to pass to
+// putAliasLookup.
+func (s *DevConvEmojiSource) startAliasFetch() aliasFetch {
+	s.aliasLookupLock.Lock()
+	defer s.aliasLookupLock.Unlock()
+	s.aliasFetches++
+	return aliasFetch{gen: s.aliasLookupGen, seq: s.aliasFetches}
+}
+
+// putAliasLookup keeps and saves uid's lookup from fetch, a full fetch. If a
+// clear has run since fetch started, it does neither and fails with
+// errAliasLookupCleared; if a fetch for uid that started later has kept its
+// lookup, it does neither. The lookup is encoded (the key fetch) before
 // aliasLookupLock is taken, so a clear waits on at most one leveldb write.
 // The lookup stays in memory even if it can't be saved.
 func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID,
-	aliasLookup map[string]chat1.Emoji, opts chat1.EmojiFetchOpts, gen uint64,
+	aliasLookup map[string]chat1.Emoji, opts chat1.EmojiFetchOpts, fetch aliasFetch,
 ) error {
 	// a team-only fetch holds only that team's emoji
 	if opts.OnlyInTeam {
@@ -259,9 +276,14 @@ func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID
 	dat, encodeErr := db.Encode(ctx, aliasLookup)
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	if gen != s.aliasLookupGen {
+	if fetch.gen != s.aliasLookupGen {
 		return errAliasLookupCleared
 	}
+	if uid.Eq(s.savedFetchUID) && fetch.seq < s.savedFetchSeq {
+		return nil
+	}
+	s.savedFetchUID = uid
+	s.savedFetchSeq = fetch.seq
 	// a fetch that finishes after an account switch leaves the next user's
 	// lookup alone
 	s.cacheAliasLookupLocked(uid, aliasLookup)
@@ -757,11 +779,11 @@ func (s *DevConvEmojiSource) Get(ctx context.Context, uid gregor1.UID, convID *c
 ) (res chat1.UserEmojis, err error) {
 	defer s.Trace(ctx, &err, "Get %v", opts)()
 	var aliasLookup map[string]chat1.Emoji
-	gen := s.aliasLookupGeneration()
+	fetch := s.startAliasFetch()
 	if res, aliasLookup, err = s.getNoSet(ctx, uid, convID, opts); err != nil {
 		return res, err
 	}
-	if err := s.putAliasLookup(ctx, uid, aliasLookup, opts, gen); err != nil {
+	if err := s.putAliasLookup(ctx, uid, aliasLookup, opts, fetch); err != nil {
 		s.Debug(ctx, "Get: failed to put alias lookup: %s", err)
 	}
 	for _, group := range res.Emojis {

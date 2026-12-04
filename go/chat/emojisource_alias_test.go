@@ -32,7 +32,7 @@ func stockAliasEmoji(alias, stock string) chat1.Emoji {
 func (s *DevConvEmojiSource) putAliasLookupNow(ctx context.Context, uid gregor1.UID,
 	lookup map[string]chat1.Emoji, opts chat1.EmojiFetchOpts,
 ) error {
-	return s.putAliasLookup(ctx, uid, lookup, opts, s.aliasLookupGeneration())
+	return s.putAliasLookup(ctx, uid, lookup, opts, s.startAliasFetch())
 }
 
 func harvestsAlias(t *testing.T, s *DevConvEmojiSource, uid gregor1.UID, alias string) bool {
@@ -245,4 +245,30 @@ func TestEmojiSourceHarvestCostIsIndependentOfLookupSize(t *testing.T) {
 	largeBytes := harvestBytes(t, g, alice, large)
 	require.Less(t, largeBytes, 2*smallBytes+64*1024,
 		"a harvest allocated %d bytes with a large lookup, %d with a small one", largeBytes, smallBytes)
+}
+
+// A full fetch that started before the one whose lookup was last saved
+// finishes later: it must not replace the newer lookup, in memory or on disk.
+func TestEmojiSourceAliasLookupOlderFetchDoesNotOverwrite(t *testing.T) {
+	tc := externalstest.SetupTest(t, "emojiAliasOlderFetch", 1)
+	defer tc.Cleanup()
+	g := globals.NewContext(tc.G, &globals.ChatContext{})
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	full := chat1.EmojiFetchOpts{}
+
+	s := NewDevConvEmojiSource(g, nil)
+	older := s.startAliasFetch()
+	newer := s.startAliasFetch()
+	require.NoError(t, s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{
+		"new": stockAliasEmoji("new", ":tada:"),
+	}, full, newer))
+	require.NoError(t, s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{
+		"old": stockAliasEmoji("old", ":x:"),
+	}, full, older))
+	require.True(t, harvestsAlias(t, s, alice, "new"), "an older fetch replaced the lookup in memory")
+
+	s = NewDevConvEmojiSource(g, nil)
+	require.True(t, harvestsAlias(t, s, alice, "new"), "an older fetch replaced the saved lookup")
 }
