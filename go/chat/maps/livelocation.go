@@ -57,6 +57,15 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	defer l.Trace(ctx, nil, "Start")()
 	l.Lock()
 	defer l.Unlock()
+	if l.started {
+		if l.uid.Eq(uid) {
+			// the login hooks ran again for a device that was already logged in
+			l.Debug(ctx, "Start: already started")
+			return
+		}
+		// a login racing a logout: end the previous user's run first
+		l.stopLocked()
+	}
 	l.uid = uid
 	l.started = true
 	l.workCtx, l.workCancel = context.WithCancel(l.G().SessionContext())
@@ -72,16 +81,7 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 	defer l.Unlock()
 	ch := make(chan struct{})
 	if l.started {
-		l.started = false
-		if l.workCancel != nil {
-			l.workCancel()
-			l.workCancel = nil
-		}
-		l.workCtx = nil
-		for _, t := range l.trackers {
-			t.Stop()
-		}
-		l.uid = nil
+		l.stopLocked()
 		go func() {
 			_ = l.eg.Wait()
 			close(ch)
@@ -90,6 +90,20 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 		close(ch)
 	}
 	return ch
+}
+
+// stopLocked cancels the running trackers; they remove themselves as they exit.
+func (l *LiveLocationTracker) stopLocked() {
+	l.started = false
+	if l.workCancel != nil {
+		l.workCancel()
+		l.workCancel = nil
+	}
+	l.workCtx = nil
+	for _, t := range l.trackers {
+		t.Stop()
+	}
+	l.uid = nil
 }
 
 // trackerCtxLocked is the context tracker goroutines run on. Callers hold l's lock.
@@ -113,9 +127,12 @@ func (l *LiveLocationTracker) goTrackerLocked(t *locationTrack) {
 
 // removeTrackerLocked deletes t from the in-memory map and persists. Callers
 // hold l's lock. Uses a non-cancelled context so Stop/logout cancellation
-// cannot skip the durable clear.
+// cannot skip the durable clear. A tracker that has since been replaced under
+// the same key (restored by a later Start) is left alone.
 func (l *LiveLocationTracker) removeTrackerLocked(t *locationTrack) {
-	delete(l.trackers, t.Key())
+	if l.trackers[t.Key()] == t {
+		delete(l.trackers, t.Key())
+	}
 	l.saveLocked(context.Background())
 }
 

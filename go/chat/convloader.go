@@ -222,9 +222,11 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 	b.newQueue()
 	b.started = true
 	b.uid = uid
-	stopCh := b.stopCh
-	b.eg.Go(func() error { return b.loop(uid, stopCh) })
-	b.eg.Go(func() error { return b.loadLoop(uid, stopCh) })
+	// each run keeps its own queue and load channel, so a run that is still
+	// shutting down never takes the next run's tasks
+	stopCh, queue, loadCh := b.stopCh, b.queue, b.loadCh
+	b.eg.Go(func() error { return b.loop(uid, stopCh, queue, loadCh) })
+	b.eg.Go(func() error { return b.loadLoop(uid, stopCh, queue, loadCh) })
 }
 
 func (b *BackgroundConvLoader) Stop(ctx context.Context) chan struct{} {
@@ -260,7 +262,10 @@ func (b *BackgroundConvLoader) Queue(ctx context.Context, job types.ConvLoaderJo
 		b.Debug(ctx, "Queue: refusing to queue in background loader context: convID: %s", job)
 		return nil
 	}
-	return b.enqueue(ctx, clTask{job: job})
+	b.Lock()
+	queue := b.queue
+	b.Unlock()
+	return b.enqueue(ctx, queue, clTask{job: job})
 }
 
 func (b *BackgroundConvLoader) cancelActiveLoadsLocked() (canceled bool) {
@@ -324,11 +329,9 @@ func (b *BackgroundConvLoader) isRunning() bool {
 	return b.started
 }
 
-func (b *BackgroundConvLoader) enqueue(ctx context.Context, task clTask) error {
-	b.Lock()
-	defer b.Unlock()
+func (b *BackgroundConvLoader) enqueue(ctx context.Context, queue *jobQueue, task clTask) error {
 	b.Debug(ctx, "enqueue: adding task: %s", task.job)
-	queued, err := b.queue.Push(task)
+	queued, err := queue.Push(task)
 	if err != nil {
 		return err
 	}
@@ -338,7 +341,9 @@ func (b *BackgroundConvLoader) enqueue(ctx context.Context, task clTask) error {
 	return nil
 }
 
-func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}) error {
+func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue *jobQueue,
+	loadCh chan *clTask,
+) error {
 	bgctx := context.Background()
 	b.Debug(bgctx, "loop: starting conv loader loop for %s", uid)
 
@@ -365,8 +370,8 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}) error
 	for {
 		b.Debug(bgctx, "loop: waiting for job")
 		select {
-		case <-b.queue.Wait():
-			task, ok := b.queue.PopFront()
+		case <-queue.Wait():
+			task, ok := queue.PopFront()
 			if !ok {
 				continue
 			}
@@ -392,7 +397,7 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}) error
 			}
 			b.Debug(bgctx, "loop: pulled queued task: %s", task.job)
 			select {
-			case b.loadCh <- &task:
+			case loadCh <- &task:
 			default:
 				b.Debug(bgctx, "loop: failed to dispatch load, queue full")
 			}
@@ -408,26 +413,28 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}) error
 	}
 }
 
-func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, stopCh chan struct{}) error {
+func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, stopCh chan struct{}, queue *jobQueue,
+	loadCh chan *clTask,
+) error {
 	bgctx := context.Background()
 	b.Debug(bgctx, "loadLoop: starting for uid: %s", uid)
 	for {
 		select {
-		case task := <-b.loadCh:
+		case task := <-loadCh:
 			switch {
 			case !b.isRunning():
 				b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
 				return nil
 			case b.isSuspended():
 				b.Debug(bgctx, "loadLoop: suspended, re-enqueueing task: %s", task.job)
-				if err := b.enqueue(bgctx, *task); err != nil {
+				if err := b.enqueue(bgctx, queue, *task); err != nil {
 					b.Debug(bgctx, "enqueue error %s", err)
 				}
 			default:
 				b.Debug(bgctx, "loadLoop: running task: %s", task.job)
 				nextTask := b.load(bgctx, *task, uid)
 				if nextTask != nil {
-					if err := b.enqueue(bgctx, *nextTask); err != nil {
+					if err := b.enqueue(bgctx, queue, *nextTask); err != nil {
 						b.Debug(bgctx, "enqueue error %s", err)
 					}
 				}
