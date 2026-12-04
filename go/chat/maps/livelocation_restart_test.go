@@ -253,7 +253,8 @@ func TestLiveLocationTrackingAgainReplacesTracker(t *testing.T) {
 	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
 	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	select {
-	case <-ui.clears:
+	case err := <-ui.clears:
+		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "the replaced tracker kept running")
 	}
