@@ -146,7 +146,10 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 	resultItem.Mtime = gregor1.ToTime(time.Now())
 	cache.Results[giphy.TargetUrl] = resultItem
 	if len(cache.Results) > giphyMaxResults {
-		for _, p := range rankGiphyResults(cache.Results)[giphyMaxResults:] {
+		// rank all but the new pick, which scores below anything used twice
+		rest := maps.Clone(cache.Results)
+		delete(rest, giphy.TargetUrl)
+		for _, p := range rankGiphyResults(rest)[giphyMaxResults-1:] {
 			delete(cache.Results, p.result.Result.TargetUrl)
 		}
 	}
