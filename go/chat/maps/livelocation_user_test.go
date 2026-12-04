@@ -113,7 +113,7 @@ func TestLiveLocationSavedTrackersLifetime(t *testing.T) {
 		l.Start(ctx, uid)
 		return l
 	}
-	alice := gregor1.UID(devices.SwitchTo(tc, "testuser").ToBytes())
+	alice := devices.SwitchTo(tc, "testuser")
 
 	l := run(alice)
 	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
@@ -135,7 +135,7 @@ func TestLiveLocationSavedTrackersLifetime(t *testing.T) {
 	// the next user's Start
 	l = run(alice)
 	l.StartTracking(ctx, alice, watchBugsTestConvID, 3, time.Now().Add(time.Hour))
-	bob := gregor1.UID(devices.SwitchTo(tc, "testuser2").ToBytes())
+	bob := devices.SwitchTo(tc, "testuser2")
 	l.Start(ctx, bob)
 	devices.SwitchTo(tc, "testuser")
 	require.False(t, run(alice).ActivelyTracking(ctx), "the next user's Start left the saved trackers")

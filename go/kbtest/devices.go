@@ -4,6 +4,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keybase/client/go/libkb"
+	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/keybase/client/go/protocol/keybase1"
 )
 
@@ -20,7 +21,7 @@ type testDeviceKeys struct {
 }
 
 // SwitchTo makes username's device the active one and returns its uid.
-func (d *TestDevices) SwitchTo(tc libkb.TestContext, username string) keybase1.UID {
+func (d *TestDevices) SwitchTo(tc libkb.TestContext, username string) gregor1.UID {
 	if d.keys == nil {
 		d.keys = make(map[string]testDeviceKeys)
 	}
@@ -40,5 +41,5 @@ func (d *TestDevices) SwitchTo(tc libkb.TestContext, username string) keybase1.U
 	require.NoError(tc.T, tc.G.ActiveDevice.Set(libkb.NewMetaContextForTest(tc),
 		keybase1.UserVersion{Uid: uid, EldestSeqno: 1}, deviceID, keys.sig, keys.enc, username+"-mac", 0,
 		libkb.KeychainModeNone))
-	return uid
+	return gregor1.UID(uid.ToBytes())
 }

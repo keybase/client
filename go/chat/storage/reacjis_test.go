@@ -289,7 +289,7 @@ func TestReacjiStoreLeftoverCallAfterSwitch(t *testing.T) {
 	var devices kbtest.TestDevices
 	store := NewReacjiStore(tc.Context())
 
-	alice := gregor1.UID(devices.SwitchTo(tc.TestContext, "testuser").ToBytes())
+	alice := devices.SwitchTo(tc.TestContext, "testuser")
 	require.NoError(t, store.PutReacji(ctx, alice, ":tada:"))
 
 	// the memory cache still holds alice's data, as it does for a call that

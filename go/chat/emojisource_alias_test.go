@@ -39,7 +39,7 @@ func TestEmojiSourceAliasLookupIsPerUser(t *testing.T) {
 	var devices kbtest.TestDevices
 	full := chat1.EmojiFetchOpts{}
 
-	alice := gregor1.UID(devices.SwitchTo(tc, "testuser").ToBytes())
+	alice := devices.SwitchTo(tc, "testuser")
 	s := NewDevConvEmojiSource(g, nil)
 	require.NoError(t, s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{
 		"party": stockAliasEmoji("party", ":tada:"),
@@ -53,7 +53,7 @@ func TestEmojiSourceAliasLookupIsPerUser(t *testing.T) {
 	}, chat1.EmojiFetchOpts{OnlyInTeam: true}))
 	require.True(t, harvestsAlias(t, s, alice, "cake"), "a team-only fetch replaced the whole lookup")
 
-	bob := gregor1.UID(devices.SwitchTo(tc, "testuser2").ToBytes())
+	bob := devices.SwitchTo(tc, "testuser2")
 	require.False(t, harvestsAlias(t, s, bob, "party"), "the next user resolved the previous user's emoji")
 	require.NoError(t, s.putAliasLookup(ctx, bob, map[string]chat1.Emoji{
 		"wave": stockAliasEmoji("wave", ":wave:"),
@@ -79,7 +79,7 @@ func TestEmojiSourceAliasLookupStaysInMemory(t *testing.T) {
 	g := globals.NewContext(tc.G, &globals.ChatContext{})
 	ctx := context.TODO()
 	var devices kbtest.TestDevices
-	alice := gregor1.UID(devices.SwitchTo(tc, "testuser").ToBytes())
+	alice := devices.SwitchTo(tc, "testuser")
 	party := map[string]chat1.Emoji{"party": stockAliasEmoji("party", ":tada:")}
 
 	require.NoError(t, NewDevConvEmojiSource(g, nil).putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
