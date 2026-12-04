@@ -2,6 +2,7 @@ package maps
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -40,4 +41,44 @@ func TestTrackStorage(t *testing.T) {
 	require.Len(t, res, 1)
 	require.Len(t, res[0].allCoords, len(trackers[0].allCoords))
 	require.InDelta(t, trackers[0].allCoords[0].Lat, res[0].allCoords[0].Lat, 0)
+}
+
+// failFirstDeleteDb fails the first Delete, as a disk error would.
+type failFirstDeleteDb struct {
+	libkb.LocalDb
+	failed bool
+}
+
+func (d *failFirstDeleteDb) Delete(id libkb.DbKey) error {
+	if !d.failed {
+		d.failed = true
+		return errors.New("disk error")
+	}
+	return d.LocalDb.Delete(id)
+}
+
+// One failed delete must not leave the other users' saved trackers behind.
+func TestTrackStorageClearAllExceptKeepsGoingPastErrors(t *testing.T) {
+	tc := libkb.SetupTest(t, "TrackStorageClearAllExceptErrors", 0)
+	defer tc.Cleanup()
+	ts := newTrackStorage(globals.NewContext(tc.G, &globals.ChatContext{}))
+	uids := []gregor1.UID{{0, 1}, {0, 2}, {0, 3}}
+	for _, uid := range uids {
+		require.NoError(t, tc.G.LocalChatDb.PutRaw(ts.dbKey(uid), []byte("trackers")))
+	}
+	db := tc.G.LocalChatDb
+	tc.G.LocalChatDb = libkb.NewJSONLocalDb(&failFirstDeleteDb{LocalDb: db.GetEngine()})
+	err := ts.ClearAllExcept(context.TODO(), nil)
+	tc.G.LocalChatDb = db
+
+	require.Error(t, err)
+	var left int
+	for _, uid := range uids {
+		_, found, err := db.GetRaw(ts.dbKey(uid))
+		require.NoError(t, err)
+		if found {
+			left++
+		}
+	}
+	require.Equal(t, 1, left, "a failed delete stopped the rest")
 }

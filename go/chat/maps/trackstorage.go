@@ -2,6 +2,7 @@ package maps
 
 import (
 	"context"
+	"errors"
 
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/storage"
@@ -54,22 +55,24 @@ func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {
 // ClearAllExcept deletes the saved trackers of every user but keep (of
 // everyone, if keep is nil), and those saved before they were kept per user.
 // It finds them by key prefix, so it needs no key and works mid-logout and
-// for users whose key this device no longer has.
+// for users whose key this device no longer has. A failed delete does not
+// stop the rest; the failures are returned together.
 func (t *trackStorage) ClearAllExcept(ctx context.Context, keep gregor1.UID) error {
 	prefix := libkb.DbKey{Typ: libkb.DBChatLocation, Key: "tracks"}
 	keys, err := t.G().LocalChatDb.KeysWithPrefixes(prefix.ToBytes())
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for key := range keys {
 		if !keep.IsNil() && key == t.dbKey(keep) {
 			continue
 		}
 		if err := t.G().LocalChatDb.Delete(key); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (t *trackStorage) Save(ctx context.Context, uid gregor1.UID, trackers []*locationTrack) error {
