@@ -138,22 +138,20 @@ func (s *DevConvEmojiSource) dbKey(uid gregor1.UID) libkb.DbKey {
 func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID) (res map[string]chat1.Emoji, err error) {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	if s.aliasLookup != nil && uid.Eq(s.aliasLookupUID) {
-		res = make(map[string]chat1.Emoji, len(s.aliasLookup))
-		maps.Copy(res, s.aliasLookup)
-		return res, nil
+	if s.aliasLookup == nil || !uid.Eq(s.aliasLookupUID) {
+		s.Debug(ctx, "getAliasLookup: missed alias lookup, reading from disk")
+		res = make(map[string]chat1.Emoji)
+		// Rebuilt by the next full emoji fetch when the stored lookup is unusable.
+		found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &res)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return make(map[string]chat1.Emoji), nil
+		}
+		s.aliasLookup, s.aliasLookupUID = res, uid
 	}
-	res = make(map[string]chat1.Emoji)
-	s.Debug(ctx, "getAliasLookup: missed alias lookup, reading from disk")
-	// Rebuilt by the next full emoji fetch when the stored lookup is unusable.
-	found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &res)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return make(map[string]chat1.Emoji), nil
-	}
-	return res, nil
+	return maps.Clone(s.aliasLookup), nil
 }
 
 func (s *DevConvEmojiSource) clearAliasLookup() {

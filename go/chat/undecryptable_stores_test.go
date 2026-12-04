@@ -222,3 +222,29 @@ func TestEmojiAliasLookupPerUser(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, res)
 }
+
+// A lookup read from disk stays in memory for later lookups.
+func TestEmojiAliasLookupDiskHitIsKept(t *testing.T) {
+	ctc, _ := setupChatTest(t, "emojidiskhit")
+	defer ctc.Cleanup()
+	ctx := context.TODO()
+	g := ctc.Context()
+	uid := gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
+	var key [32]byte
+	newSource := func() *DevConvEmojiSource {
+		s := NewDevConvEmojiSource(g, nil)
+		db := testEncryptedDB(g, &key)
+		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return db }
+		return s
+	}
+	written := map[string]chat1.Emoji{"party": {Alias: "party"}}
+	require.NoError(t, newSource().putAliasLookup(ctx, uid, written, chat1.EmojiFetchOpts{}))
+
+	s := newSource()
+	for range 2 {
+		res, err := s.getAliasLookup(ctx, uid)
+		require.NoError(t, err)
+		require.Equal(t, written, res)
+		require.NoError(t, g.LocalChatDb.Delete(s.dbKey(uid)))
+	}
+}
