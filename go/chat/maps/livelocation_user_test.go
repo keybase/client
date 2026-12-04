@@ -66,3 +66,20 @@ func TestLiveLocationLeftoverCallsForPreviousUser(t *testing.T) {
 	l.StartTracking(ctx, liveLocationTestOtherUID, watchBugsTestConvID, 4, time.Now().Add(time.Hour))
 	require.True(t, l.ActivelyTracking(ctx))
 }
+
+// Trackers saved before they were kept per user hold up to 500 coordinates
+// that nothing reads any more.
+func TestLiveLocationStartDeletesLegacyTrackers(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationStartDeletesLegacyTrackers", 0)
+	defer tc.Cleanup()
+	ctx := context.Background()
+	legacyKey := libkb.DbKey{Typ: libkb.DBChatLocation, Key: "tracks"}
+	require.NoError(t, tc.G.LocalChatDb.PutRaw(legacyKey, []byte("old trackers")))
+
+	l := NewLiveLocationTracker(newLiveLocationTestGlobals(tc, &fakeWatchChatUI{}))
+	l.Start(ctx, watchBugsTestUID)
+	<-l.Stop(ctx)
+	_, found, err := tc.G.LocalChatDb.GetRaw(legacyKey)
+	require.NoError(t, err)
+	require.False(t, found, "the legacy trackers were left on disk")
+}

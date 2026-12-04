@@ -51,6 +51,14 @@ func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
+// ClearLegacy deletes the trackers saved before they were kept per user.
+func (t *trackStorage) ClearLegacy() error {
+	return t.G().LocalChatDb.Delete(libkb.DbKey{
+		Typ: libkb.DBChatLocation,
+		Key: "tracks",
+	})
+}
+
 // Clear deletes uid's trackers. It needs no key, so it works mid-logout.
 func (t *trackStorage) Clear(ctx context.Context, uid gregor1.UID) error {
 	return t.encryptedDB(uid).Delete(ctx, t.dbKey(uid))

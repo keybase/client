@@ -69,6 +69,9 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	l.uid = uid
 	l.started = true
 	l.workCtx, l.workCancel = context.WithCancel(l.G().SessionContext())
+	if err := l.storage.ClearLegacy(); err != nil {
+		l.Debug(ctx, "Start: failed to clear legacy trackers: %s", err)
+	}
 	// bring back any trackers that we have stored. This is most relevant when being woken
 	// up on iOS due to a location update. THe app might need to recreate all of its trackers
 	// if the app had been killed.
