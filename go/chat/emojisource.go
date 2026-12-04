@@ -213,14 +213,15 @@ func pickAliases(lookup map[string]chat1.Emoji, names []string) (map[string]chat
 	return res, len(lookup) == 0
 }
 
-// cacheAliasLookupLocked keeps lookup in memory, if it is the active user's.
-// Callers hold aliasLookupLock.
-func (s *DevConvEmojiSource) cacheAliasLookupLocked(uid gregor1.UID, lookup map[string]chat1.Emoji) {
+// cacheAliasLookupLocked keeps lookup in memory, if it is the active user's,
+// and reports whether it did. Callers hold aliasLookupLock.
+func (s *DevConvEmojiSource) cacheAliasLookupLocked(uid gregor1.UID, lookup map[string]chat1.Emoji) bool {
 	if !utils.IsActiveUser(s.G().ExternalG(), uid) {
-		return
+		return false
 	}
 	s.aliasLookup = lookup
 	s.aliasLookupUID = uid
+	return true
 }
 
 func (s *DevConvEmojiSource) clearAliasLookup() {
@@ -282,11 +283,12 @@ func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID
 	if uid.Eq(s.savedFetchUID) && fetch.seq < s.savedFetchSeq {
 		return nil
 	}
-	s.savedFetchUID = uid
-	s.savedFetchSeq = fetch.seq
 	// a fetch that finishes after an account switch leaves the next user's
-	// lookup alone
-	s.cacheAliasLookupLocked(uid, aliasLookup)
+	// lookup alone, and the order of the active user's fetches with it
+	if s.cacheAliasLookupLocked(uid, aliasLookup) {
+		s.savedFetchUID = uid
+		s.savedFetchSeq = fetch.seq
+	}
 	if encodeErr != nil {
 		return encodeErr
 	}

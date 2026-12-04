@@ -272,3 +272,29 @@ func TestEmojiSourceAliasLookupOlderFetchDoesNotOverwrite(t *testing.T) {
 	s = NewDevConvEmojiSource(g, nil)
 	require.True(t, harvestsAlias(t, s, alice, "new"), "an older fetch replaced the saved lookup")
 }
+
+// A fetch that finishes for a user who is no longer active keeps nothing, so
+// it must not stop the active user's older fetches from being turned away.
+func TestEmojiSourceAliasLookupStaleUserFetchKeepsOrder(t *testing.T) {
+	tc := externalstest.SetupTest(t, "emojiAliasStaleUserFetch", 1)
+	defer tc.Cleanup()
+	g := globals.NewContext(tc.G, &globals.ChatContext{})
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	bob := gregor1.UID(libkb.UsernameToUID("testuser2").ToBytes())
+	full := chat1.EmojiFetchOpts{}
+
+	s := NewDevConvEmojiSource(g, nil)
+	older := s.startAliasFetch()
+	newer := s.startAliasFetch()
+	stale := s.startAliasFetch()
+	require.NoError(t, s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{
+		"new": stockAliasEmoji("new", ":tada:"),
+	}, full, newer))
+	_ = s.putAliasLookup(ctx, bob, map[string]chat1.Emoji{"bob": stockAliasEmoji("bob", ":x:")}, full, stale)
+	require.NoError(t, s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{
+		"old": stockAliasEmoji("old", ":x:"),
+	}, full, older))
+	require.True(t, harvestsAlias(t, s, alice, "new"), "an older fetch replaced the lookup in memory")
+}
