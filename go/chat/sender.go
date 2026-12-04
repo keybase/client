@@ -1345,10 +1345,11 @@ func (s *BlockingSender) Send(ctx context.Context, convID chat1.ConversationID,
 		if unboxedMsg.IsValid() && unboxedMsg.GetMessageType() == chat1.MessageType_TEXT &&
 			unboxedMsg.Valid().MessageBody.Text().LiveLocation != nil {
 			if unboxedMsg.Valid().MessageBody.Text().LiveLocation.EndTime.IsZero() {
-				s.G().LiveLocationTracker.GetCurrentPosition(ctx, conv.GetConvID(),
+				s.G().LiveLocationTracker.GetCurrentPosition(ctx, boxed.ClientHeader.Sender, conv.GetConvID(),
 					unboxedMsg.GetMessageID())
 			} else {
-				s.G().LiveLocationTracker.StartTracking(ctx, conv.GetConvID(), unboxedMsg.GetMessageID(),
+				s.G().LiveLocationTracker.StartTracking(ctx, boxed.ClientHeader.Sender, conv.GetConvID(),
+					unboxedMsg.GetMessageID(),
 					gregor1.FromTime(unboxedMsg.Valid().MessageBody.Text().LiveLocation.EndTime))
 			}
 		}

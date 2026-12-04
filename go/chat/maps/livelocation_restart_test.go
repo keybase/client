@@ -25,7 +25,7 @@ func TestLiveLocationStartAgainSameUser(t *testing.T) {
 	l := newLiveLocationBugsTestTracker(t, tc, ui)
 	ctx := context.Background()
 
-	l.StartTracking(ctx, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
 	first := l.currentWorkCtx()
 
@@ -48,7 +48,7 @@ func TestLiveLocationStartAgainOtherUser(t *testing.T) {
 	l := newLiveLocationBugsTestTracker(t, tc, ui)
 	ctx := context.Background()
 
-	l.StartTracking(ctx, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
 	first := l.currentWorkCtx()
 

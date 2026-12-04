@@ -36,12 +36,12 @@ func TestLiveLocationSavedTrackersArePerUser(t *testing.T) {
 	}
 
 	alice := gregor1.UID(devices.SwitchTo(tc, "testuser").ToBytes())
-	run(alice).StartTracking(ctx, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	run(alice).StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 
 	bob := gregor1.UID(devices.SwitchTo(tc, "testuser2").ToBytes())
 	l := run(bob)
 	require.False(t, l.ActivelyTracking(ctx), "the other user's trackers were restored")
-	l.StartTracking(ctx, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
+	l.StartTracking(ctx, bob, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
 
 	alice = gregor1.UID(devices.SwitchTo(tc, "testuser").ToBytes())
 	require.True(t, run(alice).ActivelyTracking(ctx), "the user's own trackers were not restored")
