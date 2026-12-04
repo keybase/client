@@ -106,7 +106,8 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 }
 
 // stopLocked cancels the running trackers and forgets them in memory. Their
-// saved copies stay on disk for the user's next Start.
+// saved copies stay on disk for the user's next Start. Callers hold l's lock
+// and have checked that l is started.
 func (l *LiveLocationTracker) stopLocked() {
 	l.endRunLocked()
 	for _, t := range l.trackers {
@@ -128,12 +129,9 @@ func (l *LiveLocationTracker) newRunLocked() {
 	l.run = run
 }
 
-// endRunLocked cancels the current run, if any, and leaves it for Stop to wait
-// on.
+// endRunLocked cancels the current run and leaves it for Stop to wait on.
+// Callers hold l's lock and have checked that l is started.
 func (l *LiveLocationTracker) endRunLocked() {
-	if l.run == nil {
-		return
-	}
 	l.run.cancel()
 	l.ended.Add(&l.run.eg)
 	l.run = nil
@@ -144,7 +142,7 @@ func (l *LiveLocationTracker) endRunLocked() {
 // leaves the trackers in memory and on disk; then this runs fresh copies of
 // them on a new run. Callers hold l's lock and have checked that l is started.
 func (l *LiveLocationTracker) ensureRunLocked() {
-	if l.run != nil && l.run.ctx.Err() == nil {
+	if l.run.ctx.Err() == nil {
 		return
 	}
 	l.endRunLocked()
