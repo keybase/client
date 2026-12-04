@@ -95,8 +95,9 @@ func TestEmojiSourceAliasLookupStaysInMemory(t *testing.T) {
 
 	s = NewDevConvEmojiSource(g, nil)
 	s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB {
-		return encrypteddb.New(tc.G, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
-			func(context.Context) ([32]byte, error) { return [32]byte{}, errors.New("disk unavailable") })
+		return testEncryptedDB(g, func(context.Context) ([32]byte, error) {
+			return [32]byte{}, errors.New("disk unavailable")
+		})
 	}
 	require.Error(t, s.putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
 	require.True(t, harvestsAlias(t, s, alice, "party"), "a lookup that failed to save was dropped")
@@ -122,12 +123,11 @@ func TestEmojiSourceAliasLookupClearDoesNotWaitOnDisk(t *testing.T) {
 	fetching := make(chan struct{})
 	release := make(chan struct{})
 	s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB {
-		return encrypteddb.New(tc.G, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
-			func(ctx context.Context) ([32]byte, error) {
-				close(fetching)
-				<-release
-				return storage.GetSecretBoxKeyWithUID(ctx, tc.G, alice)
-			})
+		return testEncryptedDB(g, func(ctx context.Context) ([32]byte, error) {
+			close(fetching)
+			<-release
+			return storage.GetSecretBoxKeyWithUID(ctx, tc.G, alice)
+		})
 	}
 	read := make(chan bool)
 	go func() {

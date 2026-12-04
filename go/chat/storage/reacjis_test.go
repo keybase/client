@@ -40,15 +40,19 @@ func (k *testKey) db(g *libkb.GlobalContext) func(gregor1.UID) *encrypteddb.Encr
 	}
 }
 
-func setupReacjiTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey, gregor1.UID) {
+// setupReacjiTest returns the devices it switched to "testuser" with, for a
+// test to switch users and back.
+func setupReacjiTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey, gregor1.UID,
+	*kbtest.TestDevices,
+) {
 	tc := setupCommonTest(t, name)
 	tc.ChatG.EmojiSource = types.DummyEmojiSource{}
 	reacjiMemCache.clearMemCaches()
 	t.Cleanup(reacjiMemCache.clearMemCaches)
 	// the cache keeps only the active user's data
-	var devices kbtest.TestDevices
+	devices := &kbtest.TestDevices{}
 	uid := devices.SwitchTo(tc.TestContext, "testuser")
-	return tc, &testKey{key: [32]byte{1}}, uid
+	return tc, &testKey{key: [32]byte{1}}, uid, devices
 }
 
 func newTestReacjiStore(tc kbtest.ChatTestContext, k *testKey) *ReacjiStore {
@@ -61,7 +65,7 @@ func newTestReacjiStore(tc kbtest.ChatTestContext, k *testKey) *ReacjiStore {
 // package-level reacjiMemCache, so stores used from different goroutines must
 // not share (or hand out) the cached maps.
 func TestReacjiStoreConcurrentStores(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiConcurrent")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiConcurrent")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 
@@ -93,7 +97,7 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 }
 
 func TestReacjiStoreUserReacjisOrder(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiOrder")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiOrder")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestReacjiStore(tc, k)
@@ -141,7 +145,7 @@ func TestReacjiStoreUserReacjisOrder(t *testing.T) {
 // A logout or DB nuke that lands while a put waits on the device key must not
 // have the cleared data written back to memory or disk.
 func TestReacjiStoreNukeDuringPut(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiNukeDuringPut")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiNukeDuringPut")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestReacjiStore(tc, k)
@@ -168,7 +172,7 @@ func TestReacjiStoreNukeDuringPut(t *testing.T) {
 // An entry that cannot be read right now (here: the key is unavailable) must
 // not be replaced by a near-empty map, nor cached as empty.
 func TestReacjiStoreReadErrorKeepsHistory(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiReadError")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiReadError")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestReacjiStore(tc, k)
@@ -209,7 +213,7 @@ func TestReacjiStoreUnusableEntryIsDropped(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			tc, k, uid := setupReacjiTest(t, "reacjiUnusable")
+			tc, k, uid, _ := setupReacjiTest(t, "reacjiUnusable")
 			defer tc.Cleanup()
 			ctx := context.TODO()
 			store := newTestReacjiStore(tc, k)
@@ -248,7 +252,7 @@ func TestReacjiStoreNewerEntryIsKept(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			tc, k, uid := setupReacjiTest(t, "reacjiNewerEntry")
+			tc, k, uid, _ := setupReacjiTest(t, "reacjiNewerEntry")
 			defer tc.Cleanup()
 			ctx := context.TODO()
 			store := newTestReacjiStore(tc, k)
@@ -292,7 +296,7 @@ func (failingCustomEmojiSource) Harvest(context.Context, string, gregor1.UID, ch
 }
 
 func TestReacjiStoreFailedHarvestKeepsHistory(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiFailedHarvest")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiFailedHarvest")
 	defer tc.Cleanup()
 	tc.ChatG.EmojiSource = failingCustomEmojiSource{}
 	ctx := context.TODO()
@@ -312,13 +316,11 @@ func TestReacjiStoreFailedHarvestKeepsHistory(t *testing.T) {
 // A call still running for the previous user must not read or write that
 // user's entry with the new user's key.
 func TestReacjiStoreLeftoverCallAfterSwitch(t *testing.T) {
-	tc, _, _ := setupReacjiTest(t, "reacjiLeftoverCall")
+	tc, _, alice, devices := setupReacjiTest(t, "reacjiLeftoverCall")
 	defer tc.Cleanup()
 	ctx := context.TODO()
-	var devices kbtest.TestDevices
 	store := NewReacjiStore(tc.Context())
 
-	alice := devices.SwitchTo(tc.TestContext, "testuser")
 	require.NoError(t, store.PutReacji(ctx, alice, ":tada:"))
 
 	// the memory cache still holds alice's data, as it does for a call that
@@ -346,7 +348,7 @@ func (c *userMemCache[T]) cachedUID() gregor1.UID {
 // A late call for a user who is no longer logged in must not take the cache
 // from the active user.
 func TestReacjiStoreCachesOnlyActiveUser(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiCachesOnlyActiveUser")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiCachesOnlyActiveUser")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestReacjiStore(tc, k)
@@ -358,7 +360,7 @@ func TestReacjiStoreCachesOnlyActiveUser(t *testing.T) {
 
 // An empty uid is nobody's: refuse it rather than serve or save under it.
 func TestReacjiStoreRefusesEmptyUID(t *testing.T) {
-	tc, k, _ := setupReacjiTest(t, "reacjiRefusesEmptyUID")
+	tc, k, _, _ := setupReacjiTest(t, "reacjiRefusesEmptyUID")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestReacjiStore(tc, k)
@@ -372,7 +374,7 @@ func TestReacjiStoreRefusesEmptyUID(t *testing.T) {
 // The history is capped, but never by evicting the reacji being saved: a new
 // one scores below every reacji used more than once.
 func TestReacjiStoreHistoryIsCapped(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiCapped")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiCapped")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestReacjiStore(tc, k)
@@ -399,7 +401,7 @@ func TestReacjiStoreHistoryIsCapped(t *testing.T) {
 // History read from disk counts every alias of an emoji under one name, with
 // the latest mtime of any of them.
 func TestReacjiStoreMergesAliasesOnRead(t *testing.T) {
-	tc, k, uid := setupReacjiTest(t, "reacjiMergesAliases")
+	tc, k, uid, _ := setupReacjiTest(t, "reacjiMergesAliases")
 	defer tc.Cleanup()
 	ctx := context.TODO()
 	store := newTestReacjiStore(tc, k)

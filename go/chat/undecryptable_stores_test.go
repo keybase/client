@@ -13,10 +13,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testEncryptedDB(g *globals.Context, key *[32]byte) *encrypteddb.EncryptedDB {
+// testEncryptedDB is the chat local DB, boxed with the keys keyFn returns.
+func testEncryptedDB(g *globals.Context, keyFn encrypteddb.KeyFn) *encrypteddb.EncryptedDB {
 	return encrypteddb.New(g.ExternalG(),
-		func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
-		func(context.Context) ([32]byte, error) { return *key, nil })
+		func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb }, keyFn)
+}
+
+// fixedKey returns *key at each fetch.
+func fixedKey(key *[32]byte) encrypteddb.KeyFn {
+	return func(context.Context) ([32]byte, error) { return *key, nil }
 }
 
 func TestEmojiAliasLookupUndecryptableIsMiss(t *testing.T) {
@@ -30,7 +35,7 @@ func TestEmojiAliasLookupUndecryptableIsMiss(t *testing.T) {
 
 	newSource := func() *DevConvEmojiSource {
 		s := NewDevConvEmojiSource(g, nil)
-		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return testEncryptedDB(g, &key) }
+		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return testEncryptedDB(g, fixedKey(&key)) }
 		return s
 	}
 	written := map[string]chat1.Emoji{"party": {Alias: "party"}}
@@ -61,7 +66,7 @@ func TestArchiveRegistryUndecryptableIsMiss(t *testing.T) {
 
 	newRegistry := func() *ChatArchiveRegistry {
 		r := NewChatArchiveRegistry(g, nil)
-		r.edb = testEncryptedDB(g, &key)
+		r.edb = testEncryptedDB(g, fixedKey(&key))
 		r.uid = uid
 		r.started = true
 		return r
@@ -113,7 +118,7 @@ func TestArchiveRegistryUndecodableIsKept(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewChatArchiveRegistry(g, nil)
-			r.edb = testEncryptedDB(g, &key)
+			r.edb = testEncryptedDB(g, fixedKey(&key))
 			r.uid = gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
 			r.started = true
 			require.NoError(t, g.LocalChatDb.PutRaw(r.dbKey(), tc.stored))
