@@ -100,18 +100,39 @@ func TestLiveLocationNewChatSessionKeepsTrackers(t *testing.T) {
 type blockingClearChatUI struct {
 	fakeWatchChatUI
 	release chan struct{}
+	// cleared, if set, gets the context error of each clear once released
+	cleared chan error
 }
 
-func (u *blockingClearChatUI) ChatClearWatch(context.Context, chat1.LocationWatchID) error {
+func (u *blockingClearChatUI) ChatClearWatch(ctx context.Context, _ chat1.LocationWatchID) error {
 	<-u.release
+	if u.cleared != nil {
+		u.cleared <- ctx.Err()
+	}
 	return nil
+}
+
+// blockingWatchChatUI holds every ChatWatchPosition, which a tracker calls on
+// its way in, until release is closed, whatever its context.
+type blockingWatchChatUI struct {
+	fakeWatchChatUI
+	started chan struct{}
+	release chan struct{}
+}
+
+func (u *blockingWatchChatUI) ChatWatchPosition(ctx context.Context, convID chat1.ConversationID,
+	perm chat1.UIWatchPositionPerm,
+) (chat1.LocationWatchID, error) {
+	u.started <- struct{}{}
+	<-u.release
+	return u.fakeWatchChatUI.ChatWatchPosition(ctx, convID, perm)
 }
 
 // The logout hook stops the trackers before the service calls Stop, and Stop
 // must still wait for their goroutines to exit.
 func TestLiveLocationStopWaitsAfterLogout(t *testing.T) {
 	tc := libkb.SetupTest(t, "LiveLocationStopWaitsAfterLogout", 0)
-	ui := &blockingClearChatUI{release: make(chan struct{})}
+	ui := &blockingWatchChatUI{started: make(chan struct{}, 10), release: make(chan struct{})}
 	l := newLiveLocationBugsTestTracker(t, tc, ui)
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(ui.release) }) }
@@ -119,7 +140,11 @@ func TestLiveLocationStopWaitsAfterLogout(t *testing.T) {
 	ctx := context.Background()
 
 	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
-	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
+	select {
+	case <-ui.started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the tracker never started its watch")
+	}
 
 	require.NoError(t, l.OnLogout(libkb.NewMetaContextForTest(tc)))
 	stopped := l.Stop(ctx)
@@ -133,6 +158,34 @@ func TestLiveLocationStopWaitsAfterLogout(t *testing.T) {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "Stop timed out")
+	}
+}
+
+// Stop runs in the logout hooks, so it must not wait on a UI that doesn't
+// answer the call clearing a tracker's watch; the watch is still cleared.
+func TestLiveLocationStopDoesNotWaitOnClearWatch(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationStopDoesNotWaitOnClearWatch", 0)
+	ui := &blockingClearChatUI{release: make(chan struct{}), cleared: make(chan error, 10)}
+	l := newLiveLocationBugsTestTracker(t, tc, ui)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(ui.release) }) }
+	t.Cleanup(release)
+	ctx := context.Background()
+
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
+
+	select {
+	case <-l.Stop(ctx):
+	case <-time.After(time.Second):
+		require.FailNow(t, "Stop waited on the UI clearing the watch")
+	}
+	release()
+	select {
+	case err := <-ui.cleared:
+		require.NoError(t, err, "the watch was cleared with a cancelled context")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the watch was never cleared")
 	}
 }
 

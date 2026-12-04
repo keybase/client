@@ -407,6 +407,16 @@ func (l *LiveLocationTracker) startWatch(ctx context.Context, t *locationTrack) 
 	return watchID, nil
 }
 
+// clearWatch asks the UI to stop watchID's position watch, giving it up to
+// clearWatchTimeout. It touches no tracker state.
+func (l *LiveLocationTracker) clearWatch(ctx context.Context, watchID chat1.LocationWatchID) {
+	ctx, cancel := context.WithTimeout(ctx, clearWatchTimeout)
+	defer cancel()
+	if err := l.getChatUI(ctx).ChatClearWatch(ctx, watchID); err != nil {
+		l.Debug(ctx, "tracker[%v]: error clearing watch: %+v", watchID, err)
+	}
+}
+
 func (l *LiveLocationTracker) tracker(ctx context.Context, uid gregor1.UID, t *locationTrack) error {
 	// check to see if we are being asked to start a tracker that is already expired
 	if t.endTime.Before(l.clock.Now()) {
@@ -432,15 +442,11 @@ func (l *LiveLocationTracker) tracker(ctx context.Context, uid gregor1.UID, t *l
 	if err != nil {
 		return err
 	}
-	defer func() {
-		// ctx may be cancelled already (Stop, logout, a new chat session),
-		// and the watch must be cleared all the same
-		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clearWatchTimeout)
-		defer cancel()
-		if err := l.getChatUI(clearCtx).ChatClearWatch(clearCtx, watchID); err != nil {
-			l.Debug(ctx, "tracker[%v]: error clearing watch: %+v", watchID, err)
-		}
-	}()
+	// ctx may be cancelled already (Stop, logout, a new chat session), and the
+	// watch must be cleared all the same. The clear runs outside the run's
+	// group, so Stop (and the logout hooks) don't wait on the UI answering.
+	clearCtx := context.WithoutCancel(ctx)
+	defer func() { go l.clearWatch(clearCtx, watchID) }()
 	// if this is a live location request, just put whatever the last coord is on the screen, makes it
 	// feel more live
 	l.Lock()
