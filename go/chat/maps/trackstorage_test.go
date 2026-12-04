@@ -8,6 +8,7 @@ import (
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/protocol/chat1"
+	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/stretchr/testify/require"
 
 	"github.com/keybase/client/go/libkb"
@@ -16,8 +17,9 @@ import (
 func TestTrackStorage(t *testing.T) {
 	tc := libkb.SetupTest(t, "TestTrackStorage", 1)
 	defer tc.Cleanup()
-	_, err := kbtest.CreateAndSignupFakeUser("t", tc.G)
+	u, err := kbtest.CreateAndSignupFakeUser("t", tc.G)
 	require.NoError(t, err)
+	uid := gregor1.UID(u.User.GetUID().ToBytes())
 	ts := newTrackStorage(&globals.Context{GlobalContext: tc.G, ChatContext: nil})
 	trackers := []*locationTrack{
 		{
@@ -32,8 +34,8 @@ func TestTrackStorage(t *testing.T) {
 			},
 		},
 	}
-	require.NoError(t, ts.Save(context.TODO(), trackers))
-	res, err := ts.Restore(context.TODO())
+	require.NoError(t, ts.Save(context.TODO(), uid, trackers))
+	res, err := ts.Restore(context.TODO(), uid)
 	require.NoError(t, err)
 	require.Len(t, res, 1)
 	require.Len(t, res[0].allCoords, len(trackers[0].allCoords))

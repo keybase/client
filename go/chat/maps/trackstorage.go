@@ -28,45 +28,54 @@ type diskTrackStorage struct {
 	Trackers []diskLocationTrack `codec:"T"`
 }
 
+// trackStorage keeps each user's trackers under their own key, encrypted with
+// their own device key.
 type trackStorage struct {
 	globals.Contextified
-	encryptedDB *encrypteddb.EncryptedDB
 }
 
 func newTrackStorage(g *globals.Context) *trackStorage {
+	return &trackStorage{
+		Contextified: globals.NewContextified(g),
+	}
+}
+
+func (t *trackStorage) encryptedDB(uid gregor1.UID) *encrypteddb.EncryptedDB {
 	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return storage.GetSecretBoxKey(ctx, g.ExternalG())
+		return storage.GetSecretBoxKeyWithUID(ctx, t.G().ExternalG(), uid)
 	}
 	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
 		return g.LocalChatDb
 	}
-	return &trackStorage{
-		Contextified: globals.NewContextified(g),
-		encryptedDB:  encrypteddb.New(g.ExternalG(), dbFn, keyFn),
-	}
+	return encrypteddb.New(t.G().ExternalG(), dbFn, keyFn)
 }
 
-func (t *trackStorage) dbKey() libkb.DbKey {
+func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {
 	return libkb.DbKey{
 		Typ: libkb.DBChatLocation,
-		Key: "tracks",
+		Key: "tracks:" + uid.String(),
 	}
 }
 
-func (t *trackStorage) Save(ctx context.Context, trackers []*locationTrack) error {
+// Clear deletes uid's trackers. It needs no key, so it works mid-logout.
+func (t *trackStorage) Clear(ctx context.Context, uid gregor1.UID) error {
+	return t.encryptedDB(uid).Delete(ctx, t.dbKey(uid))
+}
+
+func (t *trackStorage) Save(ctx context.Context, uid gregor1.UID, trackers []*locationTrack) error {
 	var dat []diskLocationTrack
 	for _, t := range trackers {
 		dat = append(dat, t.ToDisk())
 	}
-	return t.encryptedDB.Put(ctx, t.dbKey(), diskTrackStorage{
+	return t.encryptedDB(uid).Put(ctx, t.dbKey(uid), diskTrackStorage{
 		Version:  diskTrackStorageVersion,
 		Trackers: dat,
 	})
 }
 
-func (t *trackStorage) Restore(ctx context.Context) (res []*locationTrack, err error) {
+func (t *trackStorage) Restore(ctx context.Context, uid gregor1.UID) (res []*locationTrack, err error) {
 	var dat diskTrackStorage
-	found, err := t.encryptedDB.Get(ctx, t.dbKey(), &dat)
+	found, err := t.encryptedDB(uid).Get(ctx, t.dbKey(uid), &dat)
 	if err != nil {
 		return res, err
 	}

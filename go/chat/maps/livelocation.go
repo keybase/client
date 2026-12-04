@@ -92,7 +92,8 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 	return ch
 }
 
-// stopLocked cancels the running trackers; they remove themselves as they exit.
+// stopLocked cancels the running trackers and forgets them, in memory and on
+// disk, as they would remove themselves on exit.
 func (l *LiveLocationTracker) stopLocked() {
 	l.started = false
 	if l.workCancel != nil {
@@ -102,6 +103,10 @@ func (l *LiveLocationTracker) stopLocked() {
 	l.workCtx = nil
 	for _, t := range l.trackers {
 		t.Stop()
+	}
+	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
+	if err := l.storage.Clear(context.Background(), l.uid); err != nil {
+		l.Debug(context.Background(), "stop: failed to clear saved trackers: %s", err)
 	}
 	l.uid = nil
 }
@@ -118,18 +123,23 @@ func (l *LiveLocationTracker) goTrackerLocked(t *locationTrack) {
 	if !l.started {
 		// StartTracking/GetCurrentPosition already persisted t; clear disk too so a
 		// Stop race cannot resurrect it on the next Start/restoreLocked.
-		l.removeTrackerLocked(t)
+		l.removeTrackerLocked(l.uid, t)
 		return
 	}
 	ctx := l.trackerCtxLocked()
-	l.eg.Go(func() error { return l.tracker(ctx, t) })
+	uid := l.uid
+	l.eg.Go(func() error { return l.tracker(ctx, uid, t) })
 }
 
 // removeTrackerLocked deletes t from the in-memory map and persists. Callers
 // hold l's lock. Uses a non-cancelled context so Stop/logout cancellation
 // cannot skip the durable clear. A tracker that has since been replaced under
-// the same key (restored by a later Start) is left alone.
-func (l *LiveLocationTracker) removeTrackerLocked(t *locationTrack) {
+// the same key (restored by a later Start) is left alone, and so is everything
+// once uid's run has stopped: stopLocked already forgot its trackers.
+func (l *LiveLocationTracker) removeTrackerLocked(uid gregor1.UID, t *locationTrack) {
+	if !uid.Eq(l.uid) {
+		return
+	}
 	if l.trackers[t.Key()] == t {
 		delete(l.trackers, t.Key())
 	}
@@ -143,17 +153,20 @@ func (l *LiveLocationTracker) ActivelyTracking(ctx context.Context) bool {
 }
 
 func (l *LiveLocationTracker) saveLocked(ctx context.Context) {
+	if l.uid.IsNil() {
+		return
+	}
 	var trackers []*locationTrack
 	for _, t := range l.trackers {
 		trackers = append(trackers, t)
 	}
-	if err := l.storage.Save(ctx, trackers); err != nil {
+	if err := l.storage.Save(ctx, l.uid, trackers); err != nil {
 		l.Debug(ctx, "save: failed to save: %s", err)
 	}
 }
 
 func (l *LiveLocationTracker) restoreLocked(ctx context.Context) {
-	trackers, err := l.storage.Restore(ctx)
+	trackers, err := l.storage.Restore(ctx, l.uid)
 	if err != nil {
 		l.Debug(ctx, "restoreLocked: failed to read, skipping: %s", err)
 		return
@@ -325,12 +338,12 @@ func (l *LiveLocationTracker) startWatch(ctx context.Context, t *locationTrack) 
 	return watchID, nil
 }
 
-func (l *LiveLocationTracker) tracker(ctx context.Context, t *locationTrack) error {
+func (l *LiveLocationTracker) tracker(ctx context.Context, uid gregor1.UID, t *locationTrack) error {
 	// check to see if we are being asked to start a tracker that is already expired
 	if t.endTime.Before(l.clock.Now()) {
 		l.Lock()
 		defer l.Unlock()
-		l.removeTrackerLocked(t)
+		l.removeTrackerLocked(uid, t)
 		l.Debug(ctx, "tracker: old tracker, not running and clearing")
 		return errors.New("tracker from the past")
 	}
@@ -340,7 +353,7 @@ func (l *LiveLocationTracker) tracker(ctx context.Context, t *locationTrack) err
 	defer func() {
 		l.Lock()
 		defer l.Unlock()
-		l.removeTrackerLocked(t)
+		l.removeTrackerLocked(uid, t)
 	}()
 	watchID, err := l.startWatch(ctx, t)
 	if err != nil {
