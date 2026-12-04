@@ -98,7 +98,7 @@ type DevConvEmojiSource struct {
 	// aliasLookupUID is the user aliasLookup belongs to.
 	aliasLookupUID gregor1.UID
 	ri             func() chat1.RemoteInterface
-	encryptedDB    *encrypteddb.EncryptedDB
+	encryptedDB    func(uid gregor1.UID) *encrypteddb.EncryptedDB
 
 	// testing
 	tempDir                  string
@@ -109,17 +109,13 @@ type DevConvEmojiSource struct {
 var _ types.EmojiSource = (*DevConvEmojiSource)(nil)
 
 func NewDevConvEmojiSource(g *globals.Context, ri func() chat1.RemoteInterface) *DevConvEmojiSource {
-	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return storage.GetSecretBoxKey(ctx, g.ExternalG())
-	}
-	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
-		return g.LocalChatDb
-	}
 	return &DevConvEmojiSource{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "DevConvEmojiSource", false),
 		ri:           ri,
-		encryptedDB:  encrypteddb.New(g.ExternalG(), dbFn, keyFn),
+		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
+			return storage.NewUserEncryptedDB(g.ExternalG(), uid)
+		},
 	}
 }
 
@@ -153,7 +149,7 @@ func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID
 	res = make(map[string]chat1.Emoji)
 	s.Debug(ctx, "getAliasLookup: missed alias lookup, reading from disk")
 	// Rebuilt by the next full emoji fetch when the stored lookup is unusable.
-	found, err := s.encryptedDB.GetOrDropUnusable(ctx, s.dbKey(uid), &res)
+	found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &res)
 	if err != nil {
 		return nil, err
 	}
@@ -166,17 +162,19 @@ func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID
 func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID,
 	aliasLookup map[string]chat1.Emoji, opts chat1.EmojiFetchOpts,
 ) error {
+	// a team-only fetch holds only that team's emoji
+	if opts.OnlyInTeam {
+		return nil
+	}
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	// set this if it is blank or another user's, or a full fetch
-	if !opts.OnlyInTeam || s.aliasLookup == nil || !s.aliasLookupUID.Eq(uid) {
-		s.aliasLookup = aliasLookup
-		s.aliasLookupUID = uid
+	// saving fails unless uid is the active user, so a fetch that finishes
+	// after an account switch leaves the next user's lookup alone
+	if err := s.encryptedDB(uid).Put(ctx, s.dbKey(uid), aliasLookup); err != nil {
+		return err
 	}
-	// only commit to disk if this is a full lookup
-	if !opts.OnlyInTeam {
-		return s.encryptedDB.Put(ctx, s.dbKey(uid), s.aliasLookup)
-	}
+	s.aliasLookup = aliasLookup
+	s.aliasLookupUID = uid
 	return nil
 }
 

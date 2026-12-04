@@ -30,7 +30,7 @@ func TestEmojiAliasLookupUndecryptableIsMiss(t *testing.T) {
 
 	newSource := func() *DevConvEmojiSource {
 		s := NewDevConvEmojiSource(g, nil)
-		s.encryptedDB = testEncryptedDB(g, &key)
+		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return testEncryptedDB(g, &key) }
 		return s
 	}
 	written := map[string]chat1.Emoji{"party": {Alias: "party"}}
