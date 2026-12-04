@@ -33,6 +33,12 @@ func setupConvLoaderNoSignupTest(t *testing.T, name string) (*kbtest.ChatTestCon
 	return ctc, NewBackgroundConvLoader(ctc.Context())
 }
 
+func (b *BackgroundConvLoader) isRunning() bool {
+	b.Lock()
+	defer b.Unlock()
+	return b.started
+}
+
 func receiveCtx(t *testing.T, ch chan context.Context) context.Context {
 	select {
 	case ctx := <-ch:
@@ -86,6 +92,37 @@ func TestConvLoaderRestartEndsPreviousRun(t *testing.T) {
 		close(releaseB)
 		<-loader.Stop(ctx)
 	}
+}
+
+// A Start for the same user, as at startup, keeps the in-flight load running.
+func TestConvLoaderSameUserRestartKeepsLoad(t *testing.T) {
+	ctc, loader := setupConvLoaderNoSignupTest(t, "convloadersameuser")
+	defer ctc.Cleanup()
+	ctx := context.TODO()
+	loader.loadWait = 0
+	started := make(chan context.Context, 1)
+	release := make(chan struct{})
+	loader.Start(ctx, gregor1.UID{1})
+	loader.Lock()
+	loader.loadCh <- blockingLoad(1, started, release)
+	loader.Unlock()
+	loadCtx := receiveCtx(t, started)
+
+	loader.Start(ctx, gregor1.UID{1})
+	require.NoError(t, loadCtx.Err())
+	close(release)
+	<-loader.Stop(ctx)
+}
+
+// A load that reaches the loader after its run ended does not run.
+func TestConvLoaderLoadAfterRunEnded(t *testing.T) {
+	ctc, loader := setupConvLoaderNoSignupTest(t, "convloaderloadafterend")
+	defer ctc.Cleanup()
+	started := make(chan context.Context, 1)
+	stopCh := make(chan struct{})
+	close(stopCh)
+	require.Nil(t, loader.load(context.TODO(), *blockingLoad(1, started, stopCh), gregor1.UID{1}, stopCh))
+	require.Empty(t, started)
 }
 
 // Backgrounding the app suspends the loader after it was stopped and started

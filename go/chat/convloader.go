@@ -211,7 +211,10 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 	}
 	b.Debug(ctx, "Start")
 	if b.started {
-		b.cancelActiveLoadsLocked()
+		// A same-user restart lets in-flight loads finish.
+		if !uid.Eq(b.uid) {
+			b.cancelActiveLoadsLocked()
+		}
 		close(b.stopCh)
 		b.stopCh = make(chan struct{})
 	}
@@ -312,12 +315,6 @@ func (b *BackgroundConvLoader) isSuspended() bool {
 	b.Lock()
 	defer b.Unlock()
 	return b.suspendCount > 0
-}
-
-func (b *BackgroundConvLoader) isRunning() bool {
-	b.Lock()
-	defer b.Unlock()
-	return b.started
 }
 
 func (b *BackgroundConvLoader) enqueue(ctx context.Context, task clTask) error {
@@ -425,7 +422,7 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, queue *jobQueue, loadCh
 				}
 			default:
 				b.Debug(bgctx, "loadLoop: running task: %s", task.job)
-				nextTask := b.load(bgctx, *task, uid)
+				nextTask := b.load(bgctx, *task, uid, stopCh)
 				if nextTask != nil {
 					if _, err := queue.Push(*nextTask); err != nil {
 						b.Debug(bgctx, "enqueue error %s", err)
@@ -466,10 +463,16 @@ func (b *BackgroundConvLoader) IsBackgroundActive() bool {
 	return len(b.activeLoads) > 0
 }
 
-func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid gregor1.UID) *clTask {
+func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid gregor1.UID, stopCh chan struct{}) *clTask {
 	defer b.Trace(ictx, nil, "load: %s", task.job)()
 	defer b.PerfTrace(ictx, nil, "load: %s", task.job)()
 	b.Lock()
+	select {
+	case <-stopCh:
+		b.Unlock()
+		return nil
+	default:
+	}
 	var al activeLoad
 	al.Ctx, al.CancelFn = context.WithCancel(
 		globals.ChatCtx(utils.MakeConvLoaderContext(ictx), b.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil,
