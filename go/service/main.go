@@ -612,7 +612,9 @@ func (d *Service) SetupChatModules(ri func() chat1.RemoteInterface) {
 	g.AddDbNukeHook(g.JourneyCardManager, "JourneyCardManager")
 	g.TeamMentionLoader = chat.NewTeamMentionLoader(g)
 	g.ExternalAPIKeySource = chat.NewRemoteExternalAPIKeySource(g, ri)
-	g.LiveLocationTracker = maps.NewLiveLocationTracker(g)
+	liveLocationTracker := maps.NewLiveLocationTracker(g)
+	g.AddLogoutHook(liveLocationTracker, "chat/LiveLocationTracker")
+	g.LiveLocationTracker = liveLocationTracker
 	g.BotCommandManager = bots.NewCachingBotCommandManager(g, ri, chat.CreateNameInfoSource)
 	g.UIInboxLoader = chat.NewUIInboxLoader(g)
 	if loader, ok := g.UIInboxLoader.(*chat.UIInboxLoader); ok {

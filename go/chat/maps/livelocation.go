@@ -29,12 +29,17 @@ type LiveLocationTracker struct {
 	updateInterval time.Duration
 	uid            gregor1.UID
 	started        bool
-	eg             errgroup.Group
-	workCtx        context.Context
-	workCancel     context.CancelFunc
-	trackers       map[types.LiveLocationKey]*locationTrack
-	lastCoord      chat1.Coordinate
-	maxCoords      int
+	// savedUID is the user whose trackers are saved on disk. They outlive a
+	// Stop, so a share carries on after a restart, and end at logout or at the
+	// next user's Start.
+	savedUID      gregor1.UID
+	legacyCleared bool
+	eg            errgroup.Group
+	workCtx       context.Context
+	workCancel    context.CancelFunc
+	trackers      map[types.LiveLocationKey]*locationTrack
+	lastCoord     chat1.Coordinate
+	maxCoords     int
 
 	// testing only
 	TestingCoordsAddedCh chan struct{}
@@ -66,11 +71,18 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 		// a login racing a logout: end the previous user's run first
 		l.stopLocked()
 	}
+	if !l.savedUID.Eq(uid) {
+		l.clearSavedLocked()
+	}
+	l.savedUID = uid
 	l.uid = uid
 	l.started = true
 	l.workCtx, l.workCancel = context.WithCancel(l.G().SessionContext())
-	if err := l.storage.ClearLegacy(); err != nil {
-		l.Debug(ctx, "Start: failed to clear legacy trackers: %s", err)
+	if !l.legacyCleared {
+		if err := l.storage.ClearLegacy(); err != nil {
+			l.Debug(ctx, "Start: failed to clear legacy trackers: %s", err)
+		}
+		l.legacyCleared = true
 	}
 	// bring back any trackers that we have stored. This is most relevant when being woken
 	// up on iOS due to a location update. THe app might need to recreate all of its trackers
@@ -95,8 +107,8 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 	return ch
 }
 
-// stopLocked cancels the running trackers and forgets them, in memory and on
-// disk, as they would remove themselves on exit.
+// stopLocked cancels the running trackers and forgets them in memory. Their
+// saved copies stay on disk for the user's next Start.
 func (l *LiveLocationTracker) stopLocked() {
 	l.started = false
 	if l.workCancel != nil {
@@ -108,11 +120,31 @@ func (l *LiveLocationTracker) stopLocked() {
 		t.Stop()
 	}
 	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
-	if err := l.storage.Clear(context.Background(), l.uid); err != nil {
-		l.Debug(context.Background(), "stop: failed to clear saved trackers: %s", err)
-	}
 	l.uid = nil
 	l.lastCoord = chat1.Coordinate{}
+}
+
+// clearSavedLocked deletes the saved trackers. Callers hold l's lock.
+func (l *LiveLocationTracker) clearSavedLocked() {
+	if l.savedUID.IsNil() {
+		return
+	}
+	if err := l.storage.Clear(context.Background(), l.savedUID); err != nil {
+		l.Debug(context.Background(), "clearSavedLocked: failed to clear saved trackers: %s", err)
+	}
+	l.savedUID = nil
+}
+
+// OnLogout stops the trackers, if the service has not already, and deletes
+// the saved ones.
+func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
+	l.Lock()
+	defer l.Unlock()
+	if l.started {
+		l.stopLocked()
+	}
+	l.clearSavedLocked()
+	return nil
 }
 
 // trackerCtxLocked is the context tracker goroutines run on. Callers hold l's lock.

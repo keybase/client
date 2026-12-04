@@ -82,4 +82,61 @@ func TestLiveLocationStartDeletesLegacyTrackers(t *testing.T) {
 	_, found, err := tc.G.LocalChatDb.GetRaw(legacyKey)
 	require.NoError(t, err)
 	require.False(t, found, "the legacy trackers were left on disk")
+
+	// once is enough: nothing writes that key any more
+	require.NoError(t, tc.G.LocalChatDb.PutRaw(legacyKey, []byte("old trackers")))
+	l.Start(ctx, watchBugsTestUID)
+	<-l.Stop(ctx)
+	_, found, err = tc.G.LocalChatDb.GetRaw(legacyKey)
+	require.NoError(t, err)
+	require.True(t, found, "the legacy trackers were cleared again")
+}
+
+// Saved trackers outlive a Stop (the service shutting down), so a live share
+// carries on after a restart; a logout, or the next user's Start, ends them.
+func TestLiveLocationSavedTrackersLifetime(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationSavedTrackersLifetime", 0)
+	defer tc.Cleanup()
+	g := newLiveLocationTestGlobals(tc, &fakeWatchChatUI{})
+	mctx := libkb.NewMetaContextForTest(tc)
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	var runs []*LiveLocationTracker
+	defer func() {
+		for _, l := range runs {
+			<-l.Stop(ctx)
+		}
+	}()
+	run := func(uid gregor1.UID) *LiveLocationTracker {
+		l := NewLiveLocationTracker(g)
+		runs = append(runs, l)
+		l.Start(ctx, uid)
+		return l
+	}
+	alice := gregor1.UID(devices.SwitchTo(tc, "testuser").ToBytes())
+
+	l := run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	<-l.Stop(ctx)
+	l = run(alice)
+	require.True(t, l.ActivelyTracking(ctx), "a stop forgot the saved trackers")
+
+	// logout after the service stopped the tracker
+	<-l.Stop(ctx)
+	require.NoError(t, l.OnLogout(mctx))
+	require.False(t, run(alice).ActivelyTracking(ctx), "a logout left the saved trackers")
+
+	// logout while it runs
+	l = run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
+	require.NoError(t, l.OnLogout(mctx))
+	require.False(t, run(alice).ActivelyTracking(ctx), "a logout left the saved trackers")
+
+	// the next user's Start
+	l = run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 3, time.Now().Add(time.Hour))
+	bob := gregor1.UID(devices.SwitchTo(tc, "testuser2").ToBytes())
+	l.Start(ctx, bob)
+	devices.SwitchTo(tc, "testuser")
+	require.False(t, run(alice).ActivelyTracking(ctx), "the next user's Start left the saved trackers")
 }
