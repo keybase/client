@@ -57,11 +57,12 @@ func (c *userMemCache[T]) Put(uid gregor1.UID, data T, gen uint64) {
 
 // write stores entry under key in db, then caches a copy of data for uid,
 // unless a logout or DB nuke cleared the cache since gen was read; then it
-// writes nothing and fails with errMemCacheCleared. entry is encoded (key lookup and boxing) before the cache lock
-// is taken. The disk write runs under the cache lock, so the gen check and the
-// write are atomic, which means the logout and DB nuke hooks can wait on one
-// leveldb write. A DB nuke clears the files before it runs its hooks, so a
-// write that lands in between still goes into the fresh DB.
+// writes nothing and fails with errMemCacheCleared. entry is encoded (an
+// in-memory key lookup, and boxing) before the cache lock is taken. The disk
+// write runs under the cache lock, so the gen check and the write are atomic,
+// which means the logout and DB nuke hooks can wait on one leveldb write. A DB
+// nuke clears the files before it runs its hooks, so a write that lands in
+// between still goes into the fresh DB.
 func (c *userMemCache[T]) write(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, data T, entry any, gen uint64,
 ) error {
