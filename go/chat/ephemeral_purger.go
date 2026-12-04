@@ -160,7 +160,7 @@ func (b *BackgroundEphemeralPurger) Start(ctx context.Context, uid gregor1.UID) 
 	b.workCtx, b.workCancel = context.WithCancel(b.G().SessionContext())
 	workCtx := b.workCtx
 	b.eg.Go(func() error {
-		runCtx := globals.WithStop(libkb.CopyTagsToBackground(ctx), workCtx)
+		runCtx := libkb.WithLogTagsFrom(workCtx, ctx)
 		// Don't fire immediately on startup
 		select {
 		case <-time.After(libkb.RandomJitter(time.Second)):

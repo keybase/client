@@ -279,13 +279,14 @@ func (l *localizerPipelineJob) complete(convID chat1.ConversationID) {
 func newLocalizerPipelineJob(ctx context.Context, g *globals.Context, uid gregor1.UID,
 	convs []types.RemoteConversation, retCh chan types.AsyncInboxResult,
 ) *localizerPipelineJob {
-	return &localizerPipelineJob{
-		ctx:     globals.BackgroundChatCtx(ctx, g),
+	job := &localizerPipelineJob{
 		retCh:   retCh,
 		uid:     uid,
 		pending: convs,
 		gateCh:  make(chan struct{}),
 	}
+	job.ctx, job.cancelFn = context.WithCancel(globals.BackgroundChatCtx(ctx, g))
+	return job
 }
 
 type localizerPipeline struct {
@@ -315,6 +316,7 @@ func newLocalizerPipeline(g *globals.Context) *localizerPipeline {
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "localizerPipeline", false),
 		stopCh:       make(chan struct{}),
 		cancelChs:    make(map[string]chan struct{}),
+		jobQueue:     make(chan *localizerPipelineJob, 100),
 	}
 }
 
@@ -340,7 +342,6 @@ func (s *localizerPipeline) queue(ctx context.Context, uid gregor1.UID, convs []
 		return errors.New("localizer not running")
 	}
 	job := newLocalizerPipelineJob(ctx, s.G(), uid, convs, retCh)
-	job.ctx, job.cancelFn = context.WithCancel(globals.BackgroundChatCtx(ctx, s.G()))
 	if globals.IsLocalizerCancelableCtx(job.ctx) {
 		s.Debug(job.ctx, "queue: adding cancellable job")
 	}
@@ -348,8 +349,17 @@ func (s *localizerPipeline) queue(ctx context.Context, uid gregor1.UID, convs []
 	return nil
 }
 
+// clearQueue drops the queued jobs. They never run, so their contexts are
+// released from the session here.
 func (s *localizerPipeline) clearQueue() {
-	s.jobQueue = make(chan *localizerPipelineJob, 100)
+	for {
+		select {
+		case job := <-s.jobQueue:
+			job.cancelFn()
+		default:
+			return
+		}
+	}
 }
 
 func (s *localizerPipeline) start(ctx context.Context) {
@@ -498,6 +508,7 @@ func (s *localizerPipeline) localizeJobPulled(job *localizerPipelineJob, stopCh 
 			id, suspendCount, waiters, cancelChs, queued)
 	case <-stopCh:
 		s.Debug(job.ctx, "localizeJobPulled[%s]: shutting down", id)
+		job.cancelFn()
 		return
 	}
 	s.jobPulled(job.ctx, job)
@@ -506,9 +517,15 @@ func (s *localizerPipeline) localizeJobPulled(job *localizerPipelineJob, stopCh 
 		defer close(doneCh)
 		err := s.localizeConversations(job)
 		if errors.Is(err, context.Canceled) {
-			// just put this right back if we canceled it
-			s.Debug(job.ctx, "localizeJobPulled[%s]: re-enqueuing canceled job", id)
-			s.jobQueue <- job.retry(s.G())
+			select {
+			case <-stopCh:
+				// stop canceled it: drop it, the next start would clear it anyway
+				s.Debug(job.ctx, "localizeJobPulled[%s]: dropping canceled job on shutdown", id)
+			default:
+				// just put this right back if we canceled it
+				s.Debug(job.ctx, "localizeJobPulled[%s]: re-enqueuing canceled job", id)
+				s.jobQueue <- job.retry(s.G())
+			}
 		} else if _, ok := err.(storage.AbortedError); ok {
 			// Stale session, returned before any conv is delivered. Pending is
 			// still full, so closeIfDone would leave retCh open and the

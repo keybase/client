@@ -161,7 +161,6 @@ func (u *uploaderTaskStorage) getStatus(ctx context.Context, outboxID chat1.Outb
 }
 
 type activeUpload struct {
-	uploadCtx      context.Context
 	uploadCancelFn context.CancelFunc
 	uploadResult   *uploaderResult
 }
@@ -378,7 +377,7 @@ func (u *Uploader) Register(ctx context.Context, uid gregor1.UID, convID chat1.C
 	return u.upload(ctx, uid, convID, outboxID, title, filename, metadata, callerPreview)
 }
 
-func (u *Uploader) checkAndSetUploading(uploadCtx context.Context, outboxID chat1.OutboxID,
+func (u *Uploader) checkAndSetUploading(outboxID chat1.OutboxID,
 	uploadCancelFn context.CancelFunc,
 ) (upload *activeUpload, inprogress bool) {
 	u.Lock()
@@ -387,7 +386,6 @@ func (u *Uploader) checkAndSetUploading(uploadCtx context.Context, outboxID chat
 		return upload, true
 	}
 	upload = &activeUpload{
-		uploadCtx:      uploadCtx,
 		uploadCancelFn: uploadCancelFn,
 		uploadResult:   newUploaderResult(),
 	}
@@ -471,21 +469,21 @@ func (u *Uploader) uploadFullFile(ctx context.Context, md chat1.AssetMetadata) (
 func (u *Uploader) upload(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID,
 	outboxID chat1.OutboxID, title, filename string, metadata []byte, callerPreview *chat1.MakePreviewRes,
 ) (res types.AttachmentUploaderResultCb, err error) {
-	// Create the errgroup first so we can register the context in the upload map
-	var g *errgroup.Group
-	var cancelFn context.CancelFunc
 	// Detach from the caller so the RPC ending does not kill the upload, and
-	// cancel it when the chat session ends.
-	bgctx := globals.WithStop(libkb.CopyTagsToBackground(ctx), u.G().SessionContext())
-	g, bgctx = errgroup.WithContext(bgctx)
+	// cancel it when the chat session ends. cancelFn is the root of everything
+	// below it, so calling it releases the whole tree from the session context.
+	uploadCtx, cancelFn := context.WithCancel(libkb.WithLogTagsFrom(u.G().SessionContext(), ctx))
 	if os.Getenv("CHAT_S3_FAKE") == "1" {
-		bgctx = s3.NewFakeS3Context(bgctx)
+		uploadCtx = s3.NewFakeS3Context(uploadCtx)
 	}
-	bgctx, cancelFn = context.WithCancel(bgctx)
+	// The errgroup cancels bgctx once Wait returns, so the work after Wait runs
+	// on uploadCtx.
+	g, bgctx := errgroup.WithContext(uploadCtx)
 
 	// Check to see if we are already uploading this message and set upload status if not
-	upload, inprogress := u.checkAndSetUploading(bgctx, outboxID, cancelFn)
+	upload, inprogress := u.checkAndSetUploading(outboxID, cancelFn)
 	if inprogress {
+		cancelFn()
 		u.Debug(ctx, "upload: already uploading: %s, returning early", outboxID)
 		return upload.uploadResult, nil
 	}
@@ -574,7 +572,7 @@ func (u *Uploader) upload(ctx context.Context, uid gregor1.UID, convID chat1.Con
 
 		// set up file to write out encrypted preview to
 		var encryptedOut io.Writer
-		uf, err := u.uploadFullFile(ctx, pre.BaseMetadata())
+		uf, err := u.uploadFullFile(bgctx, pre.BaseMetadata())
 		if err != nil {
 			u.Debug(bgctx, "upload: failed to create uploaded full file: %s", err)
 			encryptedOut = io.Discard
@@ -605,7 +603,7 @@ func (u *Uploader) upload(ctx context.Context, uid gregor1.UID, convID chat1.Con
 			ures.Object.MimeType = pre.ContentType
 			ures.Object.Metadata = pre.BaseMetadata()
 			if uf != nil {
-				if err := u.G().AttachmentURLSrv.GetAttachmentFetcher().PutUploadedAsset(ctx,
+				if err := u.G().AttachmentURLSrv.GetAttachmentFetcher().PutUploadedAsset(bgctx,
 					uf.Name(), ures.Object); err != nil {
 					u.Debug(bgctx, "upload: failed to put uploaded asset into fetcher: %s", err)
 				}
@@ -639,7 +637,7 @@ func (u *Uploader) upload(ctx context.Context, uid gregor1.UID, convID chat1.Con
 
 			// set up file to write out encrypted preview to
 			var encryptedOut io.Writer
-			up, err := u.uploadPreviewFile(ctx)
+			up, err := u.uploadPreviewFile(bgctx)
 			if err != nil {
 				u.Debug(bgctx, "upload: failed to create uploaded preview file: %s", err)
 				encryptedOut = io.Discard
@@ -670,7 +668,7 @@ func (u *Uploader) upload(ctx context.Context, uid gregor1.UID, convID chat1.Con
 				ures.Preview.Metadata = pre.PreviewMetadata()
 				ures.Preview.Tag = chat1.AssetTag_PRIMARY
 				if up != nil {
-					if err := u.G().AttachmentURLSrv.GetAttachmentFetcher().PutUploadedAsset(ctx,
+					if err := u.G().AttachmentURLSrv.GetAttachmentFetcher().PutUploadedAsset(bgctx,
 						up.Name(), preview); err != nil {
 						u.Debug(bgctx, "upload: failed to put uploaded preview asset into fetcher: %s", err)
 					}
@@ -694,15 +692,15 @@ func (u *Uploader) upload(ctx context.Context, uid gregor1.UID, convID chat1.Con
 			*ures.Error = err.Error()
 			errStr = err.Error()
 		}
-		if err := u.setStatus(bgctx, outboxID, uploaderStatus{
+		if err := u.setStatus(uploadCtx, outboxID, uploaderStatus{
 			Status: status,
 			Result: ures,
 		}); err != nil {
-			u.Debug(bgctx, "failed to set status on upload success: %s", err)
+			u.Debug(uploadCtx, "failed to set status on upload success: %s", err)
 		}
-		u.Debug(bgctx, "upload: upload complete: status: %v err: %s", status, errStr)
+		u.Debug(uploadCtx, "upload: upload complete: status: %v err: %s", status, errStr)
 		// Ping Deliverer to notify that some of the message in the outbox might be read to send
-		u.G().MessageDeliverer.ForceDeliverLoop(bgctx)
+		u.G().MessageDeliverer.ForceDeliverLoop(uploadCtx)
 		upload.uploadResult.trigger(ures)
 		u.doneUploading(outboxID)
 	}()

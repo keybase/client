@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
+	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/keybase/go-codec/codec"
 	"github.com/stretchr/testify/require"
 )
@@ -109,6 +111,71 @@ func setupLogoutStopTest(t *testing.T, name string) (libkb.TestContext, *globals
 func beginLogout(tc libkb.TestContext, g *globals.Context) {
 	g.BeginChatLogout()
 	tc.G.RPCCanceler.CancelLiveContexts(libkb.RPCCancelerReasonLogout)
+}
+
+// sessionRegistrations counts the live registrations on the session context.
+// context.AfterFunc callbacks and cancellable children are both kept in the
+// cancelCtx's children set.
+func sessionRegistrations(t *testing.T, session context.Context) int {
+	v := reflect.ValueOf(session)
+	require.Equal(t, reflect.Pointer, v.Kind(), "session context is not a *cancelCtx")
+	children := v.Elem().FieldByName("children")
+	require.True(t, children.IsValid(), "context.cancelCtx layout changed")
+	return children.Len()
+}
+
+// Background work must not pin anything on the session context once it is
+// done: the session lives until logout.
+func TestBackgroundChatCtxDoesNotPinSessionContext(t *testing.T) {
+	tc, g, _ := setupLogoutStopTest(t, "TestBackgroundChatCtxDoesNotPinSessionContext")
+	defer tc.Cleanup()
+
+	session := g.SessionContext()
+	src := globals.ChatCtx(context.TODO(), g, keybase1.TLFIdentifyBehavior_CHAT_GUI, nil, nil)
+	ctx := globals.BackgroundChatCtx(src, g)
+	require.NoError(t, ctx.Err())
+	require.Zero(t, sessionRegistrations(t, session))
+
+	// The probe does see a registration, so the zero above is meaningful.
+	_, cancel := context.WithCancel(ctx)
+	require.Equal(t, 1, sessionRegistrations(t, session))
+	cancel()
+	require.Zero(t, sessionRegistrations(t, session))
+
+	beginLogout(tc, g)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+}
+
+// A push handler holds registrations on the session and handler contexts only
+// while it runs.
+func TestPushHandlerReleasesHandlerContext(t *testing.T) {
+	tc, g, _ := setupLogoutStopTest(t, "TestPushHandlerReleasesHandlerContext")
+	defer tc.Cleanup()
+
+	ctx := context.TODO()
+	ph := NewPushHandler(g)
+	ph.Start(ctx, nil)
+	defer func() { <-ph.Stop(ctx) }()
+	session := g.SessionContext()
+	sessionBase := sessionRegistrations(t, session)
+	require.Zero(t, sessionRegistrations(t, ph.handlerCtx))
+
+	running, release := make(chan struct{}), make(chan struct{})
+	ph.goHandler(ctx, func(context.Context) error {
+		close(running)
+		<-release
+		return nil
+	})
+	<-running
+	require.Equal(t, sessionBase+1, sessionRegistrations(t, session))
+	require.Equal(t, 1, sessionRegistrations(t, ph.handlerCtx))
+
+	close(release)
+	// Wait for the handler to return without Stop, which would cancel
+	// handlerCtx and release everything regardless.
+	require.NoError(t, ph.eg.Wait())
+	require.Equal(t, sessionBase, sessionRegistrations(t, session))
+	require.Zero(t, sessionRegistrations(t, ph.handlerCtx))
 }
 
 func TestUIInboxLoaderStopCancelsInflightLayoutFetch(t *testing.T) {
