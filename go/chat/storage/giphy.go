@@ -116,9 +116,7 @@ func NewGiphyStore(g *globals.Context) *GiphyStore {
 	return &GiphyStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "GiphyStore", false),
-		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
-			return NewLocalChatDBWithUID(g.ExternalG(), uid)
-		},
+		encryptedDB:  LocalChatDBForUID(g),
 	}
 }
 
@@ -134,13 +132,16 @@ func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (
 		return cache
 	}
 
-	// populate the cache after we fetch from disk
 	cache = NewGiphyInternalStorage()
-	defer func() { giphyMemCache.Put(uid, cache) }()
-
 	dbKey := s.dbKey(uid)
 	var entry giphyDiskEntry
 	found, err := s.encryptedDB(uid).Get(ctx, dbKey, &entry)
+	if err != nil && !encrypteddb.IsUnusableData(err) {
+		s.Debug(ctx, "giphy map read failed: %s", err)
+		return cache
+	}
+	// populate the cache after we fetch from disk
+	defer func() { giphyMemCache.Put(uid, cache) }()
 	if err != nil || !found {
 		s.Debug(ctx, "giphy map not found on disk")
 		return cache

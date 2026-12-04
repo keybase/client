@@ -166,9 +166,7 @@ func NewReacjiStore(g *globals.Context) *ReacjiStore {
 	return &ReacjiStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "ReacjiStore", false),
-		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
-			return NewLocalChatDBWithUID(g.ExternalG(), uid)
-		},
+		encryptedDB:  LocalChatDBForUID(g),
 	}
 }
 
@@ -184,13 +182,16 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 		return cache
 	}
 
-	// populate the cache after we fetch from disk
 	cache = NewReacjiInternalStorage()
-	defer func() { reacjiMemCache.Put(uid, cache) }()
-
 	dbKey := s.dbKey(uid)
 	var entry reacjiDiskEntry
 	found, err := s.encryptedDB(uid).Get(ctx, dbKey, &entry)
+	if err != nil && !encrypteddb.IsUnusableData(err) {
+		s.Debug(ctx, "reacji map read failed: %s", err)
+		return cache
+	}
+	// populate the cache after we fetch from disk
+	defer func() { reacjiMemCache.Put(uid, cache) }()
 	if err != nil || !found {
 		s.Debug(ctx, "reacji map not found on disk")
 		return cache
