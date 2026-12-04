@@ -76,7 +76,8 @@ func TestGiphyStoreNukeDuringPut(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, giphyMemCache.OnDbNuke(libkb.NewMetaContextForTest(tc.TestContext)))
 	}
-	require.NoError(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url2"}))
+	// dropped, so the caller must not report it saved
+	require.ErrorIs(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url2"}), errMemCacheCleared)
 
 	_, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(uid))
 	require.NoError(t, err)

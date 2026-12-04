@@ -145,12 +145,17 @@ func TestReacjiStoreNukeDuringPut(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, reacjiMemCache.OnDbNuke(libkb.NewMetaContextForTest(tc.TestContext)))
 	}
-	require.NoError(t, store.PutReacji(ctx, uid, ":tada:"))
+	// dropped, so the caller must not report it saved
+	require.ErrorIs(t, store.PutReacji(ctx, uid, ":tada:"), errMemCacheCleared)
 
 	_, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(uid))
 	require.NoError(t, err)
 	require.False(t, found, "the nuked entry was written back to disk")
 	require.Empty(t, store.GetInternalStore(ctx, uid).FrequencyMap)
+
+	k.onFetch = func() { reacjiMemCache.clearMemCaches() }
+	require.ErrorIs(t, store.PutSkinTone(ctx, uid, 3), errMemCacheCleared)
+	require.Zero(t, store.GetInternalStore(ctx, uid).SkinTone)
 }
 
 // An entry that cannot be read right now (here: the key is unavailable) must
