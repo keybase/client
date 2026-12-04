@@ -24,6 +24,8 @@ type locationTrack struct {
 	maxCoords          int
 	stopped            bool
 	perm               chat1.UIWatchPositionPerm
+	// uid is the user the tracker posts updates as.
+	uid gregor1.UID
 }
 
 func (t *locationTrack) GetCoords() (res []chat1.Coordinate) {

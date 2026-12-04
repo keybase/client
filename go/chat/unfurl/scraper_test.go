@@ -375,11 +375,11 @@ func (t *testingLiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 	return ch
 }
 
-func (t *testingLiveLocationTracker) StartTracking(ctx context.Context, convID chat1.ConversationID,
+func (t *testingLiveLocationTracker) StartTracking(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID,
 	msgID chat1.MessageID, endTime time.Time) {
 }
 
-func (t *testingLiveLocationTracker) GetCurrentPosition(ctx context.Context, convID chat1.ConversationID,
+func (t *testingLiveLocationTracker) GetCurrentPosition(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID,
 	msgID chat1.MessageID) {
 }
 

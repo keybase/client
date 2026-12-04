@@ -15,6 +15,9 @@ func SetupGlobalHooks(g *globals.Context) {
 	g.ExternalG().AddLogoutHook(reacjiMemCache, "chat/storage/reacjiMemCache")
 	g.ExternalG().AddDbNukeHook(reacjiMemCache, "chat/storage/reacjiMemCache")
 
+	g.ExternalG().AddLogoutHook(giphyMemCache, "chat/storage/giphyMemCache")
+	g.ExternalG().AddDbNukeHook(giphyMemCache, "chat/storage/giphyMemCache")
+
 	g.ExternalG().AddLogoutHook(blockEngineMemCache, "chat/storage/blockEngineMemCache")
 	g.ExternalG().AddDbNukeHook(blockEngineMemCache, "chat/storage/blockEngineMemCache")
 }
