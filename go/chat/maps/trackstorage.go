@@ -57,15 +57,20 @@ func (t *trackStorage) dbKey(uid gregor1.UID) libkb.DbKey {
 // It finds them by key prefix, so it needs no key and works mid-logout and
 // for users whose key this device no longer has. A failed delete does not
 // stop the rest; the failures are returned together.
-func (t *trackStorage) ClearAllExcept(ctx context.Context, keep gregor1.UID) error {
+func (t *trackStorage) ClearAllExcept(keep gregor1.UID) error {
 	prefix := libkb.DbKey{Typ: libkb.DBChatLocation, Key: "tracks"}
 	keys, err := t.G().LocalChatDb.KeysWithPrefixes(prefix.ToBytes())
 	if err != nil {
 		return err
 	}
+	// the zero key, kept when keep is nil, is never one of keys
+	var kept libkb.DbKey
+	if !keep.IsNil() {
+		kept = t.dbKey(keep)
+	}
 	var errs []error
 	for key := range keys {
-		if !keep.IsNil() && key == t.dbKey(keep) {
+		if key == kept {
 			continue
 		}
 		if err := t.G().LocalChatDb.Delete(key); err != nil {

@@ -68,7 +68,7 @@ func TestTrackStorageClearAllExceptKeepsGoingPastErrors(t *testing.T) {
 	}
 	db := tc.G.LocalChatDb
 	tc.G.LocalChatDb = libkb.NewJSONLocalDb(&failFirstDeleteDb{LocalDb: db.GetEngine()})
-	err := ts.ClearAllExcept(context.TODO(), nil)
+	err := ts.ClearAllExcept(nil)
 	tc.G.LocalChatDb = db
 
 	require.Error(t, err)

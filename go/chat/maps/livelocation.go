@@ -83,7 +83,7 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	}
 	// saved trackers outlive a Stop, so a share carries on after a restart;
 	// another user's Start ends them
-	if err := l.storage.ClearAllExcept(ctx, uid); err != nil {
+	if err := l.storage.ClearAllExcept(uid); err != nil {
 		l.Debug(ctx, "Start: failed to clear other users' trackers: %s", err)
 	}
 	l.uid = uid
@@ -168,7 +168,7 @@ func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
 	if l.started {
 		l.stopLocked()
 	}
-	if err := l.storage.ClearAllExcept(mctx.Ctx(), nil); err != nil {
+	if err := l.storage.ClearAllExcept(nil); err != nil {
 		l.Debug(mctx.Ctx(), "OnLogout: failed to clear saved trackers: %s", err)
 	}
 	return nil
