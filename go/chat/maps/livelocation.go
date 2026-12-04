@@ -150,9 +150,6 @@ func (l *LiveLocationTracker) ensureRunLocked() {
 	old := l.trackers
 	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	for key, t := range old {
-		if t.IsStopped() {
-			continue
-		}
 		t = newLocationTrackFromDisk(t.ToDisk())
 		l.trackers[key] = t
 		l.goTrackerLocked(t)
@@ -195,15 +192,14 @@ func (l *LiveLocationTracker) goTrackerLocked(t *locationTrack) {
 // user, or unable to watch the position), in memory and on disk. Callers hold
 // l's lock. It saves with a background context, so a cancellation that races
 // the tracker's exit does not skip the write. It does nothing unless uid is
-// still the running user (stopLocked forgot uid's trackers when uid stopped),
-// and leaves alone a tracker that has since been replaced under the same key.
+// still the running user (stopLocked forgot uid's trackers when uid stopped)
+// and t is still the tracker under its key (not replaced since, nor forgotten
+// by StopAllTracking).
 func (l *LiveLocationTracker) removeTrackerLocked(uid gregor1.UID, t *locationTrack) {
-	if !uid.Eq(l.uid) {
+	if !uid.Eq(l.uid) || l.trackers[t.Key()] != t {
 		return
 	}
-	if l.trackers[t.Key()] == t {
-		delete(l.trackers, t.Key())
-	}
+	delete(l.trackers, t.Key())
 	l.saveLocked(context.Background())
 }
 
@@ -236,8 +232,8 @@ func (l *LiveLocationTracker) restoreLocked(ctx context.Context) {
 		return
 	}
 	l.Debug(ctx, "restoreLocked: restored %d trackers", len(trackers))
-	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	for _, t := range trackers {
+		// clients that kept stopped trackers saved them with Stopped set
 		if t.IsStopped() {
 			continue
 		}
