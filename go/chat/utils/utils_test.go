@@ -1175,3 +1175,12 @@ func TestGetConvMtimeIgnoresJoinLeave(t *testing.T) {
 		MaxMessages: conv.MaxMsgSummaries,
 	}))
 }
+
+// With nobody logged in, no uid is the active user's, not even an empty one.
+func TestIsActiveUserNobodyLoggedIn(t *testing.T) {
+	tc := libkb.SetupTest(t, "IsActiveUserNobodyLoggedIn", 0)
+	defer tc.Cleanup()
+	require.False(t, IsActiveUser(tc.G, nil))
+	require.False(t, IsActiveUser(tc.G, gregor1.UID{}))
+	require.False(t, IsActiveUser(tc.G, gregor1.UID{0, 1}))
+}
