@@ -26,7 +26,9 @@ func init() {
 
 const (
 	reacjiDiskVersion = 3
-	// reacjiMaxHistory caps the saved history; the UI shows 5.
+	// reacjiMaxHistory caps the saved history. The UI shows at most 5 in the
+	// quick-reaction bar and up to 4 rows in the emoji picker's frequent
+	// section.
 	reacjiMaxHistory = 100
 )
 
