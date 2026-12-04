@@ -48,9 +48,13 @@ type AttachmentStash interface {
 
 var ErrPartNotFound = errors.New("part does not exist in stash")
 
+// fileStashLock covers every FileStash's read-modify-write of its file. Each
+// S3Store makes its own FileStash over the same file in the runtime dir, so a
+// per-stash lock would not cover them.
+var fileStashLock sync.Mutex
+
 type FileStash struct {
 	dir string
-	sync.Mutex
 }
 
 func NewFileStash(dir string) *FileStash {
@@ -58,8 +62,8 @@ func NewFileStash(dir string) *FileStash {
 }
 
 func (f *FileStash) Start(key StashKey, info AttachmentInfo) error {
-	f.Lock()
-	defer f.Unlock()
+	fileStashLock.Lock()
+	defer fileStashLock.Unlock()
 	c, err := f.contents()
 	if err != nil {
 		return err
@@ -71,14 +75,14 @@ func (f *FileStash) Start(key StashKey, info AttachmentInfo) error {
 }
 
 func (f *FileStash) Lookup(key StashKey) (AttachmentInfo, bool, error) {
-	f.Lock()
-	defer f.Unlock()
+	fileStashLock.Lock()
+	defer fileStashLock.Unlock()
 	return f.lookup(key)
 }
 
 func (f *FileStash) RecordPart(key StashKey, partNumber int, hash string) error {
-	f.Lock()
-	defer f.Unlock()
+	fileStashLock.Lock()
+	defer fileStashLock.Unlock()
 	c, err := f.contents()
 	if err != nil {
 		return err
@@ -98,8 +102,8 @@ func (f *FileStash) RecordPart(key StashKey, partNumber int, hash string) error 
 }
 
 func (f *FileStash) Finish(key StashKey) error {
-	f.Lock()
-	defer f.Unlock()
+	fileStashLock.Lock()
+	defer fileStashLock.Unlock()
 	c, err := f.contents()
 	if err != nil {
 		return err
