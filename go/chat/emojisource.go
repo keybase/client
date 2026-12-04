@@ -95,8 +95,10 @@ type DevConvEmojiSource struct {
 
 	aliasLookupLock sync.Mutex
 	aliasLookup     map[string]chat1.Emoji
-	ri              func() chat1.RemoteInterface
-	encryptedDB     *encrypteddb.EncryptedDB
+	// aliasLookupUID is the user aliasLookup belongs to.
+	aliasLookupUID gregor1.UID
+	ri             func() chat1.RemoteInterface
+	encryptedDB    *encrypteddb.EncryptedDB
 
 	// testing
 	tempDir                  string
@@ -143,7 +145,7 @@ func (s *DevConvEmojiSource) dbKey(uid gregor1.UID) libkb.DbKey {
 func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID) (res map[string]chat1.Emoji, err error) {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	if s.aliasLookup != nil {
+	if s.aliasLookup != nil && s.aliasLookupUID.Eq(uid) {
 		res = make(map[string]chat1.Emoji, len(s.aliasLookup))
 		maps.Copy(res, s.aliasLookup)
 		return res, nil
@@ -166,9 +168,10 @@ func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID
 ) error {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	// set this if it is blank, or a full fetch
-	if !opts.OnlyInTeam || s.aliasLookup == nil {
+	// set this if it is blank or another user's, or a full fetch
+	if !opts.OnlyInTeam || s.aliasLookup == nil || !s.aliasLookupUID.Eq(uid) {
 		s.aliasLookup = aliasLookup
+		s.aliasLookupUID = uid
 	}
 	// only commit to disk if this is a full lookup
 	if !opts.OnlyInTeam {

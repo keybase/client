@@ -278,6 +278,7 @@ func TestEmojiSourceUserReacjisReadsGregorStateOnce(t *testing.T) {
 			}),
 		},
 	}
+	emojiSource.aliasLookupUID = uid
 	emojiSource.aliasLookupLock.Unlock()
 
 	reacjiStore := storage.NewReacjiStore(tc.Context())
