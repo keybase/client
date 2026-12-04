@@ -213,8 +213,10 @@ func (s *ReacjiStore) dbKey(uid gregor1.UID) libkb.DbKey {
 }
 
 // populateCacheLocked returns a private copy of uid's data and the memory
-// cache generation it was read at. A disk read error is returned and nothing is
-// cached, so a later put cannot write a near-empty map over the history.
+// cache generation it was read at. An entry that can never be read (corrupt,
+// or boxed with a key this device no longer has) is deleted and treated as
+// missing. Any other read error is returned and nothing is cached, so a later
+// put cannot write a near-empty map over the history.
 func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (ReacjiInternalStorage, uint64, error) {
 	found, cache, gen := reacjiMemCache.Get(uid)
 	if found {
@@ -223,7 +225,7 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 
 	dbKey := s.dbKey(uid)
 	var entry reacjiDiskEntry
-	found, err := s.encryptedDB(uid).Get(ctx, dbKey, &entry)
+	found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, dbKey, &entry)
 	switch {
 	case err != nil:
 		s.Debug(ctx, "unable to read reacji map: %v", err)

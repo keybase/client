@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -81,8 +82,8 @@ func TestGiphyStoreNukeDuringPut(t *testing.T) {
 	require.Empty(t, store.GiphyResults(ctx, uid, 5))
 }
 
-// An entry that cannot be read (here: a different device key) must not be
-// replaced by a near-empty map, nor cached as empty.
+// An entry that cannot be read right now (here: the key is unavailable) must
+// not be replaced by a near-empty map, nor cached as empty.
 func TestGiphyStoreReadErrorKeepsHistory(t *testing.T) {
 	tc, k, uid := setupGiphyTest(t, "giphyReadError")
 	defer tc.Cleanup()
@@ -93,11 +94,28 @@ func TestGiphyStoreReadErrorKeepsHistory(t *testing.T) {
 	require.NoError(t, store.Put(ctx, uid, giphy1))
 	giphyMemCache.clearMemCaches()
 
-	good := k.key
-	k.key = [32]byte{2}
+	k.err = errors.New("key unavailable")
 	require.Error(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url2"}))
 	require.Empty(t, store.GiphyResults(ctx, uid, 5))
 
-	k.key = good
+	k.err = nil
 	require.Equal(t, []chat1.GiphySearchResult{giphy1}, store.GiphyResults(ctx, uid, 5))
+}
+
+// A corrupt entry is dropped, so puts start a fresh history instead of
+// failing forever.
+func TestGiphyStoreCorruptEntryIsDropped(t *testing.T) {
+	tc, k, uid := setupGiphyTest(t, "giphyCorrupt")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestGiphyStore(tc, k)
+
+	require.NoError(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url1"}))
+	giphyMemCache.clearMemCaches()
+	require.NoError(t, tc.G.LocalChatDb.PutRaw(store.dbKey(uid), []byte("not a box")))
+
+	giphy2 := chat1.GiphySearchResult{TargetUrl: "url2"}
+	require.NoError(t, store.Put(ctx, uid, giphy2))
+	giphyMemCache.clearMemCaches()
+	require.Equal(t, []chat1.GiphySearchResult{giphy2}, store.GiphyResults(ctx, uid, 5))
 }

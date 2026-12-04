@@ -20,6 +20,7 @@ import (
 // store waits on the device key while a logout or DB nuke can run.
 type testKey struct {
 	key     [32]byte
+	err     error
 	onFetch func()
 }
 
@@ -28,7 +29,7 @@ func (k *testKey) fn(context.Context) ([32]byte, error) {
 		k.onFetch = nil
 		f()
 	}
-	return k.key, nil
+	return k.key, k.err
 }
 
 func (k *testKey) userFn(ctx context.Context, _ gregor1.UID) ([32]byte, error) {
@@ -152,8 +153,8 @@ func TestReacjiStoreNukeDuringPut(t *testing.T) {
 	require.Empty(t, store.GetInternalStore(ctx, uid).FrequencyMap)
 }
 
-// An entry that cannot be read (here: a different device key) must not be
-// replaced by a near-empty map, nor cached as empty.
+// An entry that cannot be read right now (here: the key is unavailable) must
+// not be replaced by a near-empty map, nor cached as empty.
 func TestReacjiStoreReadErrorKeepsHistory(t *testing.T) {
 	tc, k, uid := setupReacjiTest(t, "reacjiReadError")
 	defer tc.Cleanup()
@@ -165,16 +166,47 @@ func TestReacjiStoreReadErrorKeepsHistory(t *testing.T) {
 	}
 	reacjiMemCache.clearMemCaches()
 
-	good := k.key
-	k.key = [32]byte{2}
+	k.err = errors.New("key unavailable")
 	require.Error(t, store.PutReacji(ctx, uid, ":joy:"))
 	require.Error(t, store.PutSkinTone(ctx, uid, 3))
 	require.Equal(t, keybase1.UserReacjis{TopReacjis: DefaultTopReacjis}, store.UserReacjis(ctx, uid))
 
-	k.key = good
+	k.err = nil
 	data := store.GetInternalStore(ctx, uid)
 	require.Equal(t, map[string]int{":tada:": 3}, data.FrequencyMap)
 	require.Zero(t, data.SkinTone)
+}
+
+// An entry that can never be read (corrupt, or boxed with a key this device no
+// longer has) is dropped, so puts start a fresh history instead of failing
+// forever.
+func TestReacjiStoreUnusableEntryIsDropped(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		spoil func(t *testing.T, tc kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID, k *testKey)
+	}{
+		{"corrupt", func(t *testing.T, tc kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID, _ *testKey) {
+			require.NoError(t, tc.G.LocalChatDb.PutRaw(store.dbKey(uid), []byte("not a box")))
+		}},
+		{"other key", func(_ *testing.T, _ kbtest.ChatTestContext, _ *ReacjiStore, _ gregor1.UID, k *testKey) {
+			k.key = [32]byte{2}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tc, k, uid := setupReacjiTest(t, "reacjiUnusable")
+			defer tc.Cleanup()
+			ctx := context.TODO()
+			store := newTestReacjiStore(tc, k)
+
+			require.NoError(t, store.PutReacji(ctx, uid, ":tada:"))
+			reacjiMemCache.clearMemCaches()
+			tt.spoil(t, tc, store, uid, k)
+
+			require.NoError(t, store.PutReacji(ctx, uid, ":joy:"))
+			reacjiMemCache.clearMemCaches()
+			require.Equal(t, map[string]int{":joy:": 1}, store.GetInternalStore(ctx, uid).FrequencyMap)
+		})
+	}
 }
 
 // failingCustomEmojiSource treats one emoji as custom and fails to harvest it,
