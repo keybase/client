@@ -39,6 +39,9 @@ type LiveLocationTracker struct {
 	trackers  map[types.LiveLocationKey]*locationTrack
 	lastCoord chat1.Coordinate
 	maxCoords int
+	// restorePending is set while the running user's saved trackers are yet
+	// to be read: Start could not read them (no device key yet).
+	restorePending bool
 
 	// testing only
 	TestingCoordsAddedCh chan struct{}
@@ -79,6 +82,7 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 		// They start a new chat session, which cancels the trackers' context.
 		l.Debug(ctx, "Start: already started")
 		l.ensureRunLocked()
+		l.restoreLocked(ctx)
 		return
 	}
 	// another user's run (a login racing a logout) ends first
@@ -90,6 +94,7 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	}
 	l.uid = uid
 	l.newRunLocked()
+	l.restorePending = true
 	// bring back any trackers that we have stored. This is most relevant when being woken
 	// up on iOS due to a location update. THe app might need to recreate all of its trackers
 	// if the app had been killed.
@@ -179,6 +184,8 @@ func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
 // started.
 func (l *LiveLocationTracker) addTrackerLocked(ctx context.Context, t *locationTrack) {
 	l.ensureRunLocked()
+	// the save below replaces the saved trackers, so read any unread ones first
+	l.restoreLocked(ctx)
 	if old := l.trackers[t.Key()]; old != nil {
 		old.Stop()
 	}
@@ -237,12 +244,20 @@ func (l *LiveLocationTracker) saveLocked(ctx context.Context) {
 	}
 }
 
+// restoreLocked runs the running user's saved trackers, if they are yet to be
+// read; one whose message already has a tracker is left out. If they can't be
+// read, it leaves them to be read on the next call. Callers hold l's lock and
+// have checked that l is started.
 func (l *LiveLocationTracker) restoreLocked(ctx context.Context) {
-	trackers, err := l.storage.Restore(ctx, l.uid)
-	if err != nil {
-		l.Debug(ctx, "restoreLocked: failed to read, skipping: %s", err)
+	if !l.restorePending {
 		return
 	}
+	trackers, err := l.storage.Restore(ctx, l.uid)
+	if err != nil {
+		l.Debug(ctx, "restoreLocked: failed to read, will try again: %s", err)
+		return
+	}
+	l.restorePending = false
 	if len(trackers) == 0 {
 		return
 	}
@@ -250,6 +265,9 @@ func (l *LiveLocationTracker) restoreLocked(ctx context.Context) {
 	for _, t := range trackers {
 		// clients that kept stopped trackers saved them with Stopped set
 		if t.IsStopped() {
+			continue
+		}
+		if _, ok := l.trackers[t.Key()]; ok {
 			continue
 		}
 		l.trackers[t.Key()] = t

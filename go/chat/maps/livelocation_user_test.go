@@ -244,3 +244,43 @@ func TestLiveLocationStartWithoutUser(t *testing.T) {
 	l.Unlock()
 	require.False(t, started, "a Start with no user started a run")
 }
+
+// Start can run before the device key is available (an iOS wake before login
+// finishes), so the saved trackers can't be read yet. The next Start for the
+// same user, or a new share, reads them then, without running any twice.
+func TestLiveLocationRestoreRetriedAfterFailure(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationRestoreRetried", 0)
+	ui := &fakeWatchChatUI{}
+	g := newLiveLocationTestGlobals(tc, ui)
+	run := trackerRuns(t, tc, g)
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	l := run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
+	<-l.Stop(ctx)
+
+	// a later Start for the same user
+	require.NoError(t, tc.G.ActiveDevice.Clear())
+	l = run(alice)
+	require.Equal(t, 0, l.trackerCount())
+	devices.SwitchTo(tc, "testuser")
+	g.PrepareChatSession()
+	l.Start(ctx, alice)
+	require.Equal(t, 1, l.trackerCount(), "the saved tracker was not read again")
+	l.Start(ctx, alice)
+	require.Equal(t, 1, l.trackerCount())
+	require.Eventually(t, func() bool { return ui.Watches() == 2 }, 5*time.Second, time.Millisecond)
+	<-l.Stop(ctx)
+
+	// a new share
+	require.NoError(t, tc.G.ActiveDevice.Clear())
+	l = run(alice)
+	devices.SwitchTo(tc, "testuser")
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
+	require.Equal(t, 2, l.trackerCount(), "a new share replaced the unread saved tracker")
+	require.Eventually(t, func() bool { return ui.Watches() == 4 }, 5*time.Second, time.Millisecond)
+	<-l.Stop(ctx)
+	require.Equal(t, 2, run(alice).trackerCount(), "the new share or the saved tracker was not saved")
+}
