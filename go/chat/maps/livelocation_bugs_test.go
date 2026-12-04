@@ -185,16 +185,13 @@ func TestLastCoordRace(t *testing.T) {
 }
 
 // TestStopDuringStartTracking races a fresh StartTracking against a Stop
-// call. Stop snapshots l.trackers under the lock and tells only those to
-// stop, but it then waits on l.eg, a single errgroup shared for the
-// tracker's whole lifetime -- not just the trackers it just told to stop.
-// If a concurrent StartTracking could join that errgroup after Stop's
-// snapshot without being stopped, Stop's channel would hang until that
-// tracker's endTime. goTrackerLocked refusing work when !l.started closes
-// that hole; this test keeps the race honest. Looping makes the bad
-// ordering land within a few iterations; the per-iteration 5s cap catches
-// a hang. Each Stop clears started, so we Start again before the next
-// iteration's StartTracking.
+// call. Stop ends the run and waits on its group. If a concurrent
+// StartTracking could join that group after Stop without being stopped,
+// Stop's channel would hang until that tracker's endTime. StartTracking
+// refusing work while l is stopped closes that hole; this test keeps the race
+// honest. Looping makes the bad ordering land within a few iterations; the
+// per-iteration 5s cap catches a hang. Each Stop stops l, so we Start again
+// before the next iteration's StartTracking.
 func TestStopDuringStartTracking(t *testing.T) {
 	tc := libkb.SetupTest(t, "StopDuringStartTracking", 0)
 	ui := &fakeWatchChatUI{}

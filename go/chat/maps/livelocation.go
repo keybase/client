@@ -31,9 +31,9 @@ type LiveLocationTracker struct {
 	storage        *trackStorage
 	updateInterval time.Duration
 	uid            gregor1.UID
-	started        bool
-	// run is what tracker goroutines run on; ended holds the ended runs whose
-	// trackers have not exited, for Stop to wait on.
+	// run is what tracker goroutines run on, and nil while l is stopped;
+	// ended holds the ended runs whose trackers have not exited, for Stop to
+	// wait on.
 	run       *trackerRun
 	ended     utils.StoppedGroups
 	trackers  map[types.LiveLocationKey]*locationTrack
@@ -69,7 +69,7 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	defer l.Trace(ctx, nil, "Start")()
 	l.Lock()
 	defer l.Unlock()
-	if l.started {
+	if l.startedLocked() {
 		if l.uid.Eq(uid) {
 			// The login hooks ran again for a device that was already logged
 			// in. They start a new chat session, which cancels the trackers'
@@ -87,7 +87,6 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 		l.Debug(ctx, "Start: failed to clear other users' trackers: %s", err)
 	}
 	l.uid = uid
-	l.started = true
 	l.newRunLocked()
 	// bring back any trackers that we have stored. This is most relevant when being woken
 	// up on iOS due to a location update. THe app might need to recreate all of its trackers
@@ -99,7 +98,7 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 	defer l.Trace(ctx, nil, "Stop")()
 	l.Lock()
 	defer l.Unlock()
-	if l.started {
+	if l.startedLocked() {
 		l.stopLocked()
 	}
 	// a logout hook may have ended the run already
@@ -109,7 +108,6 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 // stopLocked cancels the running trackers and forgets them in memory. Their
 // saved copies stay on disk for the user's next Start.
 func (l *LiveLocationTracker) stopLocked() {
-	l.started = false
 	l.endRunLocked()
 	for _, t := range l.trackers {
 		t.Stop()
@@ -117,6 +115,10 @@ func (l *LiveLocationTracker) stopLocked() {
 	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	l.uid = nil
 	l.lastCoord = chat1.Coordinate{}
+}
+
+func (l *LiveLocationTracker) startedLocked() bool {
+	return l.run != nil
 }
 
 // newRunLocked starts a run on the current chat session's context.
@@ -162,7 +164,7 @@ func (l *LiveLocationTracker) ensureRunLocked() {
 func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
 	l.Lock()
 	defer l.Unlock()
-	if l.started {
+	if l.startedLocked() {
 		l.stopLocked()
 	}
 	if err := l.storage.ClearAllExcept(nil); err != nil {
@@ -519,7 +521,7 @@ func (l *LiveLocationTracker) GetCurrentPosition(ctx context.Context, uid gregor
 	defer l.Trace(ctx, nil, "GetCurrentPosition")()
 	l.Lock()
 	defer l.Unlock()
-	if !l.started || !uid.Eq(l.uid) {
+	if !l.startedLocked() || !uid.Eq(l.uid) {
 		l.Debug(ctx, "GetCurrentPosition: sender is not the running user, skipping")
 		return
 	}
@@ -535,7 +537,7 @@ func (l *LiveLocationTracker) StartTracking(ctx context.Context, uid gregor1.UID
 	defer l.Trace(ctx, nil, "StartTracking")()
 	l.Lock()
 	defer l.Unlock()
-	if !l.started || !uid.Eq(l.uid) {
+	if !l.startedLocked() || !uid.Eq(l.uid) {
 		l.Debug(ctx, "StartTracking: sender is not the running user, skipping")
 		return
 	}
