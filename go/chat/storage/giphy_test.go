@@ -23,7 +23,7 @@ func setupGiphyTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey
 
 func newTestGiphyStore(tc kbtest.ChatTestContext, k *testKey) *GiphyStore {
 	s := NewGiphyStore(tc.Context())
-	s.keyFn = k.userFn
+	s.encryptedDB = k.db(tc.G)
 	return s
 }
 

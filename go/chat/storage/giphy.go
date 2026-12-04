@@ -55,7 +55,7 @@ type GiphyStore struct {
 	globals.Contextified
 	utils.DebugLabeler
 
-	keyFn userKeyFn
+	encryptedDB func(uid gregor1.UID) *encrypteddb.EncryptedDB
 }
 
 // Keeps map counting giphy send, partitioned by user. Used to populate
@@ -72,12 +72,10 @@ func NewGiphyStore(g *globals.Context) *GiphyStore {
 	return &GiphyStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "GiphyStore", false),
-		keyFn:        GetSecretBoxKeyWithUID,
+		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
+			return NewUserEncryptedDB(g.ExternalG(), uid)
+		},
 	}
-}
-
-func (s *GiphyStore) encryptedDB(uid gregor1.UID) *encrypteddb.EncryptedDB {
-	return newUserEncryptedDB(s.G().ExternalG(), uid, s.keyFn)
 }
 
 func (s *GiphyStore) dbKey(uid gregor1.UID) libkb.DbKey {

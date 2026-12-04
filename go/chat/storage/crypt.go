@@ -31,17 +31,10 @@ func GetSecretBoxKeyWithUID(ctx context.Context, g *libkb.GlobalContext, uid gre
 	return encrypteddb.GetSecretBoxKeyWithUID(ctx, g, uid2, libkb.EncryptionReasonChatLocalStorage, "encrypt chat message")
 }
 
-// userKeyFn returns uid's chat local storage key; GetSecretBoxKeyWithUID is one.
-type userKeyFn func(ctx context.Context, g *libkb.GlobalContext, uid gregor1.UID) ([32]byte, error)
-
 // NewUserEncryptedDB is the chat local DB, encrypted with uid's key. Get, Put
 // and Encode fail once uid is no longer the active user. Delete and PutRaw
 // fetch no key, so they work for any uid and do no such check.
 func NewUserEncryptedDB(g *libkb.GlobalContext, uid gregor1.UID) *encrypteddb.EncryptedDB {
-	return newUserEncryptedDB(g, uid, GetSecretBoxKeyWithUID)
-}
-
-func newUserEncryptedDB(g *libkb.GlobalContext, uid gregor1.UID, keyFn userKeyFn) *encrypteddb.EncryptedDB {
 	return encrypteddb.New(g, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
-		func(ctx context.Context) ([32]byte, error) { return keyFn(ctx, g, uid) })
+		func(ctx context.Context) ([32]byte, error) { return GetSecretBoxKeyWithUID(ctx, g, uid) })
 }

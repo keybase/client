@@ -124,7 +124,7 @@ type ReacjiStore struct {
 	globals.Contextified
 	utils.DebugLabeler
 
-	keyFn userKeyFn
+	encryptedDB func(uid gregor1.UID) *encrypteddb.EncryptedDB
 }
 
 // Keeps map counting emoji used in reactions for each user. Used to populate
@@ -140,12 +140,10 @@ func NewReacjiStore(g *globals.Context) *ReacjiStore {
 	return &ReacjiStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "ReacjiStore", false),
-		keyFn:        GetSecretBoxKeyWithUID,
+		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
+			return NewUserEncryptedDB(g.ExternalG(), uid)
+		},
 	}
-}
-
-func (s *ReacjiStore) encryptedDB(uid gregor1.UID) *encrypteddb.EncryptedDB {
-	return newUserEncryptedDB(s.G().ExternalG(), uid, s.keyFn)
 }
 
 func (s *ReacjiStore) dbKey(uid gregor1.UID) libkb.DbKey {

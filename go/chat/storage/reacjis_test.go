@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/keybase/client/go/chat/types"
+	"github.com/keybase/client/go/encrypteddb"
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
@@ -25,12 +26,18 @@ type testKey struct {
 	onFetch func()
 }
 
-func (k *testKey) userFn(context.Context, *libkb.GlobalContext, gregor1.UID) ([32]byte, error) {
-	if f := k.onFetch; f != nil {
-		k.onFetch = nil
-		f()
+// db is a store's encryptedDB, boxed with k.
+func (k *testKey) db(g *libkb.GlobalContext) func(gregor1.UID) *encrypteddb.EncryptedDB {
+	return func(gregor1.UID) *encrypteddb.EncryptedDB {
+		return encrypteddb.New(g, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
+			func(context.Context) ([32]byte, error) {
+				if f := k.onFetch; f != nil {
+					k.onFetch = nil
+					f()
+				}
+				return k.key, k.err
+			})
 	}
-	return k.key, k.err
 }
 
 func setupReacjiTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey, gregor1.UID) {
@@ -46,7 +53,7 @@ func setupReacjiTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKe
 
 func newTestReacjiStore(tc kbtest.ChatTestContext, k *testKey) *ReacjiStore {
 	s := NewReacjiStore(tc.Context())
-	s.keyFn = k.userFn
+	s.encryptedDB = k.db(tc.G)
 	return s
 }
 
