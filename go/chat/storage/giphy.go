@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -38,6 +39,12 @@ func NewGiphyInternalStorage() GiphyInternalStorage {
 	}
 }
 
+func (g GiphyInternalStorage) deepCopy() GiphyInternalStorage {
+	return GiphyInternalStorage{Results: maps.Clone(g.Results)}
+}
+
+// giphyMemCacheImpl stores and hands out copies, so no caller ever holds the
+// cached map.
 type giphyMemCacheImpl struct {
 	sync.RWMutex
 
@@ -57,14 +64,14 @@ func (i *giphyMemCacheImpl) Get(uid gregor1.UID) (bool, GiphyInternalStorage) {
 	if !uid.Eq(i.uid) {
 		return false, NewGiphyInternalStorage()
 	}
-	return true, i.data
+	return true, i.data.deepCopy()
 }
 
 func (i *giphyMemCacheImpl) Put(uid gregor1.UID, data GiphyInternalStorage) {
 	i.Lock()
 	defer i.Unlock()
 	i.uid = uid
-	i.data = data
+	i.data = data.deepCopy()
 }
 
 func (i *giphyMemCacheImpl) clearMemCaches() {
@@ -86,6 +93,11 @@ func (i *giphyMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
 
 var giphyMemCache = newGiphyMemCacheImpl()
 
+// giphyStoreLock serializes every GiphyStore's read-modify-write of the shared
+// giphyMemCache and disk entry. Callers make a new GiphyStore per call, so a
+// per-store lock would not cover them.
+var giphyStoreLock sync.Mutex
+
 type giphyDiskEntry struct {
 	Version int
 	Data    GiphyInternalStorage
@@ -93,7 +105,6 @@ type giphyDiskEntry struct {
 
 type GiphyStore struct {
 	globals.Contextified
-	sync.Mutex
 	utils.DebugLabeler
 
 	encryptedDB *encrypteddb.EncryptedDB
@@ -165,8 +176,8 @@ func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (
 }
 
 func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
-	s.Lock()
-	defer s.Unlock()
+	giphyStoreLock.Lock()
+	defer giphyStoreLock.Unlock()
 	cache := s.populateCacheLocked(ctx, uid)
 	resultItem, ok := cache.Results[giphy.TargetUrl]
 	if !ok {
@@ -176,16 +187,12 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 	resultItem.Mtime = gregor1.ToTime(time.Now())
 	cache.Results[giphy.TargetUrl] = resultItem
 
-	dbKey := s.dbKey(uid)
-	err := s.encryptedDB.Put(ctx, dbKey, giphyDiskEntry{
+	// the memory cache takes the update even if the disk write fails
+	giphyMemCache.Put(uid, cache)
+	return s.encryptedDB.Put(ctx, s.dbKey(uid), giphyDiskEntry{
 		Version: giphyDiskVersion,
 		Data:    cache,
 	})
-	if err != nil {
-		return err
-	}
-	giphyMemCache.Put(uid, cache)
-	return nil
 }
 
 type giphyFrequencyResultWithScore struct {
@@ -196,8 +203,8 @@ type giphyFrequencyResultWithScore struct {
 // GiphyResults returns the user's most frequently used giphy results.
 // Results are ordered by frequency and then alphabetically but may be empty
 func (s *GiphyStore) GiphyResults(ctx context.Context, uid gregor1.UID, limit int) []chat1.GiphySearchResult {
-	s.Lock()
-	defer s.Unlock()
+	giphyStoreLock.Lock()
+	defer giphyStoreLock.Unlock()
 
 	cache := s.populateCacheLocked(ctx, uid)
 
