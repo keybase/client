@@ -180,7 +180,10 @@ func (i *EncryptedDB) Encode(ctx context.Context, data any) ([]byte, error) {
 	return EncodeBox(ctx, data, i.getSecretBoxKey)
 }
 
-// PutRaw writes data that Encode returned.
+// PutRaw writes dat, as Encode returned it. It fetches no key, so unlike Put
+// it skips any check the key function makes (such as the chat DB's check that
+// its owner is the active user): the caller must make sure dat was encoded for
+// the DB's current owner.
 func (i *EncryptedDB) PutRaw(key libkb.DbKey, dat []byte) error {
 	return i.getDB(i.G()).PutRaw(key, dat)
 }
