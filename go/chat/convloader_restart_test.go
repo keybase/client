@@ -245,6 +245,8 @@ func TestConvLoaderStopWaitsForSupersededRun(t *testing.T) {
 func TestConvLoaderEndedRunQueuesNoPage(t *testing.T) {
 	loader, _ := newConvLoaderRestartTest(t, "convLoaderEndedRunQueuesNoPage")
 	loader.G().ConvLoader = loader
+	loader.Start(context.TODO(), convLoaderTestAlice)
+	t.Cleanup(func() { stopConvLoader(t, loader) })
 	run := newConvLoaderRun()
 	job := countedJob(new(atomic.Int32))
 	job.PostLoadHook = func(ctx context.Context, _ chat1.ThreadView, job types.ConvLoaderJob) {
@@ -256,4 +258,21 @@ func TestConvLoaderEndedRunQueuesNoPage(t *testing.T) {
 	loader.Lock()
 	defer loader.Unlock()
 	require.Zero(t, loader.run.queue.queue.Len(), "the ended run's next page was queued")
+}
+
+// Nothing runs the jobs queued between a Stop and the next Start, and that
+// Start begins with an empty queue, so they are dropped rather than held.
+func TestConvLoaderQueueWhileStoppedHoldsNothing(t *testing.T) {
+	loader, _ := newConvLoaderRestartTest(t, "convLoaderQueueWhileStopped")
+	ctx := context.TODO()
+	loader.Start(ctx, convLoaderTestAlice)
+	loader.Lock()
+	ended := loader.run
+	loader.Unlock()
+	stopConvLoader(t, loader)
+
+	require.NoError(t, loader.Queue(ctx, countedJob(new(atomic.Int32))))
+	ended.queue.Lock()
+	defer ended.queue.Unlock()
+	require.Zero(t, ended.queue.queue.Len(), "a job queued while stopped was held")
 }

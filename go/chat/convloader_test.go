@@ -418,5 +418,5 @@ func TestConvLoaderStartStopRace(t *testing.T) {
 func (b *BackgroundConvLoader) isRunning() bool {
 	b.Lock()
 	defer b.Unlock()
-	return b.started
+	return b.run != nil
 }

@@ -115,7 +115,7 @@ type BackgroundConvLoader struct {
 	utils.DebugLabeler
 	sync.Mutex
 
-	started       bool
+	// run is the current run, and nil while b is stopped
 	run           *convLoaderRun
 	resumeCh      chan struct{}
 	identNotifier types.IdentifyNotifier
@@ -168,7 +168,6 @@ func NewBackgroundConvLoader(g *globals.Context) *BackgroundConvLoader {
 		resumeWait:    time.Second,
 		loadWait:      time.Second,
 		activeLoads:   make(map[string]activeLoad),
-		run:           newConvLoaderRun(),
 	}
 	b.identNotifier.ResetOnGUIConnect()
 	go b.monitorAppState()
@@ -232,12 +231,11 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 		return
 	}
 	b.Debug(ctx, "Start")
-	if b.started {
-		b.stopped.Add(b.endRunLocked())
+	if b.run != nil {
+		b.endRunLocked()
 	}
 	run := newConvLoaderRun()
 	b.run = run
-	b.started = true
 	if b.suspendCount > 0 {
 		run.suspendCh <- b.resumeCh
 	}
@@ -249,19 +247,20 @@ func (b *BackgroundConvLoader) Stop(ctx context.Context) chan struct{} {
 	b.Lock()
 	defer b.Unlock()
 	b.Debug(ctx, "Stop")
-	if b.started {
-		b.stopped.Add(b.endRunLocked())
+	if b.run != nil {
+		b.endRunLocked()
 	}
 	return b.stopped.Wait()
 }
 
-// endRunLocked stops the current run and cancels its loads, and returns the
-// group its loops run in.
-func (b *BackgroundConvLoader) endRunLocked() *errgroup.Group {
-	b.started = false
+// endRunLocked stops the current run and cancels its loads, and leaves the
+// run for Stop to wait on. Callers hold b's lock and have checked that b has a
+// run.
+func (b *BackgroundConvLoader) endRunLocked() {
 	close(b.run.stopCh)
 	b.cancelActiveLoadsLocked()
-	return &b.run.eg
+	b.stopped.Add(&b.run.eg)
+	b.run = nil
 }
 
 func (b *BackgroundConvLoader) setTestingNameInfoSource(ni types.NameInfoSource) {
@@ -279,6 +278,11 @@ func (b *BackgroundConvLoader) Queue(ctx context.Context, job types.ConvLoaderJo
 	// hold the lock so a Start cannot replace the queue under the push
 	b.Lock()
 	defer b.Unlock()
+	// nothing would run it, and the next Start begins with an empty queue
+	if b.run == nil {
+		b.Debug(ctx, "Queue: stopped, dropping: %s", job)
+		return nil
+	}
 	if run, ok := ctx.Value(convLoaderRunKey{}).(*convLoaderRun); ok && isClosed(run.stopCh) {
 		b.Debug(ctx, "Queue: the run that queued this job has stopped, dropping: %s", job)
 		return nil
@@ -312,7 +316,7 @@ func (b *BackgroundConvLoader) Suspend(ctx context.Context) (canceled bool) {
 	// counted while stopped too, so the next Start begins suspended
 	if b.suspendCount == 0 {
 		b.resumeCh = make(chan struct{})
-		if b.started {
+		if b.run != nil {
 			b.Debug(ctx, "Suspend: sending on suspendCh")
 			select {
 			case b.run.suspendCh <- b.resumeCh:
