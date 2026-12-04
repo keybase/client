@@ -170,9 +170,9 @@ func TestConvLoaderRestartCancelsActiveLoad(t *testing.T) {
 func TestConvLoaderStoppedRunStartsNoLoad(t *testing.T) {
 	loader, _ := newConvLoaderRestartTest(t, "convLoaderStoppedRunStartsNoLoad")
 	var loads atomic.Int32
-	stopCh := make(chan struct{})
-	close(stopCh)
-	require.Nil(t, loader.load(context.TODO(), clTask{job: countedJob(&loads)}, convLoaderTestAlice, stopCh))
+	run := newConvLoaderRun()
+	close(run.stopCh)
+	require.Nil(t, loader.load(context.TODO(), clTask{job: countedJob(&loads)}, convLoaderTestAlice, run))
 	require.Zero(t, loads.Load())
 }
 
@@ -245,15 +245,15 @@ func TestConvLoaderStopWaitsForSupersededRun(t *testing.T) {
 func TestConvLoaderEndedRunQueuesNoPage(t *testing.T) {
 	loader, _ := newConvLoaderRestartTest(t, "convLoaderEndedRunQueuesNoPage")
 	loader.G().ConvLoader = loader
-	stopCh := make(chan struct{})
+	run := newConvLoaderRun()
 	job := countedJob(new(atomic.Int32))
 	job.PostLoadHook = func(ctx context.Context, _ chat1.ThreadView, job types.ConvLoaderJob) {
-		close(stopCh)
+		close(run.stopCh)
 		tv := chat1.ThreadView{Pagination: &chat1.Pagination{Next: []byte("next")}}
 		newConvLoaderPagebackHook(loader.G(), 0, 2)(ctx, tv, job)
 	}
-	require.Nil(t, loader.load(context.TODO(), clTask{job: job}, convLoaderTestAlice, stopCh))
+	require.Nil(t, loader.load(context.TODO(), clTask{job: job}, convLoaderTestAlice, run))
 	loader.Lock()
 	defer loader.Unlock()
-	require.Zero(t, loader.queue.queue.Len(), "the ended run's next page was queued")
+	require.Zero(t, loader.run.queue.queue.Len(), "the ended run's next page was queued")
 }
