@@ -25,6 +25,13 @@ func stockAliasEmoji(alias, stock string) chat1.Emoji {
 	}
 }
 
+// putAliasLookupNow saves lookup as a fetch that started now would.
+func (s *DevConvEmojiSource) putAliasLookupNow(ctx context.Context, uid gregor1.UID,
+	lookup map[string]chat1.Emoji, opts chat1.EmojiFetchOpts,
+) error {
+	return s.putAliasLookup(ctx, uid, lookup, opts, s.aliasLookupGeneration())
+}
+
 func harvestsAlias(t *testing.T, s *DevConvEmojiSource, uid gregor1.UID, alias string) bool {
 	res, err := s.Harvest(context.TODO(), ":"+alias+":", uid, chat1.ConversationID{}, types.EmojiHarvestModeFast)
 	require.NoError(t, err)
@@ -43,26 +50,26 @@ func TestEmojiSourceAliasLookupIsPerUser(t *testing.T) {
 
 	alice := devices.SwitchTo(tc, "testuser")
 	s := NewDevConvEmojiSource(g, nil)
-	require.NoError(t, s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{
+	require.NoError(t, s.putAliasLookupNow(ctx, alice, map[string]chat1.Emoji{
 		"party": stockAliasEmoji("party", ":tada:"),
 		"cake":  stockAliasEmoji("cake", ":cake:"),
 	}, full))
 
 	// a team-only fetch holds only that team's emoji
 	s = NewDevConvEmojiSource(g, nil)
-	require.NoError(t, s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{
+	require.NoError(t, s.putAliasLookupNow(ctx, alice, map[string]chat1.Emoji{
 		"party": stockAliasEmoji("party", ":tada:"),
 	}, chat1.EmojiFetchOpts{OnlyInTeam: true}))
 	require.True(t, harvestsAlias(t, s, alice, "cake"), "a team-only fetch replaced the whole lookup")
 
 	bob := devices.SwitchTo(tc, "testuser2")
 	require.False(t, harvestsAlias(t, s, bob, "party"), "the next user resolved the previous user's emoji")
-	require.NoError(t, s.putAliasLookup(ctx, bob, map[string]chat1.Emoji{
+	require.NoError(t, s.putAliasLookupNow(ctx, bob, map[string]chat1.Emoji{
 		"wave": stockAliasEmoji("wave", ":wave:"),
 	}, full))
 
 	// a full fetch that finishes for alice after the switch
-	_ = s.putAliasLookup(ctx, alice, map[string]chat1.Emoji{"stale": stockAliasEmoji("stale", ":x:")}, full)
+	_ = s.putAliasLookupNow(ctx, alice, map[string]chat1.Emoji{"stale": stockAliasEmoji("stale", ":x:")}, full)
 	require.True(t, bob.Eq(s.aliasLookupUID), "a fetch for the previous user replaced the next user's lookup")
 	require.True(t, harvestsAlias(t, s, bob, "wave"))
 
@@ -84,7 +91,7 @@ func TestEmojiSourceAliasLookupStaysInMemory(t *testing.T) {
 	alice := devices.SwitchTo(tc, "testuser")
 	party := map[string]chat1.Emoji{"party": stockAliasEmoji("party", ":tada:")}
 
-	require.NoError(t, NewDevConvEmojiSource(g, nil).putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
+	require.NoError(t, NewDevConvEmojiSource(g, nil).putAliasLookupNow(ctx, alice, party, chat1.EmojiFetchOpts{}))
 	s := NewDevConvEmojiSource(g, nil)
 	require.True(t, harvestsAlias(t, s, alice, "party"))
 	require.NoError(t, tc.G.LocalChatDb.Delete(s.dbKey(alice)))
@@ -99,7 +106,7 @@ func TestEmojiSourceAliasLookupStaysInMemory(t *testing.T) {
 			return [32]byte{}, errors.New("disk unavailable")
 		})
 	}
-	require.Error(t, s.putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
+	require.Error(t, s.putAliasLookupNow(ctx, alice, party, chat1.EmojiFetchOpts{}))
 	require.True(t, harvestsAlias(t, s, alice, "party"), "a lookup that failed to save was dropped")
 	require.NoError(t, s.OnDbNuke(libkb.NewMetaContextForTest(tc)))
 	s.aliasLookupLock.Lock()
@@ -117,7 +124,7 @@ func TestEmojiSourceAliasLookupClearDoesNotWaitOnDisk(t *testing.T) {
 	var devices kbtest.TestDevices
 	alice := devices.SwitchTo(tc, "testuser")
 	party := map[string]chat1.Emoji{"party": stockAliasEmoji("party", ":tada:")}
-	require.NoError(t, NewDevConvEmojiSource(g, nil).putAliasLookup(ctx, alice, party, chat1.EmojiFetchOpts{}))
+	require.NoError(t, NewDevConvEmojiSource(g, nil).putAliasLookupNow(ctx, alice, party, chat1.EmojiFetchOpts{}))
 
 	s := NewDevConvEmojiSource(g, nil)
 	fetching := make(chan struct{})
@@ -153,4 +160,45 @@ func TestEmojiSourceAliasLookupClearDoesNotWaitOnDisk(t *testing.T) {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
 	require.Nil(t, s.aliasLookup, "a lookup read before the logout was kept after it")
+}
+
+// readHookInboxSource runs onRead at each Read, and returns an empty inbox.
+type readHookInboxSource struct {
+	types.InboxSource
+	onRead func()
+}
+
+func (s readHookInboxSource) Read(context.Context, gregor1.UID, types.ConversationLocalizerTyp,
+	types.InboxSourceDataSourceTyp, *int, *chat1.GetInboxLocalQuery,
+) (types.Inbox, chan types.AsyncInboxResult, error) {
+	s.onRead()
+	return types.Inbox{}, nil, nil
+}
+
+// A full emoji fetch that a logout or DB nuke overtakes must not keep or save
+// what it read before the clear.
+func TestEmojiSourceAliasLookupFetchOvertakenByClear(t *testing.T) {
+	tc := externalstest.SetupTest(t, "emojiAliasFetchOvertaken", 1)
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	mctx := libkb.NewMetaContextForTest(tc)
+
+	for name, clear := range map[string]func(*DevConvEmojiSource) error{
+		"logout":  func(s *DevConvEmojiSource) error { return s.OnLogout(mctx) },
+		"DB nuke": func(s *DevConvEmojiSource) error { return s.OnDbNuke(mctx) },
+	} {
+		g := globals.NewContext(tc.G, &globals.ChatContext{})
+		s := NewDevConvEmojiSource(g, nil)
+		g.InboxSource = readHookInboxSource{onRead: func() { require.NoError(t, clear(s)) }}
+		_, err := s.Get(ctx, alice, nil, chat1.EmojiFetchOpts{})
+		require.NoError(t, err)
+		s.aliasLookupLock.Lock()
+		require.Nil(t, s.aliasLookup, "a fetch overtaken by a %s kept its lookup", name)
+		s.aliasLookupLock.Unlock()
+		_, found, err := tc.G.LocalChatDb.GetRaw(s.dbKey(alice))
+		require.NoError(t, err)
+		require.False(t, found, "a fetch overtaken by a %s saved its lookup", name)
+	}
 }
