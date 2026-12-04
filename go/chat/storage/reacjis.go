@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -75,16 +74,6 @@ func NewReacjiInternalStorage() ReacjiInternalStorage {
 	}
 }
 
-func (r ReacjiInternalStorage) deepCopy() ReacjiInternalStorage {
-	return ReacjiInternalStorage{
-		FrequencyMap: maps.Clone(r.FrequencyMap),
-		MtimeMap:     maps.Clone(r.MtimeMap),
-		SkinTone:     r.SkinTone,
-	}
-}
-
-// reacjiMemCacheImpl stores and hands out copies, so no caller ever holds the
-// cached maps.
 type reacjiMemCacheImpl struct {
 	sync.RWMutex
 
@@ -104,14 +93,14 @@ func (i *reacjiMemCacheImpl) Get(uid gregor1.UID) (bool, ReacjiInternalStorage) 
 	if !uid.Eq(i.uid) {
 		return false, NewReacjiInternalStorage()
 	}
-	return true, i.data.deepCopy()
+	return true, i.data
 }
 
 func (i *reacjiMemCacheImpl) Put(uid gregor1.UID, data ReacjiInternalStorage) {
 	i.Lock()
 	defer i.Unlock()
 	i.uid = uid
-	i.data = data.deepCopy()
+	i.data = data
 }
 
 func (i *reacjiMemCacheImpl) clearMemCaches() {
@@ -133,9 +122,9 @@ func (i *reacjiMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
 
 var reacjiMemCache = newReacjiMemCacheImpl()
 
-// reacjiStoreLock serializes every ReacjiStore's read-modify-write of the
-// shared reacjiMemCache and disk entry. Callers make a new ReacjiStore per
-// call, so a per-store lock would not cover them.
+// reacjiStoreLock guards every ReacjiStore's use of reacjiMemCache, whose maps
+// are shared. Callers make a new ReacjiStore per call, so a lock on the store
+// would not cover them.
 var reacjiStoreLock sync.Mutex
 
 type reacjiPair struct {
@@ -254,16 +243,17 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 	shortCode = NormalizeShortCode(shortCode)
 	cache.FrequencyMap[shortCode]++
 	cache.MtimeMap[shortCode] = gregor1.ToTime(time.Now())
-	return s.putLocked(ctx, uid, cache)
-}
 
-// putLocked updates the memory cache even if the disk write fails.
-func (s *ReacjiStore) putLocked(ctx context.Context, uid gregor1.UID, cache ReacjiInternalStorage) error {
-	reacjiMemCache.Put(uid, cache)
-	return s.encryptedDB.Put(ctx, s.dbKey(uid), reacjiDiskEntry{
+	dbKey := s.dbKey(uid)
+	err := s.encryptedDB.Put(ctx, dbKey, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
 	})
+	if err != nil {
+		return err
+	}
+	reacjiMemCache.Put(uid, cache)
+	return nil
 }
 
 func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
@@ -278,7 +268,16 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 
 	cache := s.populateCacheLocked(ctx, uid)
 	cache.SkinTone = skinTone
-	return s.putLocked(ctx, uid, cache)
+	dbKey := s.dbKey(uid)
+	err := s.encryptedDB.Put(ctx, dbKey, reacjiDiskEntry{
+		Version: reacjiDiskVersion,
+		Data:    cache,
+	})
+	if err != nil {
+		return err
+	}
+	reacjiMemCache.Put(uid, cache)
+	return nil
 }
 
 func (s *ReacjiStore) GetInternalStore(ctx context.Context, uid gregor1.UID) ReacjiInternalStorage {
@@ -303,9 +302,6 @@ func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1
 	customMap := make(map[string]string)
 	customMapNoAnim := make(map[string]string)
 	cache := s.populateCacheLocked(ctx, uid)
-	// keep the pruning and defaults below in the memory cache; the next put
-	// writes them to disk
-	defer reacjiMemCache.Put(uid, cache)
 	// resolve custom emoji
 	for name := range cache.FrequencyMap {
 		if s.G().EmojiSource.IsStockEmoji(name) {

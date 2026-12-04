@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -39,12 +38,6 @@ func NewGiphyInternalStorage() GiphyInternalStorage {
 	}
 }
 
-func (g GiphyInternalStorage) deepCopy() GiphyInternalStorage {
-	return GiphyInternalStorage{Results: maps.Clone(g.Results)}
-}
-
-// giphyMemCacheImpl stores and hands out copies, so no caller ever holds the
-// cached map.
 type giphyMemCacheImpl struct {
 	sync.RWMutex
 
@@ -64,14 +57,14 @@ func (i *giphyMemCacheImpl) Get(uid gregor1.UID) (bool, GiphyInternalStorage) {
 	if !uid.Eq(i.uid) {
 		return false, NewGiphyInternalStorage()
 	}
-	return true, i.data.deepCopy()
+	return true, i.data
 }
 
 func (i *giphyMemCacheImpl) Put(uid gregor1.UID, data GiphyInternalStorage) {
 	i.Lock()
 	defer i.Unlock()
 	i.uid = uid
-	i.data = data.deepCopy()
+	i.data = data
 }
 
 func (i *giphyMemCacheImpl) clearMemCaches() {
@@ -93,9 +86,9 @@ func (i *giphyMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
 
 var giphyMemCache = newGiphyMemCacheImpl()
 
-// giphyStoreLock serializes every GiphyStore's read-modify-write of the shared
-// giphyMemCache and disk entry. Callers make a new GiphyStore per call, so a
-// per-store lock would not cover them.
+// giphyStoreLock guards every GiphyStore's use of giphyMemCache, whose map is
+// shared. Callers make a new GiphyStore per call, so a lock on the store would
+// not cover them.
 var giphyStoreLock sync.Mutex
 
 type giphyDiskEntry struct {
@@ -187,12 +180,16 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 	resultItem.Mtime = gregor1.ToTime(time.Now())
 	cache.Results[giphy.TargetUrl] = resultItem
 
-	// the memory cache takes the update even if the disk write fails
-	giphyMemCache.Put(uid, cache)
-	return s.encryptedDB.Put(ctx, s.dbKey(uid), giphyDiskEntry{
+	dbKey := s.dbKey(uid)
+	err := s.encryptedDB.Put(ctx, dbKey, giphyDiskEntry{
 		Version: giphyDiskVersion,
 		Data:    cache,
 	})
+	if err != nil {
+		return err
+	}
+	giphyMemCache.Put(uid, cache)
+	return nil
 }
 
 type giphyFrequencyResultWithScore struct {

@@ -14,7 +14,7 @@ import (
 
 // Callers make a fresh GiphyStore per call while the data lives in the
 // package-level giphyMemCache, so stores used from different goroutines must
-// not share the cached map.
+// share one lock.
 func TestGiphyStoreConcurrentStores(t *testing.T) {
 	tc := setupCommonTest(t, "giphyConcurrent")
 	defer tc.Cleanup()
