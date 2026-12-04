@@ -95,8 +95,9 @@ type DevConvEmojiSource struct {
 
 	aliasLookupLock sync.Mutex
 	aliasLookup     map[string]chat1.Emoji
+	aliasLookupUID  gregor1.UID
 	ri              func() chat1.RemoteInterface
-	encryptedDB     *encrypteddb.EncryptedDB
+	encryptedDB     func(uid gregor1.UID) *encrypteddb.EncryptedDB
 
 	// testing
 	tempDir                  string
@@ -107,17 +108,13 @@ type DevConvEmojiSource struct {
 var _ types.EmojiSource = (*DevConvEmojiSource)(nil)
 
 func NewDevConvEmojiSource(g *globals.Context, ri func() chat1.RemoteInterface) *DevConvEmojiSource {
-	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return storage.GetSecretBoxKey(ctx, g.ExternalG())
-	}
-	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
-		return g.LocalChatDb
-	}
 	return &DevConvEmojiSource{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "DevConvEmojiSource", false),
 		ri:           ri,
-		encryptedDB:  encrypteddb.New(g.ExternalG(), dbFn, keyFn),
+		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
+			return storage.NewLocalChatDBWithUID(g.ExternalG(), uid)
+		},
 	}
 }
 
@@ -143,7 +140,7 @@ func (s *DevConvEmojiSource) dbKey(uid gregor1.UID) libkb.DbKey {
 func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID) (res map[string]chat1.Emoji, err error) {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	if s.aliasLookup != nil {
+	if s.aliasLookup != nil && uid.Eq(s.aliasLookupUID) {
 		res = make(map[string]chat1.Emoji, len(s.aliasLookup))
 		maps.Copy(res, s.aliasLookup)
 		return res, nil
@@ -151,7 +148,7 @@ func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID
 	res = make(map[string]chat1.Emoji)
 	s.Debug(ctx, "getAliasLookup: missed alias lookup, reading from disk")
 	// Rebuilt by the next full emoji fetch when the stored lookup is unusable.
-	found, err := s.encryptedDB.GetOrDropUnusable(ctx, s.dbKey(uid), &res)
+	found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, s.dbKey(uid), &res)
 	if err != nil {
 		return nil, err
 	}
@@ -161,18 +158,36 @@ func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID
 	return res, nil
 }
 
+func (s *DevConvEmojiSource) clearAliasLookup() {
+	s.aliasLookupLock.Lock()
+	defer s.aliasLookupLock.Unlock()
+	s.aliasLookup = nil
+	s.aliasLookupUID = nil
+}
+
+func (s *DevConvEmojiSource) OnLogout(mctx libkb.MetaContext) error {
+	s.clearAliasLookup()
+	return nil
+}
+
+func (s *DevConvEmojiSource) OnDbNuke(mctx libkb.MetaContext) error {
+	s.clearAliasLookup()
+	return nil
+}
+
 func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID,
 	aliasLookup map[string]chat1.Emoji, opts chat1.EmojiFetchOpts,
 ) error {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
 	// set this if it is blank, or a full fetch
-	if !opts.OnlyInTeam || s.aliasLookup == nil {
+	if !opts.OnlyInTeam || s.aliasLookup == nil || !uid.Eq(s.aliasLookupUID) {
 		s.aliasLookup = aliasLookup
+		s.aliasLookupUID = uid
 	}
 	// only commit to disk if this is a full lookup
 	if !opts.OnlyInTeam {
-		return s.encryptedDB.Put(ctx, s.dbKey(uid), s.aliasLookup)
+		return s.encryptedDB(uid).Put(ctx, s.dbKey(uid), s.aliasLookup)
 	}
 	return nil
 }
