@@ -580,7 +580,7 @@ type LiveLocationTracker interface {
 	GetCoordinates(ctx context.Context, key LiveLocationKey) []chat1.Coordinate
 	GetEndTime(ctx context.Context, key LiveLocationKey) *time.Time
 	ActivelyTracking(ctx context.Context) bool
-	StopAllTracking(ctx context.Context)
+	StopAllTracking(ctx context.Context, uid gregor1.UID) error
 }
 
 type BotCommandManager interface {

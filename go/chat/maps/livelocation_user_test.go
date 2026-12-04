@@ -107,7 +107,6 @@ func trackerRuns(t *testing.T, tc libkb.TestContext, g *globals.Context) func(ui
 	var runs []*LiveLocationTracker
 	t.Cleanup(func() {
 		for _, l := range runs {
-			l.StopAllTracking(ctx)
 			<-l.Stop(ctx)
 		}
 	})
@@ -196,4 +195,32 @@ func TestLiveLocationUnreadableSavedTrackersAreDropped(t *testing.T) {
 	_, found, err := tc.G.LocalChatDb.GetRaw(l.storage.dbKey(alice))
 	require.NoError(t, err)
 	require.False(t, found, "the unreadable trackers were left on disk")
+}
+
+// Stopping every share is for good: the stopped shares don't come back at the
+// next Start, even when the stop came before this process started the
+// tracker, or with a context that is cancelled by the time it saves.
+func TestLiveLocationStopAllTrackingIsDurable(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationStopAllTrackingIsDurable", 0)
+	g := newLiveLocationTestGlobals(tc, &fakeWatchChatUI{})
+	run := trackerRuns(t, tc, g)
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+
+	// a stop before this process's Start
+	l := run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	<-l.Stop(ctx)
+	require.NoError(t, NewLiveLocationTracker(g).StopAllTracking(ctx, alice))
+	require.False(t, run(alice).ActivelyTracking(ctx), "a stop before Start left the saved trackers")
+
+	// a stop with a cancelled context
+	l = run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.NoError(t, l.StopAllTracking(cancelled, alice))
+	<-l.Stop(ctx)
+	require.False(t, run(alice).ActivelyTracking(ctx), "a stop with a cancelled context left the saved trackers")
 }

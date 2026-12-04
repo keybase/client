@@ -63,7 +63,9 @@ func (h *Location) Execute(ctx context.Context, uid gregor1.UID, convID chat1.Co
 	}
 	toks := strings.Split(text, " ")
 	if h.isStop(toks) {
-		h.G().LiveLocationTracker.StopAllTracking(ctx)
+		if err := h.G().LiveLocationTracker.StopAllTracking(ctx, uid); err != nil {
+			return err
+		}
 		err := h.getChatUI().ChatCommandStatus(ctx, convID, "All location tracking stopped",
 			chat1.UICommandStatusDisplayTyp_STATUS, nil)
 		if err != nil {

@@ -614,17 +614,22 @@ func (l *LiveLocationTracker) GetEndTime(ctx context.Context, key types.LiveLoca
 	return nil
 }
 
-func (l *LiveLocationTracker) StopAllTracking(ctx context.Context) {
-	defer l.Trace(ctx, nil, "StopAllTracking")()
+// StopAllTracking ends every share of uid's and deletes uid's saved trackers,
+// so the next Start doesn't resume them. uid need not be the running user:
+// the saved trackers are deleted even before this process's Start.
+func (l *LiveLocationTracker) StopAllTracking(ctx context.Context, uid gregor1.UID) (err error) {
+	defer l.Trace(ctx, &err, "StopAllTracking")()
 	l.Lock()
 	defer l.Unlock()
-	for _, t := range l.trackers {
-		t.Stop()
+	if l.startedLocked() && uid.Eq(l.uid) {
+		for _, t := range l.trackers {
+			t.Stop()
+		}
+		// forget them now rather than when their goroutines exit, so a Start
+		// before then can't keep them running
+		l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	}
-	// forget them now rather than when their goroutines exit, so a Start
-	// before then can't keep them running
-	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
-	l.saveLocked(ctx)
+	return l.storage.Clear(uid)
 }
 
 func (l *LiveLocationTracker) SetClock(clock clockwork.Clock) {

@@ -52,7 +52,7 @@ func newLiveLocationBugsTestTracker(t *testing.T, tc libkb.TestContext, chatUI l
 	l := NewLiveLocationTracker(newLiveLocationTestGlobals(tc, chatUI))
 	l.Start(context.Background(), watchBugsTestUID)
 	t.Cleanup(func() {
-		l.StopAllTracking(context.Background())
+		_ = l.StopAllTracking(context.Background(), watchBugsTestUID)
 		select {
 		case <-l.Stop(context.Background()):
 		case <-time.After(10 * time.Second):

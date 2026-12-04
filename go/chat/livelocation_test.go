@@ -434,7 +434,7 @@ func TestChatSrvLiveLocationStopTracking(t *testing.T) {
 	updateCoords(t, livelocation, coords, nil, coordsCh)
 	checkCoords(t, unfurler, coords, timeout)
 
-	livelocation.StopAllTracking(context.TODO())
+	require.NoError(t, livelocation.StopAllTracking(context.TODO(), users[0].User.GetUID().ToBytes()))
 	checkCoords(t, unfurler, coords, timeout)
 
 	livelocation.Start(context.TODO(), users[0].User.GetUID().ToBytes())

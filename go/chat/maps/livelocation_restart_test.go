@@ -202,7 +202,7 @@ func TestLiveLocationStopAllTrackingForgetsTrackers(t *testing.T) {
 	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
 
-	l.StopAllTracking(ctx)
+	require.NoError(t, l.StopAllTracking(ctx, watchBugsTestUID))
 	require.False(t, l.ActivelyTracking(ctx), "a stopped share is still reported as tracking")
 	l.Start(ctx, watchBugsTestUID)
 	require.False(t, l.ActivelyTracking(ctx), "a repeated Start brought back a stopped share")

@@ -399,7 +399,9 @@ func (t *testingLiveLocationTracker) ActivelyTracking(ctx context.Context) bool 
 	return false
 }
 
-func (t *testingLiveLocationTracker) StopAllTracking(ctx context.Context) {}
+func (t *testingLiveLocationTracker) StopAllTracking(ctx context.Context, uid gregor1.UID) error {
+	return nil
+}
 
 func TestLiveMapScraper(t *testing.T) {
 	tc := libkb.SetupTest(t, "liveMapScraper", 1)

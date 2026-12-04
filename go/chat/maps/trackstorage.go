@@ -80,6 +80,11 @@ func (t *trackStorage) ClearAllExcept(keep gregor1.UID) error {
 	return errors.Join(errs...)
 }
 
+// Clear deletes uid's saved trackers. It needs no key and no context.
+func (t *trackStorage) Clear(uid gregor1.UID) error {
+	return t.G().LocalChatDb.Delete(t.dbKey(uid))
+}
+
 func (t *trackStorage) Save(ctx context.Context, uid gregor1.UID, trackers []*locationTrack) error {
 	var dat []diskLocationTrack
 	for _, t := range trackers {
