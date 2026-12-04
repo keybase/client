@@ -173,11 +173,20 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen == c.gen && utils.IsActiveUser(db.G(), uid) {
-		c.uid = uid
-		c.data = data.deepCopy()
+	if gen == c.gen {
+		c.cacheLocked(db, uid, data)
 	}
 	return data, gen, nil
+}
+
+// cacheLocked keeps a copy of data in memory, if uid is the active user.
+// Callers hold mu.
+func (c *userMemCache[T]) cacheLocked(db *encrypteddb.EncryptedDB, uid gregor1.UID, data T) {
+	if !utils.IsActiveUser(db.G(), uid) {
+		return
+	}
+	c.uid = uid
+	c.data = data.deepCopy()
 }
 
 // writeLocked stores data for uid under key in db and, if uid is the active
@@ -205,10 +214,7 @@ func (c *userMemCache[T]) writeLocked(ctx context.Context, db *encrypteddb.Encry
 	if err := db.PutRaw(key, dat); err != nil {
 		return err
 	}
-	if utils.IsActiveUser(db.G(), uid) {
-		c.uid = uid
-		c.data = data.deepCopy()
-	}
+	c.cacheLocked(db, uid, data)
 	return nil
 }
 
