@@ -4083,8 +4083,10 @@ func (h *Server) TrackGiphySelect(ctx context.Context, arg chat1.TrackGiphySelec
 		h.Debug(ctx, "TrackGiphySelect: not logged in: %s", err)
 		return chat1.TrackGiphySelectRes{}, nil
 	}
-	err = storage.NewGiphyStore(h.G()).Put(ctx, uid, arg.Result)
-	return chat1.TrackGiphySelectRes{}, err
+	if err := storage.NewGiphyStore(h.G()).Put(ctx, uid, arg.Result); err != nil {
+		h.Debug(ctx, "TrackGiphySelect: failed to track giphy select: %s", err)
+	}
+	return chat1.TrackGiphySelectRes{}, nil
 }
 
 func (h *Server) ArchiveChat(ctx context.Context, arg chat1.ArchiveChatJobRequest) (res chat1.ArchiveChatRes, err error) {
