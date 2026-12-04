@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/keybase/client/go/libkb"
-	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,7 +51,7 @@ func TestLiveLocationStartAgainOtherUser(t *testing.T) {
 	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
 	first := l.currentWorkCtx()
 
-	l.Start(ctx, gregor1.UID([]byte{0, 2}))
+	l.Start(ctx, liveLocationTestOtherUID)
 	require.Error(t, first.Err(), "the previous user's run kept going")
 	require.Eventually(t, func() bool { return !l.ActivelyTracking(ctx) }, 5*time.Second, time.Millisecond,
 		"the previous user's tracker kept running")

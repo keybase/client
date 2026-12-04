@@ -8,30 +8,37 @@ import (
 )
 
 // TestDevices switches the active device between users without a server
-// signup. Each user keeps one device encryption key, so data a user wrote
-// stays readable when the test switches back to them.
+// signup. Each user keeps one set of device keys, so data a user wrote stays
+// readable when the test switches back to them.
 type TestDevices struct {
-	keys map[string]libkb.NaclDHKeyPair
+	keys map[string]testDeviceKeys
+}
+
+type testDeviceKeys struct {
+	sig libkb.NaclSigningKeyPair
+	enc libkb.NaclDHKeyPair
 }
 
 // SwitchTo makes username's device the active one and returns its uid.
 func (d *TestDevices) SwitchTo(tc libkb.TestContext, username string) keybase1.UID {
 	if d.keys == nil {
-		d.keys = make(map[string]libkb.NaclDHKeyPair)
+		d.keys = make(map[string]testDeviceKeys)
 	}
-	key, ok := d.keys[username]
+	keys, ok := d.keys[username]
 	if !ok {
 		var err error
-		key, err = libkb.GenerateNaclDHKeyPair()
+		keys.sig, err = libkb.GenerateNaclSigningKeyPair()
 		require.NoError(tc.T, err)
-		d.keys[username] = key
+		keys.enc, err = libkb.GenerateNaclDHKeyPair()
+		require.NoError(tc.T, err)
+		d.keys[username] = keys
 	}
 	require.NoError(tc.T, tc.G.ActiveDevice.Clear())
 	uid := libkb.UsernameToUID(username)
 	deviceID, err := libkb.NewDeviceID()
 	require.NoError(tc.T, err)
 	require.NoError(tc.T, tc.G.ActiveDevice.Set(libkb.NewMetaContextForTest(tc),
-		keybase1.UserVersion{Uid: uid, EldestSeqno: 1}, deviceID, nil, key, username+"-mac", 0,
+		keybase1.UserVersion{Uid: uid, EldestSeqno: 1}, deviceID, keys.sig, keys.enc, username+"-mac", 0,
 		libkb.KeychainModeNone))
 	return uid
 }

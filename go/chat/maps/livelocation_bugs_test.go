@@ -32,23 +32,21 @@ var (
 	watchBugsTestUID    = gregor1.UID([]byte{0, 1})
 )
 
-// newLiveLocationBugsTestTracker wires a LiveLocationTracker to a fake
-// UIRouter/chat UI and a mock chat helper (whose GetMessage always returns
-// an invalid message, so any unfurl attempt fails fast without a real chat
-// server) and registers cleanup that stops every tracker started against it.
-// It also owns tc's teardown: t.Cleanup runs last-registered-first, so
-// registering tc.Cleanup before the tracker-stop cleanup tears the test
-// context down only after every tracker has exited, instead of under them.
-// Start must be called so goTrackerLocked will actually launch trackers
-// (it no-ops when !l.started).
 // newLiveLocationTestGlobals sets up what a tracker needs to run without a
-// server: a mock chat helper and chatUI.
+// server: a mock chat helper (whose GetMessage always returns an invalid
+// message, so any unfurl attempt fails fast) and chatUI.
 func newLiveLocationTestGlobals(tc libkb.TestContext, chatUI libkb.ChatUI) *globals.Context {
 	tc.G.ChatHelper = kbtest.NewMockChatHelper()
 	tc.G.SetUIRouter(kbtest.NewMockUIRouter(chatUI))
 	return globals.NewContext(tc.G, &globals.ChatContext{CtxFactory: nilCtxFactory{}})
 }
 
+// newLiveLocationBugsTestTracker starts a LiveLocationTracker for
+// watchBugsTestUID on newLiveLocationTestGlobals and registers cleanup that
+// stops every tracker started against it. It also owns tc's teardown:
+// t.Cleanup runs last-registered-first, so registering tc.Cleanup before the
+// tracker-stop cleanup tears the test context down only after every tracker
+// has exited, instead of under them.
 func newLiveLocationBugsTestTracker(t *testing.T, tc libkb.TestContext, chatUI libkb.ChatUI) *LiveLocationTracker {
 	t.Cleanup(tc.Cleanup)
 	l := NewLiveLocationTracker(newLiveLocationTestGlobals(tc, chatUI))
