@@ -1,0 +1,60 @@
+go/chat/ephemeral_purger.go
+  s_31df6e9116ffc3::t_0950b2d8baf498 163
+go/chat/globals/context.go
+  s_31df6e9116ffc3::t_ba0ac687cc0fb5 294
+  s_31df6e9116ffc3::t_2b4873e84ef243 263-264
+  s_31df6e9116ffc3::t_4605bbd2379b7b 261
+  s_31df6e9116ffc3::t_c9c4c328ad0807 262,266
+go/libkb/net_context.go
+  s_31df6e9116ffc3::t_ceb03343d431b0 80-83
+  s_31df6e9116ffc3::t_f0ce3de7b458e8 85,89
+  s_31df6e9116ffc3::t_9b095e4b8c3fb0 74-79,84
+go/chat/push.go
+  s_31df6e9116ffc3::t_29cb7b7051fa44 102
+  s_31df6e9116ffc3::t_875cf2531bebb6 282-288
+  s_31df6e9116ffc3::t_fe00b6a6c01b36 93
+go/chat/localizer.go
+  s_31df6e9116ffc3::t_269ace6dda1263 511
+  s_31df6e9116ffc3::t_0df7d995b50fdb 319
+  s_31df6e9116ffc3::t_2d7fe00be7c5fa 352-353
+  s_31df6e9116ffc3::t_97d76162642919 355-362
+  s_31df6e9116ffc3::t_995a0e26b046ce 282,288-289
+  s_31df6e9116ffc3::t_75ba17abd6c862 520-528
+go/chat/unfurl/unfurler.go
+  s_31df6e9116ffc3::t_c00b58cc26ee08 556-557
+  s_31df6e9116ffc3::t_95eee158860403 694
+  s_31df6e9116ffc3::t_e18fce49f5a951 547-548,555
+go/chat/logout_stop_test.go
+  s_31df6e9116ffc3::t_6dc9e804afbcf0 174-178
+  s_31df6e9116ffc3::t_f7c7358203d7ab 125,131,133,135-173,179
+  s_31df6e9116ffc3::t_33ba1e75786762 122-124
+  s_31df6e9116ffc3::t_d6b8997e4218cc 126-130
+  s_31df6e9116ffc3::t_b69c1b0baf9190 132
+  s_31df6e9116ffc3::t_aa8c99184e809d 134
+  s_31df6e9116ffc3::t_592e7a9ffc4b20 180
+  s_31df6e9116ffc3::t_13181757daebd7 6,17,116-121
+go/chat/attachments/uploader.go
+  s_31df6e9116ffc3::t_bf07e94679d6d1 475,477,479-481,484
+  s_31df6e9116ffc3::t_c91f6bc23c5f69 473-474,486
+  s_31df6e9116ffc3::t_c42ca112836366 380
+  s_31df6e9116ffc3::t_97fbd44b95be2f 606,671
+  s_31df6e9116ffc3::t_c82dd3ddd9e8f8 640
+  s_31df6e9116ffc3::t_7e5b2d7bfa4e4c 695,699,701,703
+  s_31df6e9116ffc3::t_5629a8bd5736f9 575
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "692546fdc8f6a9e4ffa0ea0e4525cfbc60690253",
+  "prompts": {},
+  "sessions": {
+    "s_31df6e9116ffc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bc02c02a-2e48-427c-a138-2dc3b99b9698",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
