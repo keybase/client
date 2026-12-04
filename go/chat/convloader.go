@@ -197,7 +197,10 @@ func (b *BackgroundConvLoader) monitorAppState() {
 			}
 		}
 		if b.appStateCh != nil {
-			b.appStateCh <- struct{}{}
+			select {
+			case b.appStateCh <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
@@ -214,6 +217,7 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 	if b.started {
 		close(b.stopCh)
 		b.stopCh = make(chan struct{})
+		b.cancelActiveLoadsLocked()
 	}
 	b.newQueue()
 	b.started = true
@@ -286,16 +290,16 @@ func (b *BackgroundConvLoader) Suspend(ctx context.Context) (canceled bool) {
 	defer b.Trace(ctx, nil, "Suspend")()
 	b.Lock()
 	defer b.Unlock()
-	if !b.started {
-		return false
-	}
+	// counted while stopped too, so the next Start begins suspended
 	if b.suspendCount == 0 {
-		b.Debug(ctx, "Suspend: sending on suspendCh")
 		b.resumeCh = make(chan struct{})
-		select {
-		case b.suspendCh <- b.resumeCh:
-		default:
-			b.Debug(ctx, "Suspend: failed to suspend loop")
+		if b.started {
+			b.Debug(ctx, "Suspend: sending on suspendCh")
+			select {
+			case b.suspendCh <- b.resumeCh:
+			default:
+				b.Debug(ctx, "Suspend: failed to suspend loop")
+			}
 		}
 	}
 	b.suspendCount++
@@ -321,12 +325,6 @@ func (b *BackgroundConvLoader) isSuspended() bool {
 	b.Lock()
 	defer b.Unlock()
 	return b.suspendCount > 0
-}
-
-func (b *BackgroundConvLoader) isRunning() bool {
-	b.Lock()
-	defer b.Unlock()
-	return b.started
 }
 
 func (b *BackgroundConvLoader) enqueue(ctx context.Context, queue *jobQueue, task clTask) error {
@@ -356,14 +354,22 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue
 		case <-stopCh:
 			return false
 		}
-		b.clock.Sleep(libkb.RandomJitter(b.resumeWait))
+		select {
+		case <-b.clock.After(libkb.RandomJitter(b.resumeWait)):
+		case <-stopCh:
+			return false
+		}
 		b.Debug(bgctx, "waitForResume: resuming loop")
 		return true
 	}
 	// On mobile fresh start, apply the foreground wait
 	if b.G().IsMobileAppType() {
 		b.Debug(bgctx, "loop: delaying startup since on mobile")
-		b.clock.Sleep(libkb.RandomJitter(b.resumeWait))
+		select {
+		case <-b.clock.After(libkb.RandomJitter(b.resumeWait)):
+		case <-stopCh:
+			return nil
+		}
 	}
 
 	// Main loop
@@ -440,7 +446,7 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, stopCh chan struct{}, q
 				}
 			default:
 				b.Debug(bgctx, "loadLoop: running task: %s", task.job)
-				nextTask := b.load(bgctx, *task, uid)
+				nextTask := b.load(bgctx, *task, uid, stopCh)
 				if nextTask != nil {
 					if err := b.enqueue(bgctx, queue, *nextTask); err != nil {
 						b.Debug(bgctx, "enqueue error %s", err)
@@ -495,10 +501,19 @@ func (b *BackgroundConvLoader) IsBackgroundActive() bool {
 	return len(b.activeLoads) > 0
 }
 
-func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid gregor1.UID) *clTask {
+// load runs task for uid, unless stopCh, its run's stop channel, is closed.
+func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid gregor1.UID,
+	stopCh chan struct{},
+) *clTask {
 	defer b.Trace(ictx, nil, "load: %s", task.job)()
 	defer b.PerfTrace(ictx, nil, "load: %s", task.job)()
 	b.Lock()
+	// a Stop or Start since the load loop took task has cancelled the active
+	// loads; this one must not start after that
+	if isClosed(stopCh) {
+		b.Unlock()
+		return nil
+	}
 	var al activeLoad
 	al.Ctx, al.CancelFn = context.WithCancel(
 		globals.ChatCtx(utils.MakeConvLoaderContext(ictx), b.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil,

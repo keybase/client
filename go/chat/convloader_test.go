@@ -134,7 +134,7 @@ func TestConvLoaderAppState(t *testing.T) {
 	defer world.Cleanup()
 
 	clock := clockwork.NewFakeClock()
-	appStateCh := make(chan struct{})
+	appStateCh := make(chan struct{}, 10)
 	tc.ChatG.ConvLoader.(*BackgroundConvLoader).loadWait = 0
 	tc.ChatG.ConvLoader.(*BackgroundConvLoader).clock = clock
 	tc.ChatG.ConvLoader.(*BackgroundConvLoader).appStateCh = appStateCh

@@ -47,6 +47,12 @@ func countedJob(loads *atomic.Int32) types.ConvLoaderJob {
 	}
 }
 
+func (b *BackgroundConvLoader) isRunning() bool {
+	b.Lock()
+	defer b.Unlock()
+	return b.started
+}
+
 func stopConvLoader(t *testing.T, loader *BackgroundConvLoader) {
 	select {
 	case <-loader.Stop(context.TODO()):
@@ -122,4 +128,55 @@ func TestConvLoaderSuspendsOnBackgroundAfterRestart(t *testing.T) {
 	}
 	require.True(t, loader.isSuspended())
 	stopConvLoader(t, loader)
+}
+
+// A background while stopped still holds the next run until the foreground.
+func TestConvLoaderSuspendWhileStopped(t *testing.T) {
+	loader, _ := newConvLoaderRestartTest(t, "convLoaderSuspendWhileStopped")
+	ctx := context.TODO()
+
+	loader.Suspend(ctx)
+	loader.Start(ctx, convLoaderTestAlice)
+	require.True(t, loader.isSuspended(), "the suspend was lost")
+	require.True(t, loader.Resume(ctx))
+	require.False(t, loader.isSuspended())
+	stopConvLoader(t, loader)
+}
+
+// A load still running for the previous user is cancelled when the next
+// user's run starts.
+func TestConvLoaderRestartCancelsActiveLoad(t *testing.T) {
+	loader, clock := newConvLoaderRestartTest(t, "convLoaderRestartCancelsLoad")
+	ctx := context.TODO()
+	loading := make(chan struct{})
+	cancelled := make(chan struct{})
+	job := countedJob(new(atomic.Int32))
+	job.PostLoadHook = func(ctx context.Context, _ chat1.ThreadView, _ types.ConvLoaderJob) {
+		close(loading)
+		<-ctx.Done()
+		close(cancelled)
+	}
+
+	loader.Start(ctx, convLoaderTestAlice)
+	require.NoError(t, loader.Queue(ctx, job))
+	clock.BlockUntil(1)
+	clock.Advance(time.Hour)
+	<-loading
+	loader.Start(ctx, convLoaderTestBob)
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the previous user's load kept running")
+	}
+	stopConvLoader(t, loader)
+}
+
+// A load the load loop took just before its run stopped does not start.
+func TestConvLoaderStoppedRunStartsNoLoad(t *testing.T) {
+	loader, _ := newConvLoaderRestartTest(t, "convLoaderStoppedRunStartsNoLoad")
+	var loads atomic.Int32
+	stopCh := make(chan struct{})
+	close(stopCh)
+	require.Nil(t, loader.load(context.TODO(), clTask{job: countedJob(&loads)}, convLoaderTestAlice, stopCh))
+	require.Zero(t, loads.Load())
 }
