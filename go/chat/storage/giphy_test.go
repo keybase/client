@@ -5,31 +5,32 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/keybase/client/go/encrypteddb"
+	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/stretchr/testify/require"
 )
 
+func setupGiphyTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey, gregor1.UID) {
+	tc := setupCommonTest(t, name)
+	giphyMemCache.clearMemCaches()
+	t.Cleanup(giphyMemCache.clearMemCaches)
+	return tc, &testKey{key: [32]byte{1}}, gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
+}
+
+func newTestGiphyStore(tc kbtest.ChatTestContext, k *testKey) *GiphyStore {
+	s := NewGiphyStore(tc.Context())
+	s.encryptedDB = newTestEncryptedDB(tc.G, k.fn)
+	return s
+}
+
 // Callers make a fresh GiphyStore per call while the data lives in the
 // package-level giphyMemCache, so stores used from different goroutines must
 // not share the cached map.
 func TestGiphyStoreConcurrentStores(t *testing.T) {
-	tc := setupCommonTest(t, "giphyConcurrent")
+	tc, k, uid := setupGiphyTest(t, "giphyConcurrent")
 	defer tc.Cleanup()
-	giphyMemCache.clearMemCaches()
-	defer giphyMemCache.clearMemCaches()
-
-	var key [32]byte
-	key[0] = 1
-	newStore := func() *GiphyStore {
-		s := NewGiphyStore(tc.Context())
-		s.encryptedDB = encrypteddb.New(tc.G,
-			func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb }, fixedKeyFn(&key))
-		return s
-	}
-	uid := gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
 	ctx := context.TODO()
 	giphy := chat1.GiphySearchResult{TargetUrl: "url1"}
 
@@ -41,16 +42,62 @@ func TestGiphyStoreConcurrentStores(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range iters {
-				if err := newStore().Put(ctx, uid, giphy); err != nil {
+				if err := newTestGiphyStore(tc, k).Put(ctx, uid, giphy); err != nil {
 					t.Error(err)
 					return
 				}
-				newStore().GiphyResults(ctx, uid, 5)
+				newTestGiphyStore(tc, k).GiphyResults(ctx, uid, 5)
 			}
 		}()
 	}
 	wg.Wait()
 
-	data := newStore().populateCacheLocked(ctx, uid)
-	require.Equal(t, workers*iters, data.Results[giphy.TargetUrl].Count)
+	var entry giphyDiskEntry
+	found, err := newTestEncryptedDB(tc.G, k.fn).Get(ctx, newTestGiphyStore(tc, k).dbKey(uid), &entry)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, workers*iters, entry.Data.Results[giphy.TargetUrl].Count)
+}
+
+// A logout or DB nuke that lands while a put waits on the device key must not
+// have the cleared data written back to memory or disk.
+func TestGiphyStoreNukeDuringPut(t *testing.T) {
+	tc, k, uid := setupGiphyTest(t, "giphyNukeDuringPut")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestGiphyStore(tc, k)
+
+	require.NoError(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url1"}))
+	k.onFetch = func() {
+		_, err := tc.G.LocalChatDb.Nuke()
+		require.NoError(t, err)
+		require.NoError(t, giphyMemCache.OnDbNuke(libkb.NewMetaContextForTest(tc.TestContext)))
+	}
+	require.NoError(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url2"}))
+
+	_, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(uid))
+	require.NoError(t, err)
+	require.False(t, found, "the nuked entry was written back to disk")
+	require.Empty(t, store.GiphyResults(ctx, uid, 5))
+}
+
+// An entry that cannot be read (here: a different device key) must not be
+// replaced by a near-empty map, nor cached as empty.
+func TestGiphyStoreReadErrorKeepsHistory(t *testing.T) {
+	tc, k, uid := setupGiphyTest(t, "giphyReadError")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestGiphyStore(tc, k)
+
+	giphy1 := chat1.GiphySearchResult{TargetUrl: "url1"}
+	require.NoError(t, store.Put(ctx, uid, giphy1))
+	giphyMemCache.clearMemCaches()
+
+	good := k.key
+	k.key = [32]byte{2}
+	require.Error(t, store.Put(ctx, uid, chat1.GiphySearchResult{TargetUrl: "url2"}))
+	require.Empty(t, store.GiphyResults(ctx, uid, 5))
+
+	k.key = good
+	require.Equal(t, []chat1.GiphySearchResult{giphy1}, store.GiphyResults(ctx, uid, 5))
 }

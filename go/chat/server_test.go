@@ -7323,10 +7323,8 @@ func TestReacjiStore(t *testing.T) {
 			require.Equal(t, expectedData.SkinTone, data.SkinTone)
 		}
 
+		// UserReacjis fills in defaults for its result only, never in the store
 		expectedData := storage.NewReacjiInternalStorage()
-		for _, el := range storage.DefaultTopReacjis {
-			expectedData.FrequencyMap[el.Name] = 0
-		}
 		conv := mustCreateConversationForTest(t, ctc, user, chat1.TopicType_CHAT, mt)
 		// if the user has no history we return the default list
 		userReacjis := tc.G.ChatHelper.UserReacjis(ctx, uid)
@@ -7356,9 +7354,7 @@ func TestReacjiStore(t *testing.T) {
 			t.Logf("DEBUG: info: %+v", info.UserReacjis)
 			expected.TopReacjis = append([]keybase1.UserReacji{reaction}, expected.TopReacjis...)
 			if i < 5 {
-				// remove defaults as user values are added
-				top := storage.DefaultTopReacjis[len(storage.DefaultTopReacjis)-i-1]
-				delete(expectedData.FrequencyMap, top.Name)
+				// defaults fill the result until there are enough user values
 				expected.TopReacjis = append(expected.TopReacjis,
 					storage.DefaultTopReacjis...)[:len(storage.DefaultTopReacjis)]
 			}

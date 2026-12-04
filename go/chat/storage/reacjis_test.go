@@ -2,35 +2,55 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
 	"github.com/keybase/client/go/chat/types"
-	"github.com/keybase/client/go/encrypteddb"
+	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
+	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
+	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/stretchr/testify/require"
 )
+
+// testKey is the secretbox key edge for stores in tests with no server-signed-up
+// user. onFetch, if set, runs once at the next key fetch: that is where a real
+// store waits on the device key while a logout or DB nuke can run.
+type testKey struct {
+	key     [32]byte
+	onFetch func()
+}
+
+func (k *testKey) fn(context.Context) ([32]byte, error) {
+	if f := k.onFetch; f != nil {
+		k.onFetch = nil
+		f()
+	}
+	return k.key, nil
+}
+
+func setupReacjiTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey, gregor1.UID) {
+	tc := setupCommonTest(t, name)
+	tc.ChatG.EmojiSource = types.DummyEmojiSource{}
+	reacjiMemCache.clearMemCaches()
+	t.Cleanup(reacjiMemCache.clearMemCaches)
+	return tc, &testKey{key: [32]byte{1}}, gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
+}
+
+func newTestReacjiStore(tc kbtest.ChatTestContext, k *testKey) *ReacjiStore {
+	s := NewReacjiStore(tc.Context())
+	s.encryptedDB = newTestEncryptedDB(tc.G, k.fn)
+	return s
+}
 
 // Callers make a fresh ReacjiStore per call while the data lives in the
 // package-level reacjiMemCache, so stores used from different goroutines must
 // not share (or hand out) the cached maps.
 func TestReacjiStoreConcurrentStores(t *testing.T) {
-	tc := setupCommonTest(t, "reacjiConcurrent")
+	tc, k, uid := setupReacjiTest(t, "reacjiConcurrent")
 	defer tc.Cleanup()
-	tc.ChatG.EmojiSource = types.DummyEmojiSource{}
-	reacjiMemCache.clearMemCaches()
-	defer reacjiMemCache.clearMemCaches()
-
-	var key [32]byte
-	key[0] = 1
-	newStore := func() *ReacjiStore {
-		s := NewReacjiStore(tc.Context())
-		s.encryptedDB = encrypteddb.New(tc.G,
-			func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb }, fixedKeyFn(&key))
-		return s
-	}
-	uid := gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
 	ctx := context.TODO()
 
 	const workers = 8
@@ -41,12 +61,12 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range iters {
-				if err := newStore().PutReacji(ctx, uid, ":tada:"); err != nil {
+				if err := newTestReacjiStore(tc, k).PutReacji(ctx, uid, ":tada:"); err != nil {
 					t.Error(err)
 					return
 				}
-				newStore().UserReacjis(ctx, uid)
-				data := newStore().GetInternalStore(ctx, uid)
+				newTestReacjiStore(tc, k).UserReacjis(ctx, uid)
+				data := newTestReacjiStore(tc, k).GetInternalStore(ctx, uid)
 				// callers own what they are handed
 				data.FrequencyMap[":joy:"]++
 				data.MtimeMap[":joy:"] = 0
@@ -55,7 +75,132 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 	}
 	wg.Wait()
 
-	data := newStore().GetInternalStore(ctx, uid)
+	data := newTestReacjiStore(tc, k).GetInternalStore(ctx, uid)
 	require.Equal(t, workers*iters, data.FrequencyMap[":tada:"])
 	require.Zero(t, data.FrequencyMap[":joy:"])
+}
+
+func TestReacjiStoreUserReacjisOrder(t *testing.T) {
+	tc, k, uid := setupReacjiTest(t, "reacjiOrder")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+
+	require.Equal(t, keybase1.UserReacjis{TopReacjis: DefaultTopReacjis}, store.UserReacjis(ctx, uid))
+
+	// sorted so that ties on score order newest first
+	reactions := []keybase1.UserReacji{
+		{Name: ":third_place_medal:"},
+		{Name: ":second_place_medal:"},
+		{Name: ":first_place_medal:"},
+		{Name: ":a:"},
+		{Name: ":8ball:"},
+		{Name: ":1234:"},
+		{Name: ":100:"},
+	}
+	for i, r := range reactions {
+		require.NoError(t, store.PutReacji(ctx, uid, r.Name))
+		var expected keybase1.UserReacjis
+		for j := i; j >= 0; j-- {
+			expected.TopReacjis = append(expected.TopReacjis, reactions[j])
+		}
+		expected.TopReacjis = append(expected.TopReacjis,
+			DefaultTopReacjis[:max(0, len(DefaultTopReacjis)-i-1)]...)
+		require.Equal(t, expected, store.UserReacjis(ctx, uid), "after %s", r.Name)
+	}
+
+	require.NoError(t, store.PutReacji(ctx, uid, ":a:"))
+	expected := keybase1.UserReacjis{TopReacjis: []keybase1.UserReacji{
+		{Name: ":a:"},
+		{Name: ":100:"},
+		{Name: ":1234:"},
+		{Name: ":8ball:"},
+		{Name: ":first_place_medal:"},
+		{Name: ":second_place_medal:"},
+		{Name: ":third_place_medal:"},
+	}}
+	require.Equal(t, expected, store.UserReacjis(ctx, uid))
+
+	require.NoError(t, store.PutSkinTone(ctx, uid, 4))
+	expected.SkinTone = 4
+	require.Equal(t, expected, store.UserReacjis(ctx, uid))
+}
+
+// A logout or DB nuke that lands while a put waits on the device key must not
+// have the cleared data written back to memory or disk.
+func TestReacjiStoreNukeDuringPut(t *testing.T) {
+	tc, k, uid := setupReacjiTest(t, "reacjiNukeDuringPut")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+
+	require.NoError(t, store.PutReacji(ctx, uid, ":tada:"))
+	k.onFetch = func() {
+		_, err := tc.G.LocalChatDb.Nuke()
+		require.NoError(t, err)
+		require.NoError(t, reacjiMemCache.OnDbNuke(libkb.NewMetaContextForTest(tc.TestContext)))
+	}
+	require.NoError(t, store.PutReacji(ctx, uid, ":tada:"))
+
+	_, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(uid))
+	require.NoError(t, err)
+	require.False(t, found, "the nuked entry was written back to disk")
+	require.Empty(t, store.GetInternalStore(ctx, uid).FrequencyMap)
+}
+
+// An entry that cannot be read (here: a different device key) must not be
+// replaced by a near-empty map, nor cached as empty.
+func TestReacjiStoreReadErrorKeepsHistory(t *testing.T) {
+	tc, k, uid := setupReacjiTest(t, "reacjiReadError")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+
+	for range 3 {
+		require.NoError(t, store.PutReacji(ctx, uid, ":tada:"))
+	}
+	reacjiMemCache.clearMemCaches()
+
+	good := k.key
+	k.key = [32]byte{2}
+	require.Error(t, store.PutReacji(ctx, uid, ":joy:"))
+	require.Error(t, store.PutSkinTone(ctx, uid, 3))
+	require.Equal(t, keybase1.UserReacjis{TopReacjis: DefaultTopReacjis}, store.UserReacjis(ctx, uid))
+
+	k.key = good
+	data := store.GetInternalStore(ctx, uid)
+	require.Equal(t, map[string]int{":tada:": 3}, data.FrequencyMap)
+	require.Zero(t, data.SkinTone)
+}
+
+// failingCustomEmojiSource treats one emoji as custom and fails to harvest it,
+// as a transient emoji source error would.
+type failingCustomEmojiSource struct {
+	types.DummyEmojiSource
+}
+
+func (failingCustomEmojiSource) IsStockEmoji(alias string) bool { return alias != ":custom-one:" }
+
+func (failingCustomEmojiSource) Harvest(context.Context, string, gregor1.UID, chat1.ConversationID,
+	types.EmojiHarvestMode,
+) ([]chat1.HarvestedEmoji, error) {
+	return nil, errors.New("harvest failed")
+}
+
+func TestReacjiStoreFailedHarvestKeepsHistory(t *testing.T) {
+	tc, k, uid := setupReacjiTest(t, "reacjiFailedHarvest")
+	defer tc.Cleanup()
+	tc.ChatG.EmojiSource = failingCustomEmojiSource{}
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+
+	require.NoError(t, store.PutReacji(ctx, uid, ":custom-one:"))
+	require.Equal(t, keybase1.UserReacjis{TopReacjis: DefaultTopReacjis}, store.UserReacjis(ctx, uid))
+	require.Equal(t, 1, store.GetInternalStore(ctx, uid).FrequencyMap[":custom-one:"])
+
+	// the next put saves whatever is in memory
+	require.NoError(t, store.PutReacji(ctx, uid, ":tada:"))
+	reacjiMemCache.clearMemCaches()
+	require.Equal(t, map[string]int{":custom-one:": 1, ":tada:": 1},
+		store.GetInternalStore(ctx, uid).FrequencyMap)
 }

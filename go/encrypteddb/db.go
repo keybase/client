@@ -167,13 +167,22 @@ func EncodeBox(ctx context.Context, data any, getSecretBoxKey KeyFn) ([]byte, er
 }
 
 func (i *EncryptedDB) Put(ctx context.Context, key libkb.DbKey, data any) error {
-	db := i.getDB(i.G())
-	dat, err := EncodeBox(ctx, data, i.getSecretBoxKey)
+	dat, err := i.Encode(ctx, data)
 	if err != nil {
 		return err
 	}
-	// Write out
-	return db.PutRaw(key, dat)
+	return i.PutRaw(key, dat)
+}
+
+// Encode boxes data for PutRaw. It fetches the secretbox key, so a caller can
+// encode first and then write with no key fetch in between.
+func (i *EncryptedDB) Encode(ctx context.Context, data any) ([]byte, error) {
+	return EncodeBox(ctx, data, i.getSecretBoxKey)
+}
+
+// PutRaw writes data that Encode returned.
+func (i *EncryptedDB) PutRaw(key libkb.DbKey, dat []byte) error {
+	return i.getDB(i.G()).PutRaw(key, dat)
 }
 
 func (i *EncryptedDB) Delete(ctx context.Context, key libkb.DbKey) error {

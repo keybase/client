@@ -76,11 +76,11 @@ func NewReacjiInternalStorage() ReacjiInternalStorage {
 }
 
 func (r ReacjiInternalStorage) deepCopy() ReacjiInternalStorage {
-	return ReacjiInternalStorage{
-		FrequencyMap: maps.Clone(r.FrequencyMap),
-		MtimeMap:     maps.Clone(r.MtimeMap),
-		SkinTone:     r.SkinTone,
-	}
+	res := NewReacjiInternalStorage()
+	maps.Copy(res.FrequencyMap, r.FrequencyMap)
+	maps.Copy(res.MtimeMap, r.MtimeMap)
+	res.SkinTone = r.SkinTone
+	return res
 }
 
 // reacjiMemCacheImpl stores and hands out copies, so no caller ever holds the
@@ -88,6 +88,9 @@ func (r ReacjiInternalStorage) deepCopy() ReacjiInternalStorage {
 type reacjiMemCacheImpl struct {
 	sync.RWMutex
 
+	// gen counts clears (logout, DB nuke), so data read before one is never
+	// written back after it.
+	gen  uint64
 	uid  gregor1.UID
 	data ReacjiInternalStorage
 }
@@ -98,25 +101,41 @@ func newReacjiMemCacheImpl() *reacjiMemCacheImpl {
 	}
 }
 
-func (i *reacjiMemCacheImpl) Get(uid gregor1.UID) (bool, ReacjiInternalStorage) {
+// Get returns a copy of uid's data, if cached, and the generation to pass to Put.
+func (i *reacjiMemCacheImpl) Get(uid gregor1.UID) (bool, ReacjiInternalStorage, uint64) {
 	i.RLock()
 	defer i.RUnlock()
 	if !uid.Eq(i.uid) {
-		return false, NewReacjiInternalStorage()
+		return false, NewReacjiInternalStorage(), i.gen
 	}
-	return true, i.data.deepCopy()
+	return true, i.data.deepCopy(), i.gen
 }
 
-func (i *reacjiMemCacheImpl) Put(uid gregor1.UID, data ReacjiInternalStorage) {
+// Put caches a copy of data for uid, unless the cache was cleared since gen
+// was read; then it does nothing. If write is set, it runs first, under the
+// cache lock, and data is cached only if it succeeds.
+func (i *reacjiMemCacheImpl) Put(uid gregor1.UID, data ReacjiInternalStorage, gen uint64,
+	write func() error,
+) error {
 	i.Lock()
 	defer i.Unlock()
+	if gen != i.gen {
+		return nil
+	}
+	if write != nil {
+		if err := write(); err != nil {
+			return err
+		}
+	}
 	i.uid = uid
 	i.data = data.deepCopy()
+	return nil
 }
 
 func (i *reacjiMemCacheImpl) clearMemCaches() {
 	i.Lock()
 	defer i.Unlock()
+	i.gen++
 	i.data = NewReacjiInternalStorage()
 	i.uid = nil
 }
@@ -195,53 +214,46 @@ func (s *ReacjiStore) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
-func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (cache ReacjiInternalStorage) {
-	if found, cache := reacjiMemCache.Get(uid); found {
-		return cache
+// populateCacheLocked returns a private copy of uid's data and the memory
+// cache generation it was read at. A disk read error is returned and nothing is
+// cached, so a later put cannot write a near-empty map over the history.
+func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (ReacjiInternalStorage, uint64, error) {
+	found, cache, gen := reacjiMemCache.Get(uid)
+	if found {
+		return cache, gen, nil
 	}
-
-	// populate the cache after we fetch from disk
-	cache = NewReacjiInternalStorage()
-	defer func() { reacjiMemCache.Put(uid, cache) }()
 
 	dbKey := s.dbKey(uid)
 	var entry reacjiDiskEntry
 	found, err := s.encryptedDB.Get(ctx, dbKey, &entry)
-	if err != nil || !found {
+	switch {
+	case err != nil:
+		s.Debug(ctx, "unable to read reacji map: %v", err)
+		return cache, gen, err
+	case !found:
 		s.Debug(ctx, "reacji map not found on disk")
-		return cache
-	}
-
-	if entry.Version != reacjiDiskVersion {
+	case entry.Version != reacjiDiskVersion:
 		// drop the history if our format changed
 		s.Debug(ctx, "Deleting reacjiCache found version %d, current version %d", entry.Version, reacjiDiskVersion)
 		if err = s.encryptedDB.Delete(ctx, dbKey); err != nil {
 			s.Debug(ctx, "unable to delete cache entry: %v", err)
 		}
-		return cache
-	}
-
-	if entry.Data.FrequencyMap == nil {
-		entry.Data.FrequencyMap = make(map[string]int)
-	}
-	if entry.Data.MtimeMap == nil {
-		entry.Data.MtimeMap = make(map[string]gregor1.Time)
-	}
-
-	cache = entry.Data
-	// Normalized duplicated aliases
-	for name, freq := range cache.FrequencyMap {
-		normalized := NormalizeShortCode(name)
-		if name != normalized {
-			cache.FrequencyMap[normalized] += freq
-			if cache.MtimeMap[name] > cache.MtimeMap[normalized] {
-				cache.MtimeMap[normalized] = cache.MtimeMap[name]
+	default:
+		cache = entry.Data.deepCopy()
+		// Normalized duplicated aliases
+		for name, freq := range entry.Data.FrequencyMap {
+			normalized := NormalizeShortCode(name)
+			if name != normalized {
+				cache.FrequencyMap[normalized] += freq
+				if cache.MtimeMap[name] > cache.MtimeMap[normalized] {
+					cache.MtimeMap[normalized] = cache.MtimeMap[name]
+				}
+				delete(cache.FrequencyMap, name)
+				delete(cache.MtimeMap, name)
 			}
-			delete(cache.FrequencyMap, name)
-			delete(cache.MtimeMap, name)
 		}
 	}
-	return cache
+	return cache, gen, reacjiMemCache.Put(uid, cache, gen, nil)
 }
 
 func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode string) error {
@@ -250,19 +262,29 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 	if !EmojiHasAlias(shortCode) && !globals.EmojiPattern.MatchString(shortCode) {
 		return nil
 	}
-	cache := s.populateCacheLocked(ctx, uid)
+	cache, gen, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		return err
+	}
 	shortCode = NormalizeShortCode(shortCode)
 	cache.FrequencyMap[shortCode]++
 	cache.MtimeMap[shortCode] = gregor1.ToTime(time.Now())
-	return s.putLocked(ctx, uid, cache)
+	return s.putLocked(ctx, uid, cache, gen)
 }
 
-// putLocked updates the memory cache even if the disk write fails.
-func (s *ReacjiStore) putLocked(ctx context.Context, uid gregor1.UID, cache ReacjiInternalStorage) error {
-	reacjiMemCache.Put(uid, cache)
-	return s.encryptedDB.Put(ctx, s.dbKey(uid), reacjiDiskEntry{
+// putLocked writes cache to disk and then to the memory cache, unless a logout
+// or DB nuke cleared the memory cache after gen was read. The key is fetched
+// before that check, since fetching it can wait on the logout.
+func (s *ReacjiStore) putLocked(ctx context.Context, uid gregor1.UID, cache ReacjiInternalStorage, gen uint64) error {
+	dat, err := s.encryptedDB.Encode(ctx, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
+	})
+	if err != nil {
+		return err
+	}
+	return reacjiMemCache.Put(uid, cache, gen, func() error {
+		return s.encryptedDB.PutRaw(s.dbKey(uid), dat)
 	})
 }
 
@@ -276,15 +298,24 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 		skinTone = 0
 	}
 
-	cache := s.populateCacheLocked(ctx, uid)
+	cache, gen, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		return err
+	}
 	cache.SkinTone = skinTone
-	return s.putLocked(ctx, uid, cache)
+	return s.putLocked(ctx, uid, cache, gen)
 }
 
+// GetInternalStore returns a copy of uid's data, or empty data if it cannot be
+// read.
 func (s *ReacjiStore) GetInternalStore(ctx context.Context, uid gregor1.UID) ReacjiInternalStorage {
 	reacjiStoreLock.Lock()
 	defer reacjiStoreLock.Unlock()
-	return s.populateCacheLocked(ctx, uid)
+	cache, _, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		return NewReacjiInternalStorage()
+	}
+	return cache
 }
 
 // UserReacjis returns the user's most frequently used reacjis falling back to
@@ -297,15 +328,17 @@ func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1
 		noAnim = false
 	}
 
+	// Everything below works on a private copy and saves nothing, so a failed
+	// harvest only leaves an emoji out of this result.
 	reacjiStoreLock.Lock()
-	defer reacjiStoreLock.Unlock()
+	cache, _, err := s.populateCacheLocked(ctx, uid)
+	reacjiStoreLock.Unlock()
+	if err != nil {
+		cache = NewReacjiInternalStorage()
+	}
 
 	customMap := make(map[string]string)
 	customMapNoAnim := make(map[string]string)
-	cache := s.populateCacheLocked(ctx, uid)
-	// keep the pruning and defaults below in the memory cache; the next put
-	// writes them to disk
-	defer reacjiMemCache.Put(uid, cache)
 	// resolve custom emoji
 	for name := range cache.FrequencyMap {
 		if s.G().EmojiSource.IsStockEmoji(name) {
@@ -365,20 +398,18 @@ func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1
 	reacjis := make([]keybase1.UserReacji, 0, len(pairs))
 	for _, p := range pairs {
 		if len(reacjis) >= len(DefaultTopReacjis) && p.freq == 0 {
-			delete(cache.FrequencyMap, p.name)
-			delete(cache.MtimeMap, p.name)
-		} else {
-			reacji := keybase1.UserReacji{
-				Name: p.name,
-			}
-			if addr, ok := customMap[p.name]; ok {
-				reacji.CustomAddr = &addr
-			}
-			if addr, ok := customMapNoAnim[p.name]; ok {
-				reacji.CustomAddrNoAnim = &addr
-			}
-			reacjis = append(reacjis, reacji)
+			continue
 		}
+		reacji := keybase1.UserReacji{
+			Name: p.name,
+		}
+		if addr, ok := customMap[p.name]; ok {
+			reacji.CustomAddr = &addr
+		}
+		if addr, ok := customMapNoAnim[p.name]; ok {
+			reacji.CustomAddrNoAnim = &addr
+		}
+		reacjis = append(reacjis, reacji)
 	}
 
 	return keybase1.UserReacjis{
