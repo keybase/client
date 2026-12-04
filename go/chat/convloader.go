@@ -115,7 +115,6 @@ type BackgroundConvLoader struct {
 	utils.DebugLabeler
 	sync.Mutex
 
-	uid           gregor1.UID
 	started       bool
 	run           *convLoaderRun
 	resumeCh      chan struct{}
@@ -239,7 +238,6 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 	run := newConvLoaderRun()
 	b.run = run
 	b.started = true
-	b.uid = uid
 	if b.suspendCount > 0 {
 		run.suspendCh <- b.resumeCh
 	}
@@ -261,7 +259,6 @@ func (b *BackgroundConvLoader) Stop(ctx context.Context) chan struct{} {
 // group its loops run in.
 func (b *BackgroundConvLoader) endRunLocked() *errgroup.Group {
 	b.started = false
-	b.uid = nil
 	close(b.run.stopCh)
 	b.cancelActiveLoadsLocked()
 	return &b.run.eg
