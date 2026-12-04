@@ -370,9 +370,7 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue
 		case <-stopCh:
 			return false
 		}
-		select {
-		case <-b.clock.After(libkb.RandomJitter(b.resumeWait)):
-		case <-stopCh:
+		if !b.sleepOrStop(libkb.RandomJitter(b.resumeWait), stopCh) {
 			return false
 		}
 		b.Debug(bgctx, "waitForResume: resuming loop")
@@ -381,9 +379,7 @@ func (b *BackgroundConvLoader) loop(uid gregor1.UID, stopCh chan struct{}, queue
 	// On mobile fresh start, apply the foreground wait
 	if b.G().IsMobileAppType() {
 		b.Debug(bgctx, "loop: delaying startup since on mobile")
-		select {
-		case <-b.clock.After(libkb.RandomJitter(b.resumeWait)):
-		case <-stopCh:
+		if !b.sleepOrStop(libkb.RandomJitter(b.resumeWait), stopCh) {
 			return nil
 		}
 	}
@@ -465,9 +461,7 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, stopCh chan struct{}, q
 					}
 				}
 			}
-			select {
-			case <-b.clock.After(b.loadWait):
-			case <-stopCh:
+			if !b.sleepOrStop(b.loadWait, stopCh) {
 				b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
 				return nil
 			}
@@ -475,6 +469,16 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, stopCh chan struct{}, q
 			b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
 			return nil
 		}
+	}
+}
+
+// sleepOrStop waits d on b's clock, and returns false if stopCh closes first.
+func (b *BackgroundConvLoader) sleepOrStop(d time.Duration, stopCh chan struct{}) bool {
+	select {
+	case <-b.clock.After(d):
+		return true
+	case <-stopCh:
+		return false
 	}
 }
 
