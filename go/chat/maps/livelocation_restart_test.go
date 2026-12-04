@@ -238,3 +238,29 @@ func TestLiveLocationCancelledTrackerClearsWatch(t *testing.T) {
 		require.FailNow(t, "the cancelled tracker never cleared its watch")
 	}
 }
+
+// Tracking a message again replaces its tracker: the replaced one ends
+// (clearing its watch) without posting a final map, and the new one runs.
+func TestLiveLocationTrackingAgainReplacesTracker(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationTrackingAgainReplacesTracker", 0)
+	ui := &clearCtxChatUI{clears: make(chan error, 10)}
+	l := newLiveLocationBugsTestTracker(t, tc, ui)
+	helper := &getMessageRecorder{MockChatHelper: kbtest.NewMockChatHelper()}
+	tc.G.ChatHelper = helper
+	ctx := context.Background()
+
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	select {
+	case <-ui.clears:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the replaced tracker kept running")
+	}
+	require.Eventually(t, func() bool { return ui.Watches() == 2 }, 5*time.Second, time.Millisecond,
+		"the new tracker never started its watch")
+	require.Equal(t, 1, l.trackerCount())
+	helper.Lock()
+	require.Empty(t, helper.uids, "the replaced tracker posted a final map")
+	helper.Unlock()
+}

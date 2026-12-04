@@ -173,10 +173,14 @@ func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
 	return nil
 }
 
-// addTrackerLocked saves t and runs it for the current user. Callers hold l's
-// lock and have checked that l is started.
+// addTrackerLocked saves t and runs it for the current user, stopping any
+// tracker it replaces. Callers hold l's lock and have checked that l is
+// started.
 func (l *LiveLocationTracker) addTrackerLocked(ctx context.Context, t *locationTrack) {
 	l.ensureRunLocked()
+	if old := l.trackers[t.Key()]; old != nil {
+		old.Stop()
+	}
 	l.trackers[t.Key()] = t
 	l.saveLocked(ctx)
 	l.goTrackerLocked(t)
@@ -188,6 +192,14 @@ func (l *LiveLocationTracker) goTrackerLocked(t *locationTrack) {
 	run := l.run
 	uid := l.uid
 	run.eg.Go(func() error { return l.tracker(run.ctx, uid, t) })
+}
+
+// isReplaced reports whether another tracker now runs for t's message.
+func (l *LiveLocationTracker) isReplaced(t *locationTrack) bool {
+	l.Lock()
+	defer l.Unlock()
+	current := l.trackers[t.Key()]
+	return current != nil && current != t
 }
 
 // removeTrackerLocked forgets t, which has ended (expired, stopped by the
@@ -503,7 +515,8 @@ func (l *LiveLocationTracker) tracker(ctx context.Context, uid gregor1.UID, t *l
 			return nil
 		case <-t.stopCh:
 			l.Debug(ctx, "tracker[%v]: stopped, updating with done status", watchID)
-			if t.getCurrentPosition || ctx.Err() != nil {
+			// a replaced tracker's message is still being shared
+			if t.getCurrentPosition || ctx.Err() != nil || l.isReplaced(t) {
 				return nil
 			}
 			_ = l.updateMapUnfurl(ctx, uid, t, true)
