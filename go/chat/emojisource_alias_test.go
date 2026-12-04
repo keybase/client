@@ -130,7 +130,10 @@ func TestEmojiSourceAliasLookupClearDoesNotWaitOnDisk(t *testing.T) {
 			})
 	}
 	read := make(chan bool)
-	go func() { read <- harvestsAlias(t, s, alice, "party") }()
+	go func() {
+		res, err := s.Harvest(ctx, ":party:", alice, chat1.ConversationID{}, types.EmojiHarvestModeFast)
+		read <- err == nil && len(res) > 0
+	}()
 	<-fetching
 
 	cleared := make(chan struct{})
