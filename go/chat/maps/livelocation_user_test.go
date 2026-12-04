@@ -12,6 +12,7 @@ import (
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
+	"github.com/keybase/clockwork"
 	"github.com/stretchr/testify/require"
 )
 
@@ -325,4 +326,34 @@ func TestLiveLocationRestoreRetriedAfterFailure(t *testing.T) {
 	require.Eventually(t, func() bool { return ui.Watches() == 4 }, 5*time.Second, time.Millisecond)
 	<-l.Stop(ctx)
 	require.Equal(t, 2, run(alice).trackerCount(), "the new share or the saved tracker was not saved")
+}
+
+// A saved share whose end passed while the service was down posts its final
+// map, as one that expires while running does, and is then deleted.
+func TestLiveLocationExpiredSavedTrackerPostsFinalMap(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationExpiredSavedTracker", 0)
+	g := newLiveLocationTestGlobals(tc, &fakeWatchChatUI{})
+	run := trackerRuns(t, tc, g)
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	alice := devices.SwitchTo(tc, "testuser")
+	l := run(alice)
+	l.StartTracking(ctx, alice, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	<-l.Stop(ctx)
+
+	helper := &getMessageRecorder{MockChatHelper: kbtest.NewMockChatHelper()}
+	tc.G.ChatHelper = helper
+	l = NewLiveLocationTracker(g)
+	t.Cleanup(func() { <-l.Stop(ctx) })
+	l.SetClock(clockwork.NewFakeClockAt(time.Now().Add(2 * time.Hour)))
+	l.Start(ctx, alice)
+	require.Eventually(t, func() bool {
+		helper.Lock()
+		defer helper.Unlock()
+		return len(helper.uids) == 1 && helper.uids[0].Eq(alice)
+	}, 5*time.Second, time.Millisecond, "the expired share's final map was not posted")
+	require.Eventually(t, func() bool { return l.trackerCount() == 0 }, 5*time.Second, time.Millisecond)
+	saved, err := l.storage.Restore(ctx, alice)
+	require.NoError(t, err)
+	require.Empty(t, saved, "the expired share was left on disk")
 }

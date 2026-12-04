@@ -451,12 +451,20 @@ func (l *LiveLocationTracker) clearWatch(ctx context.Context, watchID chat1.Loca
 }
 
 func (l *LiveLocationTracker) tracker(ctx context.Context, uid gregor1.UID, t *locationTrack) error {
-	// check to see if we are being asked to start a tracker that is already expired
+	// A tracker that ended before it ran (a saved share whose end passed while
+	// the service was down, or one whose run was cancelled until after its
+	// end) posts its final map as an expiry would, then is deleted. If ctx is
+	// cancelled first, it stays saved and posts at the next run.
 	if t.endTime.Before(l.clock.Now()) {
+		l.Debug(ctx, "tracker: old tracker, not running and clearing")
+		if !t.getCurrentPosition {
+			_ = l.updateMapUnfurl(ctx, uid, t, true)
+		}
 		l.Lock()
 		defer l.Unlock()
-		l.removeTrackerLocked(uid, t)
-		l.Debug(ctx, "tracker: old tracker, not running and clearing")
+		if ctx.Err() == nil {
+			l.removeTrackerLocked(uid, t)
+		}
 		return errors.New("tracker from the past")
 	}
 
