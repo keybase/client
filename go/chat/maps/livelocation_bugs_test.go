@@ -185,9 +185,9 @@ func TestLastCoordRace(t *testing.T) {
 }
 
 // TestStopDuringStartTracking races a fresh StartTracking against a Stop
-// call. Stop ends the run and waits on its group. If a concurrent
-// StartTracking could join that group after Stop without being stopped,
-// Stop's channel would hang until that tracker's endTime. StartTracking
+// call. Stop ends the run and waits on every ended run that hasn't exited. If
+// a concurrent StartTracking could join an ended run after Stop without being
+// stopped, Stop's channel would hang until that tracker's endTime. StartTracking
 // refusing work while l is stopped closes that hole; this test keeps the race
 // honest. Looping makes the bad ordering land within a few iterations; the
 // per-iteration 5s cap catches a hang. Each Stop stops l, so we Start again

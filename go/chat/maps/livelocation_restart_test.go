@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func (l *LiveLocationTracker) currentWorkCtx() context.Context {
+func (l *LiveLocationTracker) currentRunCtx() context.Context {
 	l.Lock()
 	defer l.Unlock()
 	return l.run.ctx
@@ -29,10 +29,10 @@ func TestLiveLocationStartAgainSameUser(t *testing.T) {
 
 	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
-	first := l.currentWorkCtx()
+	first := l.currentRunCtx()
 
 	l.Start(ctx, watchBugsTestUID)
-	require.Same(t, first, l.currentWorkCtx(), "a repeated Start replaced the running context")
+	require.Same(t, first, l.currentRunCtx(), "a repeated Start replaced the running context")
 
 	select {
 	case <-l.Stop(ctx):
@@ -52,7 +52,7 @@ func TestLiveLocationStartAgainOtherUser(t *testing.T) {
 
 	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
-	first := l.currentWorkCtx()
+	first := l.currentRunCtx()
 
 	l.Start(ctx, liveLocationTestOtherUID)
 	require.Error(t, first.Err(), "the previous user's run kept going")
@@ -86,7 +86,7 @@ func TestLiveLocationNewChatSessionKeepsTrackers(t *testing.T) {
 	// a share started before the login hooks get to Start
 	l.StartTracking(ctx, alice, watchBugsTestConvID, 2, time.Now().Add(time.Hour))
 	l.Start(ctx, alice)
-	require.NoError(t, l.currentWorkCtx().Err())
+	require.NoError(t, l.currentRunCtx().Err())
 	require.Eventually(t, func() bool { return ui.Watches() == 3 }, 5*time.Second, time.Millisecond,
 		"the cancelled tracker was not run again")
 	require.Equal(t, 2, l.trackerCount())

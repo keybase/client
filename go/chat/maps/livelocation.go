@@ -69,18 +69,15 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	defer l.Trace(ctx, nil, "Start")()
 	l.Lock()
 	defer l.Unlock()
-	if l.startedLocked() {
-		if l.uid.Eq(uid) {
-			// The login hooks ran again for a device that was already logged
-			// in. They start a new chat session, which cancels the trackers'
-			// context.
-			l.Debug(ctx, "Start: already started")
-			l.ensureRunLocked()
-			return
-		}
-		// a login racing a logout: end the previous user's run first
-		l.stopLocked()
+	if l.run != nil && l.uid.Eq(uid) {
+		// The login hooks ran again for a device that was already logged in.
+		// They start a new chat session, which cancels the trackers' context.
+		l.Debug(ctx, "Start: already started")
+		l.ensureRunLocked()
+		return
 	}
+	// another user's run (a login racing a logout) ends first
+	l.stopLocked()
 	// saved trackers outlive a Stop, so a share carries on after a restart;
 	// another user's Start ends them
 	if err := l.storage.ClearAllExcept(uid); err != nil {
@@ -98,17 +95,18 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 	defer l.Trace(ctx, nil, "Stop")()
 	l.Lock()
 	defer l.Unlock()
-	if l.startedLocked() {
-		l.stopLocked()
-	}
-	// a logout hook may have ended the run already
+	l.stopLocked()
+	// also waits on runs a logout hook ended
 	return l.ended.Wait()
 }
 
-// stopLocked cancels the running trackers and forgets them in memory. Their
-// saved copies stay on disk for the user's next Start. Callers hold l's lock
-// and have checked that l is started.
+// stopLocked cancels the running trackers, if l is started, and forgets them
+// in memory. Their saved copies stay on disk for the user's next Start.
+// Callers hold l's lock.
 func (l *LiveLocationTracker) stopLocked() {
+	if l.run == nil {
+		return
+	}
 	l.endRunLocked()
 	for _, t := range l.trackers {
 		t.Stop()
@@ -118,10 +116,6 @@ func (l *LiveLocationTracker) stopLocked() {
 	l.lastCoord = chat1.Coordinate{}
 }
 
-func (l *LiveLocationTracker) startedLocked() bool {
-	return l.run != nil
-}
-
 // newRunLocked starts a run on the current chat session's context.
 func (l *LiveLocationTracker) newRunLocked() {
 	run := &trackerRun{}
@@ -129,9 +123,12 @@ func (l *LiveLocationTracker) newRunLocked() {
 	l.run = run
 }
 
-// endRunLocked cancels the current run and leaves it for Stop to wait on.
-// Callers hold l's lock and have checked that l is started.
+// endRunLocked cancels the current run, if there is one, and leaves it for
+// Stop to wait on. Callers hold l's lock.
 func (l *LiveLocationTracker) endRunLocked() {
+	if l.run == nil {
+		return
+	}
 	l.run.cancel()
 	l.ended.Add(&l.run.eg)
 	l.run = nil
@@ -165,9 +162,7 @@ func (l *LiveLocationTracker) ensureRunLocked() {
 func (l *LiveLocationTracker) OnLogout(mctx libkb.MetaContext) error {
 	l.Lock()
 	defer l.Unlock()
-	if l.startedLocked() {
-		l.stopLocked()
-	}
+	l.stopLocked()
 	if err := l.storage.ClearAllExcept(nil); err != nil {
 		l.Debug(mctx.Ctx(), "OnLogout: failed to clear saved trackers: %s", err)
 	}
@@ -535,7 +530,7 @@ func (l *LiveLocationTracker) GetCurrentPosition(ctx context.Context, uid gregor
 	defer l.Trace(ctx, nil, "GetCurrentPosition")()
 	l.Lock()
 	defer l.Unlock()
-	if !l.startedLocked() || !uid.Eq(l.uid) {
+	if l.run == nil || !uid.Eq(l.uid) {
 		l.Debug(ctx, "GetCurrentPosition: sender is not the running user, skipping")
 		return
 	}
@@ -551,7 +546,7 @@ func (l *LiveLocationTracker) StartTracking(ctx context.Context, uid gregor1.UID
 	defer l.Trace(ctx, nil, "StartTracking")()
 	l.Lock()
 	defer l.Unlock()
-	if !l.startedLocked() || !uid.Eq(l.uid) {
+	if l.run == nil || !uid.Eq(l.uid) {
 		l.Debug(ctx, "StartTracking: sender is not the running user, skipping")
 		return
 	}
@@ -574,7 +569,7 @@ func (l *LiveLocationTracker) LocationUpdate(ctx context.Context, coord chat1.Co
 	}
 	// Stop forgets the last coordinate; one kept from now until the next Start
 	// would be shown as that run's latest.
-	if !l.startedLocked() {
+	if l.run == nil {
 		l.Debug(ctx, "LocationUpdate: not started, ignoring coordinate")
 		return
 	}
@@ -622,7 +617,7 @@ func (l *LiveLocationTracker) StopAllTracking(ctx context.Context, uid gregor1.U
 	defer l.Trace(ctx, &err, "StopAllTracking")()
 	l.Lock()
 	defer l.Unlock()
-	if l.startedLocked() && uid.Eq(l.uid) {
+	if l.run != nil && uid.Eq(l.uid) {
 		for _, t := range l.trackers {
 			t.Stop()
 		}
