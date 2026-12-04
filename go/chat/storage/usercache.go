@@ -39,6 +39,11 @@ type userMemCache[T interface{ deepCopy() T }] struct {
 	gen  uint64
 	uid  gregor1.UID
 	data T
+	// failedUID's entry can never be read by this client (a newer client
+	// wrote it), and failErr is the error reading it gave. Kept until a clear,
+	// so reads don't go to disk on every call.
+	failedUID gregor1.UID
+	failErr   error
 }
 
 // empty returns T's empty value, with its maps made.
@@ -73,15 +78,31 @@ func (c *userMemCache[T]) update(ctx context.Context, db *encrypteddb.EncryptedD
 	return c.writeLocked(ctx, db, key, uid, data, gen)
 }
 
-// cached returns a private copy of uid's data if it is in memory, and the
-// current generation.
-func (c *userMemCache[T]) cached(uid gregor1.UID) (data T, gen uint64, found bool) {
+// cached returns a private copy of uid's data, or the error kept for it, if
+// either is in memory, and the current generation.
+func (c *userMemCache[T]) cached(uid gregor1.UID) (data T, gen uint64, found bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if uid.Eq(c.uid) {
-		return c.data.deepCopy(), c.gen, true
+	switch {
+	case uid.Eq(c.uid):
+		return c.data.deepCopy(), c.gen, true, nil
+	case uid.Eq(c.failedUID):
+		return c.empty(), c.gen, true, c.failErr
+	default:
+		return data, c.gen, false, nil
 	}
-	return data, c.gen, false
+}
+
+// keepReadFailure keeps err, from reading uid's entry, for later reads, unless
+// a clear has happened since gen was read. It returns err.
+func (c *userMemCache[T]) keepReadFailure(uid gregor1.UID, gen uint64, err error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen == c.gen {
+		c.failedUID = uid
+		c.failErr = err
+	}
+	return err
 }
 
 // loadLocked returns a private copy of uid's data and the generation to pass
@@ -89,23 +110,25 @@ func (c *userMemCache[T]) cached(uid gregor1.UID) (data T, gen uint64, found boo
 // copied (so its maps are made), passed through fixup if it is not nil, and
 // cached. An entry that can never be read (corrupt, or boxed with a key this
 // device no longer has) or that is in an older format is deleted and treated
-// as missing. Any other read error, including an entry written by a newer
-// client, is returned, and nothing is cached or deleted, so a later write
-// cannot replace the history with a near-empty one. Callers hold opMu.
+// as missing. Any other read error is returned, and nothing is deleted, so a
+// later write cannot replace the history with a near-empty one. Of those, an
+// entry written by a newer client is kept failing in memory until a clear;
+// the rest (such as no key yet) are tried again on the next call. Callers
+// hold opMu.
 func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, fixup func(*T),
 ) (T, uint64, error) {
-	data, gen, found := c.cached(uid)
+	data, gen, found, err := c.cached(uid)
 	if found {
-		return data, gen, nil
+		return data, gen, err
 	}
 
 	data = c.empty()
 	var entry userDiskEntry[T]
-	found, err := db.Get(ctx, key, &entry)
+	found, err = db.Get(ctx, key, &entry)
 	switch {
 	case errors.Is(err, encrypteddb.ErrUnsupportedVersion):
-		return data, gen, err
+		return data, gen, c.keepReadFailure(uid, gen, err)
 	case encrypteddb.IsUnusableData(err):
 		if err := db.Delete(ctx, key); err != nil {
 			return data, gen, err
@@ -114,7 +137,8 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 		return data, gen, err
 	case !found:
 	case entry.Version > c.version:
-		return data, gen, fmt.Errorf("entry version %d is newer than %d", entry.Version, c.version)
+		return data, gen, c.keepReadFailure(uid, gen,
+			fmt.Errorf("entry version %d is newer than %d", entry.Version, c.version))
 	case entry.Version < c.version:
 		if err := db.Delete(ctx, key); err != nil {
 			return data, gen, err
@@ -170,6 +194,8 @@ func (c *userMemCache[T]) clearMemCaches() {
 	var zero T
 	c.data = zero
 	c.uid = nil
+	c.failedUID = nil
+	c.failErr = nil
 }
 
 func (c *userMemCache[T]) OnLogout(mctx libkb.MetaContext) error {

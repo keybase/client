@@ -212,7 +212,8 @@ func TestReacjiStoreUnusableEntryIsDropped(t *testing.T) {
 }
 
 // An entry a newer client wrote (after a downgrade) is that client's history:
-// read it as an error, and neither cache nor delete it.
+// read it as an error, and never delete or overwrite it. The failure is kept
+// in memory until a logout or DB nuke, so reads don't go to disk every time.
 func TestReacjiStoreNewerEntryIsKept(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -244,6 +245,16 @@ func TestReacjiStoreNewerEntryIsKept(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, found, "the newer client's entry was deleted")
 			require.Equal(t, before, after)
+
+			// a readable entry put straight on disk is not seen until a clear
+			require.NoError(t, store.encryptedDB(uid).Put(ctx, store.dbKey(uid), userDiskEntry[ReacjiInternalStorage]{
+				Version: reacjiDiskVersion,
+				Data:    ReacjiInternalStorage{FrequencyMap: map[string]int{":tada:": 1}},
+			}))
+			require.Empty(t, store.GetInternalStore(ctx, uid).FrequencyMap, "the read failure was not kept")
+			require.Error(t, store.PutSkinTone(ctx, uid, 3))
+			reacjiMemCache.clearMemCaches()
+			require.Equal(t, map[string]int{":tada:": 1}, store.GetInternalStore(ctx, uid).FrequencyMap)
 		})
 	}
 }
