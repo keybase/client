@@ -48,17 +48,12 @@ func (g GiphyInternalStorage) deepCopy() GiphyInternalStorage {
 	return res
 }
 
-var giphyMemCache = &userMemCache[GiphyInternalStorage]{}
+var giphyMemCache = &userMemCache[GiphyInternalStorage]{version: giphyDiskVersion}
 
 // giphyStoreLock serializes every GiphyStore's read-modify-write of the shared
 // giphyMemCache and disk entry. Callers make a new GiphyStore per call, so a
 // per-store lock would not cover them.
 var giphyStoreLock sync.Mutex
-
-type giphyDiskEntry struct {
-	Version int
-	Data    GiphyInternalStorage
-}
 
 type GiphyStore struct {
 	globals.Contextified
@@ -81,7 +76,7 @@ func NewGiphyStore(g *globals.Context) *GiphyStore {
 	return &GiphyStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "GiphyStore", false),
-		keyFn:        newUserKeyFn(g.ExternalG()),
+		keyFn:        GetSecretBoxKeyWithUID,
 	}
 }
 
@@ -97,39 +92,25 @@ func (s *GiphyStore) dbKey(uid gregor1.UID) libkb.DbKey {
 }
 
 // populateCacheLocked returns a private copy of uid's data and the memory
-// cache generation it was read at. An entry that can never be read (corrupt,
-// or boxed with a key this device no longer has) is deleted and treated as
-// missing. Any other read error is returned and nothing is cached, so a later
-// put cannot write a near-empty map over the history.
+// cache generation it was read at; see userMemCache.load.
 func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (GiphyInternalStorage, uint64, error) {
-	found, cache, gen := giphyMemCache.Get(uid)
-	if found {
-		return cache, gen, nil
-	}
-
-	dbKey := s.dbKey(uid)
-	var entry giphyDiskEntry
-	found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, dbKey, &entry)
-	switch {
-	case err != nil:
+	cache, gen, err := giphyMemCache.load(ctx, s.encryptedDB(uid), s.dbKey(uid), uid,
+		func(data GiphyInternalStorage) GiphyInternalStorage {
+			if data.Results == nil {
+				data.Results = make(map[string]GiphyResultFrequency)
+			}
+			return data
+		})
+	if err != nil {
 		s.Debug(ctx, "unable to read giphy map: %v", err)
-		return cache, gen, err
-	case !found:
-		s.Debug(ctx, "giphy map not found on disk")
-	case entry.Version != giphyDiskVersion:
-		// drop the history if our format changed
-		s.Debug(ctx, "Deleting giphyCache found version %d, current version %d", entry.Version, giphyDiskVersion)
-		if err = s.encryptedDB(uid).Delete(ctx, dbKey); err != nil {
-			s.Debug(ctx, "unable to delete cache entry: %v", err)
-		}
-	default:
-		cache = entry.Data
-		if cache.Results == nil {
-			cache.Results = make(map[string]GiphyResultFrequency)
-		}
 	}
-	giphyMemCache.Put(uid, cache, gen)
-	return cache, gen, nil
+	return cache, gen, err
+}
+
+// putLocked writes cache to disk and then to the memory cache; see
+// userMemCache.write.
+func (s *GiphyStore) putLocked(ctx context.Context, uid gregor1.UID, cache GiphyInternalStorage, gen uint64) error {
+	return giphyMemCache.write(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, cache, gen)
 }
 
 func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
@@ -155,10 +136,7 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 		}
 	}
 
-	return giphyMemCache.write(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, cache, giphyDiskEntry{
-		Version: giphyDiskVersion,
-		Data:    cache,
-	}, gen)
+	return s.putLocked(ctx, uid, cache, gen)
 }
 
 type giphyFrequencyResultWithScore struct {

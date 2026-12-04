@@ -85,7 +85,7 @@ func (r ReacjiInternalStorage) deepCopy() ReacjiInternalStorage {
 	return res
 }
 
-var reacjiMemCache = &userMemCache[ReacjiInternalStorage]{}
+var reacjiMemCache = &userMemCache[ReacjiInternalStorage]{version: reacjiDiskVersion}
 
 // reacjiStoreLock serializes every ReacjiStore's read-modify-write of the
 // shared reacjiMemCache and disk entry. Callers make a new ReacjiStore per
@@ -123,12 +123,6 @@ func rankReacjis(freqs map[string]int, mtimes map[string]gregor1.Time) []reacjiP
 	return pairs
 }
 
-type reacjiDiskEntry struct {
-	Version int
-	// reacji name -> frequency
-	Data ReacjiInternalStorage
-}
-
 type ReacjiStore struct {
 	globals.Contextified
 	utils.DebugLabeler
@@ -149,7 +143,7 @@ func NewReacjiStore(g *globals.Context) *ReacjiStore {
 	return &ReacjiStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "ReacjiStore", false),
-		keyFn:        newUserKeyFn(g.ExternalG()),
+		keyFn:        GetSecretBoxKeyWithUID,
 	}
 }
 
@@ -165,48 +159,30 @@ func (s *ReacjiStore) dbKey(uid gregor1.UID) libkb.DbKey {
 }
 
 // populateCacheLocked returns a private copy of uid's data and the memory
-// cache generation it was read at. An entry that can never be read (corrupt,
-// or boxed with a key this device no longer has) is deleted and treated as
-// missing. Any other read error is returned and nothing is cached, so a later
-// put cannot write a near-empty map over the history.
+// cache generation it was read at; see userMemCache.load.
 func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (ReacjiInternalStorage, uint64, error) {
-	found, cache, gen := reacjiMemCache.Get(uid)
-	if found {
-		return cache, gen, nil
-	}
-
-	dbKey := s.dbKey(uid)
-	var entry reacjiDiskEntry
-	found, err := s.encryptedDB(uid).GetOrDropUnusable(ctx, dbKey, &entry)
-	switch {
-	case err != nil:
+	cache, gen, err := reacjiMemCache.load(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, normalizeReacjiAliases)
+	if err != nil {
 		s.Debug(ctx, "unable to read reacji map: %v", err)
-		return cache, gen, err
-	case !found:
-		s.Debug(ctx, "reacji map not found on disk")
-	case entry.Version != reacjiDiskVersion:
-		// drop the history if our format changed
-		s.Debug(ctx, "Deleting reacjiCache found version %d, current version %d", entry.Version, reacjiDiskVersion)
-		if err = s.encryptedDB(uid).Delete(ctx, dbKey); err != nil {
-			s.Debug(ctx, "unable to delete cache entry: %v", err)
-		}
-	default:
-		cache = entry.Data.deepCopy()
-		// Normalized duplicated aliases
-		for name, freq := range entry.Data.FrequencyMap {
-			normalized := NormalizeShortCode(name)
-			if name != normalized {
-				cache.FrequencyMap[normalized] += freq
-				if cache.MtimeMap[name] > cache.MtimeMap[normalized] {
-					cache.MtimeMap[normalized] = cache.MtimeMap[name]
-				}
-				delete(cache.FrequencyMap, name)
-				delete(cache.MtimeMap, name)
+	}
+	return cache, gen, err
+}
+
+// normalizeReacjiAliases merges the counts of aliases of one emoji.
+func normalizeReacjiAliases(data ReacjiInternalStorage) ReacjiInternalStorage {
+	cache := data.deepCopy()
+	for name, freq := range data.FrequencyMap {
+		normalized := NormalizeShortCode(name)
+		if name != normalized {
+			cache.FrequencyMap[normalized] += freq
+			if cache.MtimeMap[name] > cache.MtimeMap[normalized] {
+				cache.MtimeMap[normalized] = cache.MtimeMap[name]
 			}
+			delete(cache.FrequencyMap, name)
+			delete(cache.MtimeMap, name)
 		}
 	}
-	reacjiMemCache.Put(uid, cache, gen)
-	return cache, gen, nil
+	return cache
 }
 
 func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode string) error {
@@ -237,10 +213,7 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 // putLocked writes cache to disk and then to the memory cache; see
 // userMemCache.write.
 func (s *ReacjiStore) putLocked(ctx context.Context, uid gregor1.UID, cache ReacjiInternalStorage, gen uint64) error {
-	return reacjiMemCache.write(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, cache, reacjiDiskEntry{
-		Version: reacjiDiskVersion,
-		Data:    cache,
-	}, gen)
+	return reacjiMemCache.write(ctx, s.encryptedDB(uid), s.dbKey(uid), uid, cache, gen)
 }
 
 func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,

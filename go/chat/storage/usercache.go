@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/keybase/client/go/encrypteddb"
@@ -14,13 +15,22 @@ import (
 // nuke cleared the data it was based on.
 var errMemCacheCleared = errors.New("local data was cleared during the update")
 
-// userMemCache holds one user's data in memory. It stores and hands out
-// copies, so no caller ever holds the cached value.
-type userMemCache[T interface{ deepCopy() T }] struct {
-	sync.RWMutex
+// userDiskEntry is how a userMemCache's data is stored on disk.
+type userDiskEntry[T any] struct {
+	Version int
+	Data    T
+}
 
-	// gen counts clears (logout, DB nuke), so data read before one is never
-	// written back after it.
+// userMemCache holds one user's data in memory, and reads and writes it on
+// disk as a userDiskEntry of version. It stores and hands out copies, so no
+// caller ever holds the cached value.
+type userMemCache[T interface{ deepCopy() T }] struct {
+	version int
+
+	mu sync.RWMutex
+	// gen counts clears (logout, DB nuke). Data read before a clear is never
+	// cached after it, and is written back only if the write lands between a
+	// DB nuke and its hooks (see write).
 	gen  uint64
 	uid  gregor1.UID
 	data T
@@ -32,46 +42,76 @@ func (c *userMemCache[T]) empty() T {
 	return zero.deepCopy()
 }
 
-// Get returns a copy of uid's data, if cached, and the generation to pass to
-// Put or write.
-func (c *userMemCache[T]) Get(uid gregor1.UID) (bool, T, uint64) {
-	c.RLock()
-	defer c.RUnlock()
-	if !uid.Eq(c.uid) {
-		return false, c.empty(), c.gen
+// load returns a private copy of uid's data and the generation to pass to
+// write, from memory or else from key in db. Data read from disk goes through
+// fixup, and is cached. An entry that can never be read (corrupt, or boxed
+// with a key this device no longer has) or that is in an older format is
+// deleted and treated as missing. Any other read error, including an entry
+// written by a newer client, is returned, and nothing is cached or deleted,
+// so a later write cannot replace the history with a near-empty one.
+func (c *userMemCache[T]) load(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
+	uid gregor1.UID, fixup func(T) T,
+) (T, uint64, error) {
+	c.mu.RLock()
+	gen := c.gen
+	found := uid.Eq(c.uid)
+	data := c.empty()
+	if found {
+		data = c.data.deepCopy()
 	}
-	return true, c.data.deepCopy(), c.gen
+	c.mu.RUnlock()
+	if found {
+		return data, gen, nil
+	}
+
+	var entry userDiskEntry[T]
+	found, err := db.Get(ctx, key, &entry)
+	switch {
+	case errors.Is(err, encrypteddb.ErrUnsupportedVersion):
+		return data, gen, err
+	case encrypteddb.IsUnusableData(err):
+		if err := db.Delete(ctx, key); err != nil {
+			return data, gen, err
+		}
+	case err != nil:
+		return data, gen, err
+	case !found:
+	case entry.Version > c.version:
+		return data, gen, fmt.Errorf("entry version %d is newer than %d", entry.Version, c.version)
+	case entry.Version < c.version:
+		if err := db.Delete(ctx, key); err != nil {
+			return data, gen, err
+		}
+	default:
+		data = fixup(entry.Data)
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen == c.gen {
+		c.uid = uid
+		c.data = data.deepCopy()
+	}
+	return data, gen, nil
 }
 
-// Put caches a copy of data for uid, unless the cache was cleared since gen
-// was read; then it does nothing.
-func (c *userMemCache[T]) Put(uid gregor1.UID, data T, gen uint64) {
-	c.Lock()
-	defer c.Unlock()
-	if gen != c.gen {
-		return
-	}
-	c.uid = uid
-	c.data = data.deepCopy()
-}
-
-// write stores entry under key in db, then caches a copy of data for uid,
-// unless a logout or DB nuke cleared the cache since gen was read; then it
-// writes nothing and fails with errMemCacheCleared. entry is encoded (an
-// in-memory key lookup, and boxing) before the cache lock is taken. The disk
-// write runs under the cache lock, so the gen check and the write are atomic,
-// which means the logout and DB nuke hooks can wait on one leveldb write. A DB
-// nuke clears the files before it runs its hooks, so a write that lands in
-// between still goes into the fresh DB.
+// write stores data for uid under key in db, then caches a copy of it, unless
+// a logout or DB nuke cleared the cache since gen was read; then it writes
+// nothing and fails with errMemCacheCleared. data is encoded (an in-memory key
+// lookup, and boxing) before the cache lock is taken. The disk write runs
+// under the cache lock, so the gen check and the write are atomic, which means
+// the logout and DB nuke hooks can wait on one leveldb write. A DB nuke clears
+// the files before it runs its hooks, so a write that lands in between still
+// goes into the fresh DB.
 func (c *userMemCache[T]) write(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
-	uid gregor1.UID, data T, entry any, gen uint64,
+	uid gregor1.UID, data T, gen uint64,
 ) error {
-	dat, err := db.Encode(ctx, entry)
+	dat, err := db.Encode(ctx, userDiskEntry[T]{Version: c.version, Data: data})
 	if err != nil {
 		return err
 	}
-	c.Lock()
-	defer c.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if gen != c.gen {
 		return errMemCacheCleared
 	}
@@ -84,8 +124,8 @@ func (c *userMemCache[T]) write(ctx context.Context, db *encrypteddb.EncryptedDB
 }
 
 func (c *userMemCache[T]) clearMemCaches() {
-	c.Lock()
-	defer c.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.gen++
 	c.data = c.empty()
 	c.uid = nil

@@ -54,7 +54,7 @@ func TestGiphyStoreConcurrentStores(t *testing.T) {
 	}
 	wg.Wait()
 
-	var entry giphyDiskEntry
+	var entry userDiskEntry[GiphyInternalStorage]
 	store := newTestGiphyStore(tc, k)
 	found, err := store.encryptedDB(uid).Get(ctx, store.dbKey(uid), &entry)
 	require.NoError(t, err)

@@ -17,24 +17,20 @@ import (
 )
 
 // testKey is the secretbox key edge for stores in tests with no server-signed-up
-// user. onFetch, if set, runs once at the next key fetch: that is where a real
-// store waits on the device key while a logout or DB nuke can run.
+// user. onFetch, if set, runs once at the next key fetch, which a put does
+// after reading its data and before writing it back.
 type testKey struct {
 	key     [32]byte
 	err     error
 	onFetch func()
 }
 
-func (k *testKey) fn(context.Context) ([32]byte, error) {
+func (k *testKey) userFn(context.Context, *libkb.GlobalContext, gregor1.UID) ([32]byte, error) {
 	if f := k.onFetch; f != nil {
 		k.onFetch = nil
 		f()
 	}
 	return k.key, k.err
-}
-
-func (k *testKey) userFn(ctx context.Context, _ gregor1.UID) ([32]byte, error) {
-	return k.fn(ctx)
 }
 
 func setupReacjiTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey, gregor1.UID) {
@@ -211,6 +207,43 @@ func TestReacjiStoreUnusableEntryIsDropped(t *testing.T) {
 			require.NoError(t, store.PutReacji(ctx, uid, ":joy:"))
 			reacjiMemCache.clearMemCaches()
 			require.Equal(t, map[string]int{":joy:": 1}, store.GetInternalStore(ctx, uid).FrequencyMap)
+		})
+	}
+}
+
+// An entry a newer client wrote (after a downgrade) is that client's history:
+// read it as an error, and neither cache nor delete it.
+func TestReacjiStoreNewerEntryIsKept(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		write func(t *testing.T, tc kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID)
+	}{
+		{"newer box", func(t *testing.T, tc kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID) {
+			dat, err := libkb.MPackEncode(struct{ V int }{V: 2})
+			require.NoError(t, err)
+			require.NoError(t, tc.G.LocalChatDb.PutRaw(store.dbKey(uid), dat))
+		}},
+		{"newer format", func(t *testing.T, _ kbtest.ChatTestContext, store *ReacjiStore, uid gregor1.UID) {
+			require.NoError(t, store.encryptedDB(uid).Put(context.TODO(), store.dbKey(uid),
+				userDiskEntry[ReacjiInternalStorage]{Version: reacjiDiskVersion + 1}))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tc, k, uid := setupReacjiTest(t, "reacjiNewerEntry")
+			defer tc.Cleanup()
+			ctx := context.TODO()
+			store := newTestReacjiStore(tc, k)
+			tt.write(t, tc, store, uid)
+			before, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(uid))
+			require.NoError(t, err)
+			require.True(t, found)
+
+			require.Error(t, store.PutReacji(ctx, uid, ":joy:"))
+			require.Empty(t, store.GetInternalStore(ctx, uid).FrequencyMap)
+			after, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(uid))
+			require.NoError(t, err)
+			require.True(t, found, "the newer client's entry was deleted")
+			require.Equal(t, before, after)
 		})
 	}
 }
