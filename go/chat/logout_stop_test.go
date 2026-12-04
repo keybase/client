@@ -116,7 +116,7 @@ func beginLogout(tc libkb.TestContext, g *globals.Context) {
 // sessionRegistrations counts the live registrations on the session context.
 // context.AfterFunc callbacks and cancellable children are both kept in the
 // cancelCtx's children set.
-func sessionRegistrations(t *testing.T, session context.Context) int {
+func sessionRegistrations(session context.Context, t *testing.T) int {
 	v := reflect.ValueOf(session)
 	require.Equal(t, reflect.Pointer, v.Kind(), "session context is not a *cancelCtx")
 	children := v.Elem().FieldByName("children")
@@ -134,13 +134,13 @@ func TestBackgroundChatCtxDoesNotPinSessionContext(t *testing.T) {
 	src := globals.ChatCtx(context.TODO(), g, keybase1.TLFIdentifyBehavior_CHAT_GUI, nil, nil)
 	ctx := globals.BackgroundChatCtx(src, g)
 	require.NoError(t, ctx.Err())
-	require.Zero(t, sessionRegistrations(t, session))
+	require.Zero(t, sessionRegistrations(session, t))
 
 	// The probe does see a registration, so the zero above is meaningful.
 	_, cancel := context.WithCancel(ctx)
-	require.Equal(t, 1, sessionRegistrations(t, session))
+	require.Equal(t, 1, sessionRegistrations(session, t))
 	cancel()
-	require.Zero(t, sessionRegistrations(t, session))
+	require.Zero(t, sessionRegistrations(session, t))
 
 	beginLogout(tc, g)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
@@ -157,8 +157,8 @@ func TestPushHandlerReleasesHandlerContext(t *testing.T) {
 	ph.Start(ctx, nil)
 	defer func() { <-ph.Stop(ctx) }()
 	session := g.SessionContext()
-	sessionBase := sessionRegistrations(t, session)
-	require.Zero(t, sessionRegistrations(t, ph.handlerCtx))
+	sessionBase := sessionRegistrations(session, t)
+	require.Zero(t, sessionRegistrations(ph.handlerCtx, t))
 
 	running, release := make(chan struct{}), make(chan struct{})
 	ph.goHandler(ctx, func(context.Context) error {
@@ -167,15 +167,15 @@ func TestPushHandlerReleasesHandlerContext(t *testing.T) {
 		return nil
 	})
 	<-running
-	require.Equal(t, sessionBase+1, sessionRegistrations(t, session))
-	require.Equal(t, 1, sessionRegistrations(t, ph.handlerCtx))
+	require.Equal(t, sessionBase+1, sessionRegistrations(session, t))
+	require.Equal(t, 1, sessionRegistrations(ph.handlerCtx, t))
 
 	close(release)
 	// Wait for the handler to return without Stop, which would cancel
 	// handlerCtx and release everything regardless.
 	require.NoError(t, ph.eg.Wait())
-	require.Equal(t, sessionBase, sessionRegistrations(t, session))
-	require.Zero(t, sessionRegistrations(t, ph.handlerCtx))
+	require.Equal(t, sessionBase, sessionRegistrations(session, t))
+	require.Zero(t, sessionRegistrations(ph.handlerCtx, t))
 }
 
 func TestUIInboxLoaderStopCancelsInflightLayoutFetch(t *testing.T) {
