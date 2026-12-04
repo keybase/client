@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 
+	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/encrypteddb"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/gregor1"
@@ -27,9 +28,11 @@ func GetSecretBoxKeyWithUID(ctx context.Context, g *libkb.GlobalContext, uid gre
 	return encrypteddb.GetSecretBoxKeyWithUID(ctx, g, uid2, libkb.EncryptionReasonChatLocalStorage, "encrypt chat message")
 }
 
-// NewLocalChatDBWithUID returns a LocalChatDb view encrypted with uid's device
-// key. Its reads and writes fail unless uid is the active user.
-func NewLocalChatDBWithUID(g *libkb.GlobalContext, uid gregor1.UID) *encrypteddb.EncryptedDB {
-	return encrypteddb.New(g, func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
-		func(ctx context.Context) ([32]byte, error) { return GetSecretBoxKeyWithUID(ctx, g, uid) })
+// LocalChatDBForUID returns a func that gives a LocalChatDb view encrypted with
+// uid's device key. The view's Get and Put fail unless uid is the active user.
+func LocalChatDBForUID(g *globals.Context) func(uid gregor1.UID) *encrypteddb.EncryptedDB {
+	return func(uid gregor1.UID) *encrypteddb.EncryptedDB {
+		return encrypteddb.New(g.ExternalG(), func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
+			func(ctx context.Context) ([32]byte, error) { return GetSecretBoxKeyWithUID(ctx, g.ExternalG(), uid) })
+	}
 }

@@ -112,9 +112,7 @@ func NewDevConvEmojiSource(g *globals.Context, ri func() chat1.RemoteInterface) 
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "DevConvEmojiSource", false),
 		ri:           ri,
-		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
-			return storage.NewLocalChatDBWithUID(g.ExternalG(), uid)
-		},
+		encryptedDB:  storage.LocalChatDBForUID(g),
 	}
 }
 
