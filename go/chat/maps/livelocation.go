@@ -558,6 +558,12 @@ func (l *LiveLocationTracker) LocationUpdate(ctx context.Context, coord chat1.Co
 				return curState == keybase1.MobileAppState_BACKGROUND
 			})
 	}
+	// Stop forgets the last coordinate; one kept from now until the next Start
+	// would be shown as that run's latest.
+	if !l.startedLocked() {
+		l.Debug(ctx, "LocationUpdate: not started, ignoring coordinate")
+		return
+	}
 	if l.lastCoord.Eq(coord) {
 		l.Debug(ctx, "LocationUpdate: ignoring dup coordinate")
 		return

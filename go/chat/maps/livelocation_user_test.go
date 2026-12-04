@@ -28,6 +28,19 @@ func TestLiveLocationStopForgetsLastCoord(t *testing.T) {
 	require.Equal(t, []chat1.Coordinate{{}}, l.GetCoordinates(ctx, "none"))
 }
 
+// A fix that arrives while the tracker is stopped is old by the next Start,
+// which must not show it as the last coordinate.
+func TestLiveLocationIgnoresFixWhileStopped(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationIgnoresFixWhileStopped", 0)
+	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
+	ctx := context.Background()
+
+	<-l.Stop(ctx)
+	l.LocationUpdate(ctx, chat1.Coordinate{Lat: 1, Lon: 2})
+	l.Start(ctx, watchBugsTestUID)
+	require.Equal(t, []chat1.Coordinate{{}}, l.GetCoordinates(ctx, "none"))
+}
+
 // getMessageRecorder records the users a map update reads messages as.
 type getMessageRecorder struct {
 	*kbtest.MockChatHelper
