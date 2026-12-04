@@ -90,7 +90,7 @@ func (g *gregorMessageOrderer) waitOnWaiters(ctx context.Context, vers chat1.Inb
 	waiters []messageWaiterEntry,
 ) (res chan struct{}) {
 	res = make(chan struct{})
-	go func(ctx context.Context) {
+	go func() {
 		for _, w := range waiters {
 			select {
 			case <-w.cb:
@@ -99,7 +99,7 @@ func (g *gregorMessageOrderer) waitOnWaiters(ctx context.Context, vers chat1.Inb
 			}
 		}
 		close(res)
-	}(globals.BackgroundChatCtx(ctx, g.G()))
+	}()
 	return res
 }
 
@@ -279,8 +279,13 @@ func (g *PushHandler) goHandler(ctx context.Context, f func(context.Context) err
 	if !g.started {
 		return
 	}
-	bg := globals.WithStop(globals.BackgroundChatCtx(ctx, g.G()), g.handlerCtx)
-	g.eg.Go(func() error { return f(bg) })
+	bg, cancel := context.WithCancel(globals.BackgroundChatCtx(ctx, g.G()))
+	stopOnStop := context.AfterFunc(g.handlerCtx, cancel)
+	g.eg.Go(func() error {
+		defer cancel()
+		defer stopOnStop()
+		return f(bg)
+	})
 }
 
 func waitForTurnDone(ctx context.Context, turn <-chan struct{}) error {

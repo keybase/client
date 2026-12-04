@@ -71,12 +71,22 @@ func LogTagsFromString(tags string) map[string]string {
 }
 
 func CopyTagsToBackground(ctx context.Context) context.Context {
-	ret := context.Background()
-	if tags, ok := logger.LogTagsFromContext(ctx); ok {
+	return WithLogTagsFrom(context.Background(), ctx)
+}
+
+// WithLogTagsFrom returns parent carrying src's log tags. The result is
+// cancelled with parent, not with src.
+func WithLogTagsFrom(parent, src context.Context) context.Context {
+	if parent == nil {
+		// fail here, not at whatever later derives from a nil result
+		panic("libkb.WithLogTagsFrom: nil parent")
+	}
+	ret := parent
+	if tags, ok := logger.LogTagsFromContext(src); ok {
 		ret = logger.NewContextWithLogTags(ret, tags)
 		for key := range tags {
 			if ctxKey, ok := key.(withLogTagKey); ok {
-				if val, ok := ctx.Value(ctxKey).(string); ok && len(val) > 0 {
+				if val, ok := src.Value(ctxKey).(string); ok && len(val) > 0 {
 					ret = context.WithValue(ret, ctxKey, val)
 				}
 			}
