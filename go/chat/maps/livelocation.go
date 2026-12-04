@@ -34,10 +34,10 @@ type LiveLocationTracker struct {
 	// outlive a Stop, so a share carries on after a restart; they end at
 	// logout or at another user's Start.
 	sweptUID gregor1.UID
-	// run is what tracker goroutines run on; ended holds the runs ended since
-	// the last Stop, for it to wait on.
+	// run is what tracker goroutines run on; ended holds the ended runs whose
+	// trackers have not exited, for Stop to wait on.
 	run       *trackerRun
-	ended     []*trackerRun
+	ended     utils.StoppedGroups
 	trackers  map[types.LiveLocationKey]*locationTrack
 	lastCoord chat1.Coordinate
 	maxCoords int
@@ -108,16 +108,7 @@ func (l *LiveLocationTracker) Stop(ctx context.Context) chan struct{} {
 		l.stopLocked()
 	}
 	// a logout hook may have ended the run already
-	ended := l.ended
-	l.ended = nil
-	ch := make(chan struct{})
-	go func() {
-		for _, run := range ended {
-			_ = run.eg.Wait()
-		}
-		close(ch)
-	}()
-	return ch
+	return l.ended.Wait()
 }
 
 // stopLocked cancels the running trackers and forgets them in memory. Their
@@ -147,7 +138,7 @@ func (l *LiveLocationTracker) endRunLocked() {
 		return
 	}
 	l.run.cancel()
-	l.ended = append(l.ended, l.run)
+	l.ended.Add(&l.run.eg)
 	l.run = nil
 }
 
