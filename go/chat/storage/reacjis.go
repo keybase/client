@@ -181,7 +181,7 @@ type ReacjiStore struct {
 	globals.Contextified
 	utils.DebugLabeler
 
-	encryptedDB *encrypteddb.EncryptedDB
+	keyFn userKeyFn
 }
 
 // Keeps map counting emoji used in reactions for each user. Used to populate
@@ -194,17 +194,15 @@ type ReacjiStore struct {
 //	               ...
 //	        },
 func NewReacjiStore(g *globals.Context) *ReacjiStore {
-	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return GetSecretBoxKey(ctx, g.ExternalG())
-	}
-	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
-		return g.LocalChatDb
-	}
 	return &ReacjiStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "ReacjiStore", false),
-		encryptedDB:  encrypteddb.New(g.ExternalG(), dbFn, keyFn),
+		keyFn:        newUserKeyFn(g.ExternalG()),
 	}
+}
+
+func (s *ReacjiStore) encryptedDB(uid gregor1.UID) *encrypteddb.EncryptedDB {
+	return newUserEncryptedDB(s.G().ExternalG(), uid, s.keyFn)
 }
 
 func (s *ReacjiStore) dbKey(uid gregor1.UID) libkb.DbKey {
@@ -225,7 +223,7 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 
 	dbKey := s.dbKey(uid)
 	var entry reacjiDiskEntry
-	found, err := s.encryptedDB.Get(ctx, dbKey, &entry)
+	found, err := s.encryptedDB(uid).Get(ctx, dbKey, &entry)
 	switch {
 	case err != nil:
 		s.Debug(ctx, "unable to read reacji map: %v", err)
@@ -235,7 +233,7 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 	case entry.Version != reacjiDiskVersion:
 		// drop the history if our format changed
 		s.Debug(ctx, "Deleting reacjiCache found version %d, current version %d", entry.Version, reacjiDiskVersion)
-		if err = s.encryptedDB.Delete(ctx, dbKey); err != nil {
+		if err = s.encryptedDB(uid).Delete(ctx, dbKey); err != nil {
 			s.Debug(ctx, "unable to delete cache entry: %v", err)
 		}
 	default:
@@ -276,7 +274,7 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 // or DB nuke cleared the memory cache after gen was read. The key is fetched
 // before that check, since fetching it can wait on the logout.
 func (s *ReacjiStore) putLocked(ctx context.Context, uid gregor1.UID, cache ReacjiInternalStorage, gen uint64) error {
-	dat, err := s.encryptedDB.Encode(ctx, reacjiDiskEntry{
+	dat, err := s.encryptedDB(uid).Encode(ctx, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
 	})
@@ -284,7 +282,7 @@ func (s *ReacjiStore) putLocked(ctx context.Context, uid gregor1.UID, cache Reac
 		return err
 	}
 	return reacjiMemCache.Put(uid, cache, gen, func() error {
-		return s.encryptedDB.PutRaw(s.dbKey(uid), dat)
+		return s.encryptedDB(uid).PutRaw(s.dbKey(uid), dat)
 	})
 }
 
