@@ -15,15 +15,17 @@ import (
 // nuke cleared the data it was based on.
 var errMemCacheCleared = errors.New("local data was cleared during the update")
 
+var errNoUID = errors.New("no user given")
+
 // userDiskEntry is how a userMemCache's data is stored on disk.
 type userDiskEntry[T any] struct {
 	Version int
 	Data    T
 }
 
-// userMemCache holds one user's data in memory, and reads and writes it on
-// disk as a userDiskEntry of version. It stores and hands out copies, so no
-// caller ever holds the cached value.
+// userMemCache holds the active user's data in memory, and reads and writes
+// it on disk as a userDiskEntry of version. It stores and hands out copies, so
+// no caller ever holds the cached value.
 type userMemCache[T interface{ deepCopy() T }] struct {
 	version int
 
@@ -56,6 +58,10 @@ func (c *userMemCache[T]) empty() T {
 func (c *userMemCache[T]) get(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, fixup func(*T),
 ) (T, error) {
+	if uid.IsNil() {
+		var zero T
+		return zero, errNoUID
+	}
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	data, _, err := c.loadLocked(ctx, db, key, uid, fixup)
@@ -68,6 +74,9 @@ func (c *userMemCache[T]) get(ctx context.Context, db *encrypteddb.EncryptedDB, 
 func (c *userMemCache[T]) update(ctx context.Context, db *encrypteddb.EncryptedDB, key libkb.DbKey,
 	uid gregor1.UID, fixup func(*T), edit func(*T),
 ) error {
+	if uid.IsNil() {
+		return errNoUID
+	}
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	data, gen, err := c.loadLocked(ctx, db, key, uid, fixup)
@@ -93,12 +102,21 @@ func (c *userMemCache[T]) cached(uid gregor1.UID) (data T, gen uint64, found boo
 	}
 }
 
+// isActive reports whether uid is the user logged in on db's device. Only
+// their data is kept in memory.
+func isActive(db *encrypteddb.EncryptedDB, uid gregor1.UID) bool {
+	return uid.Eq(gregor1.UID(db.G().ActiveDevice.UID().ToBytes()))
+}
+
 // keepReadFailure keeps err, from reading uid's entry, for later reads, unless
-// a clear has happened since gen was read. It returns err.
-func (c *userMemCache[T]) keepReadFailure(uid gregor1.UID, gen uint64, err error) error {
+// a clear has happened since gen was read or uid is not the active user. It
+// returns err.
+func (c *userMemCache[T]) keepReadFailure(db *encrypteddb.EncryptedDB, uid gregor1.UID, gen uint64,
+	err error,
+) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen == c.gen {
+	if gen == c.gen && isActive(db, uid) {
 		c.failedUID = uid
 		c.failErr = err
 	}
@@ -108,7 +126,7 @@ func (c *userMemCache[T]) keepReadFailure(uid gregor1.UID, gen uint64, err error
 // loadLocked returns a private copy of uid's data and the generation to pass
 // to writeLocked, from memory or else from key in db. Data read from disk is
 // copied (so its maps are made), passed through fixup if it is not nil, and
-// cached. An entry that can never be read (corrupt, or boxed with a key this
+// cached if uid is the active user. An entry that can never be read (corrupt, or boxed with a key this
 // device no longer has) or that is in an older format is deleted and treated
 // as missing. Any other read error is returned, and nothing is deleted, so a
 // later write cannot replace the history with a near-empty one. Of those, an
@@ -128,7 +146,7 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 	found, err = db.Get(ctx, key, &entry)
 	switch {
 	case errors.Is(err, encrypteddb.ErrUnsupportedVersion):
-		return data, gen, c.keepReadFailure(uid, gen, err)
+		return data, gen, c.keepReadFailure(db, uid, gen, err)
 	case encrypteddb.IsUnusableData(err):
 		if err := db.Delete(ctx, key); err != nil {
 			return data, gen, err
@@ -137,7 +155,7 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 		return data, gen, err
 	case !found:
 	case entry.Version > c.version:
-		return data, gen, c.keepReadFailure(uid, gen,
+		return data, gen, c.keepReadFailure(db, uid, gen,
 			fmt.Errorf("entry version %d is newer than %d", entry.Version, c.version))
 	case entry.Version < c.version:
 		if err := db.Delete(ctx, key); err != nil {
@@ -152,15 +170,15 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen == c.gen {
+	if gen == c.gen && isActive(db, uid) {
 		c.uid = uid
 		c.data = data.deepCopy()
 	}
 	return data, gen, nil
 }
 
-// writeLocked stores data for uid under key in db, then caches a copy of it,
-// unless a logout or DB nuke cleared the cache since gen was read; then it
+// writeLocked stores data for uid under key in db, then caches a copy of it
+// if uid is the active user, unless a logout or DB nuke cleared the cache since gen was read; then it
 // writes nothing and fails with errMemCacheCleared. data is encoded (the
 // device key lookup, and boxing) before mu is taken. The disk write runs
 // under mu, so the gen check and the write are atomic, which means the logout
@@ -182,8 +200,10 @@ func (c *userMemCache[T]) writeLocked(ctx context.Context, db *encrypteddb.Encry
 	if err := db.PutRaw(key, dat); err != nil {
 		return err
 	}
-	c.uid = uid
-	c.data = data.deepCopy()
+	if isActive(db, uid) {
+		c.uid = uid
+		c.data = data.deepCopy()
+	}
 	return nil
 }
 

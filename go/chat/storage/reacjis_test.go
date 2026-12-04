@@ -38,7 +38,10 @@ func setupReacjiTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKe
 	tc.ChatG.EmojiSource = types.DummyEmojiSource{}
 	reacjiMemCache.clearMemCaches()
 	t.Cleanup(reacjiMemCache.clearMemCaches)
-	return tc, &testKey{key: [32]byte{1}}, gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
+	// the cache keeps only the active user's data
+	var devices kbtest.TestDevices
+	uid := devices.SwitchTo(tc.TestContext, "testuser")
+	return tc, &testKey{key: [32]byte{1}}, uid
 }
 
 func newTestReacjiStore(tc kbtest.ChatTestContext, k *testKey) *ReacjiStore {
@@ -317,6 +320,38 @@ func TestReacjiStoreLeftoverCallAfterSwitch(t *testing.T) {
 	devices.SwitchTo(tc.TestContext, "testuser")
 	reacjiMemCache.clearMemCaches()
 	require.Equal(t, map[string]int{":tada:": 1}, store.GetInternalStore(ctx, alice).FrequencyMap)
+}
+
+func (c *userMemCache[T]) cachedUID() gregor1.UID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.uid
+}
+
+// A late call for a user who is no longer logged in must not take the cache
+// from the active user.
+func TestReacjiStoreCachesOnlyActiveUser(t *testing.T) {
+	tc, k, uid := setupReacjiTest(t, "reacjiCachesOnlyActiveUser")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+
+	require.NoError(t, store.PutReacji(ctx, uid, ":tada:"))
+	require.Empty(t, store.GetInternalStore(ctx, gregor1.UID(libkb.UsernameToUID("testuser2").ToBytes())).FrequencyMap)
+	require.Equal(t, uid, reacjiMemCache.cachedUID(), "another user's read took the cache")
+}
+
+// An empty uid is nobody's: refuse it rather than serve or save under it.
+func TestReacjiStoreRefusesEmptyUID(t *testing.T) {
+	tc, k, _ := setupReacjiTest(t, "reacjiRefusesEmptyUID")
+	defer tc.Cleanup()
+	ctx := context.TODO()
+	store := newTestReacjiStore(tc, k)
+
+	require.Error(t, store.PutReacji(ctx, nil, ":tada:"))
+	_, found, err := tc.G.LocalChatDb.GetRaw(store.dbKey(nil))
+	require.NoError(t, err)
+	require.False(t, found, "a put for an empty uid was saved")
 }
 
 // The history is capped, but never by evicting the reacji being saved: a new

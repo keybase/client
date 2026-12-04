@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/keybase/client/go/kbtest"
-	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/stretchr/testify/require"
@@ -16,7 +15,10 @@ func setupGiphyTest(t *testing.T, name string) (kbtest.ChatTestContext, *testKey
 	tc := setupCommonTest(t, name)
 	giphyMemCache.clearMemCaches()
 	t.Cleanup(giphyMemCache.clearMemCaches)
-	return tc, &testKey{key: [32]byte{1}}, gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
+	// the cache keeps only the active user's data
+	var devices kbtest.TestDevices
+	uid := devices.SwitchTo(tc.TestContext, "testuser")
+	return tc, &testKey{key: [32]byte{1}}, uid
 }
 
 func newTestGiphyStore(tc kbtest.ChatTestContext, k *testKey) *GiphyStore {
