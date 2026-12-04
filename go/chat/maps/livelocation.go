@@ -609,6 +609,9 @@ func (l *LiveLocationTracker) StopAllTracking(ctx context.Context) {
 	for _, t := range l.trackers {
 		t.Stop()
 	}
+	// forget them now rather than when their goroutines exit, so a Start
+	// before then can't keep them running
+	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	l.saveLocked(ctx)
 }
 

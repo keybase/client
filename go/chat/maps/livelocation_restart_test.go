@@ -135,3 +135,22 @@ func TestLiveLocationStopWaitsAfterLogout(t *testing.T) {
 		require.FailNow(t, "Stop timed out")
 	}
 }
+
+// StopAllTracking ends every share at once: nothing is reported as tracking
+// afterwards, even before the stopped trackers' goroutines have exited, and a
+// repeated Start doesn't bring them back.
+func TestLiveLocationStopAllTrackingForgetsTrackers(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationStopAllTrackingForgetsTrackers", 0)
+	ui := &blockingClearChatUI{release: make(chan struct{})}
+	l := newLiveLocationBugsTestTracker(t, tc, ui)
+	ctx := context.Background()
+	defer close(ui.release)
+
+	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
+	require.Eventually(t, func() bool { return ui.Watches() == 1 }, 5*time.Second, time.Millisecond)
+
+	l.StopAllTracking(ctx)
+	require.False(t, l.ActivelyTracking(ctx), "a stopped share is still reported as tracking")
+	l.Start(ctx, watchBugsTestUID)
+	require.False(t, l.ActivelyTracking(ctx), "a repeated Start brought back a stopped share")
+}
