@@ -7,6 +7,7 @@ import (
 
 	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/encrypteddb"
+	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/stretchr/testify/require"
@@ -26,8 +27,9 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 	key[0] = 1
 	newStore := func() *ReacjiStore {
 		s := NewReacjiStore(tc.Context())
-		s.encryptedDB = encrypteddb.New(tc.G,
+		db := encrypteddb.New(tc.G,
 			func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb }, fixedKeyFn(&key))
+		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return db }
 		return s
 	}
 	uid := gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
@@ -53,4 +55,29 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 
 	data := newStore().GetInternalStore(ctx, uid)
 	require.Equal(t, workers*iters, data.FrequencyMap[":tada:"])
+}
+
+// A write for one user that runs after another user became active must not
+// encrypt that user's history with the new user's key.
+func TestReacjiStoreUsesUIDKey(t *testing.T) {
+	tc := setupCommonTest(t, "reacjiUIDKey")
+	defer tc.Cleanup()
+	tc.ChatG.EmojiSource = types.DummyEmojiSource{}
+	reacjiMemCache.clearMemCaches()
+	defer reacjiMemCache.clearMemCaches()
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+
+	uidA := devices.SwitchTo(tc.TestContext, "testuser")
+	require.NoError(t, NewReacjiStore(tc.Context()).PutReacji(ctx, uidA, ":tada:"))
+
+	reacjiMemCache.clearMemCaches()
+	devices.SwitchTo(tc.TestContext, "testuser2")
+	lateErr := NewReacjiStore(tc.Context()).PutReacji(ctx, uidA, ":joy:")
+
+	reacjiMemCache.clearMemCaches()
+	devices.SwitchTo(tc.TestContext, "testuser")
+	data := NewReacjiStore(tc.Context()).GetInternalStore(ctx, uidA)
+	require.Equal(t, map[string]int{":tada:": 1}, data.FrequencyMap)
+	require.Error(t, lateErr)
 }

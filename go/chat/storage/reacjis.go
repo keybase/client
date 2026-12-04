@@ -151,7 +151,7 @@ type ReacjiStore struct {
 	globals.Contextified
 	utils.DebugLabeler
 
-	encryptedDB *encrypteddb.EncryptedDB
+	encryptedDB func(uid gregor1.UID) *encrypteddb.EncryptedDB
 }
 
 // Keeps map counting emoji used in reactions for each user. Used to populate
@@ -164,16 +164,12 @@ type ReacjiStore struct {
 //	               ...
 //	        },
 func NewReacjiStore(g *globals.Context) *ReacjiStore {
-	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return GetSecretBoxKey(ctx, g.ExternalG())
-	}
-	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
-		return g.LocalChatDb
-	}
 	return &ReacjiStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "ReacjiStore", false),
-		encryptedDB:  encrypteddb.New(g.ExternalG(), dbFn, keyFn),
+		encryptedDB: func(uid gregor1.UID) *encrypteddb.EncryptedDB {
+			return NewLocalChatDBWithUID(g.ExternalG(), uid)
+		},
 	}
 }
 
@@ -195,7 +191,7 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 
 	dbKey := s.dbKey(uid)
 	var entry reacjiDiskEntry
-	found, err := s.encryptedDB.Get(ctx, dbKey, &entry)
+	found, err := s.encryptedDB(uid).Get(ctx, dbKey, &entry)
 	if err != nil || !found {
 		s.Debug(ctx, "reacji map not found on disk")
 		return cache
@@ -204,7 +200,7 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 	if entry.Version != reacjiDiskVersion {
 		// drop the history if our format changed
 		s.Debug(ctx, "Deleting reacjiCache found version %d, current version %d", entry.Version, reacjiDiskVersion)
-		if err = s.encryptedDB.Delete(ctx, dbKey); err != nil {
+		if err = s.encryptedDB(uid).Delete(ctx, dbKey); err != nil {
 			s.Debug(ctx, "unable to delete cache entry: %v", err)
 		}
 		return cache
@@ -245,7 +241,7 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 	cache.MtimeMap[shortCode] = gregor1.ToTime(time.Now())
 
 	dbKey := s.dbKey(uid)
-	err := s.encryptedDB.Put(ctx, dbKey, reacjiDiskEntry{
+	err := s.encryptedDB(uid).Put(ctx, dbKey, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
 	})
@@ -269,7 +265,7 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 	cache := s.populateCacheLocked(ctx, uid)
 	cache.SkinTone = skinTone
 	dbKey := s.dbKey(uid)
-	err := s.encryptedDB.Put(ctx, dbKey, reacjiDiskEntry{
+	err := s.encryptedDB(uid).Put(ctx, dbKey, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
 	})
