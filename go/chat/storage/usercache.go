@@ -102,12 +102,12 @@ func (c *userMemCache[T]) cached(uid gregor1.UID) (data T, gen uint64, found boo
 // keepReadFailure keeps err, from reading uid's entry, for later reads, unless
 // a clear has happened since gen was read or uid is not the active user. It
 // returns err.
-func (c *userMemCache[T]) keepReadFailure(db *encrypteddb.EncryptedDB, uid gregor1.UID, gen uint64,
+func (c *userMemCache[T]) keepReadFailure(g *libkb.GlobalContext, uid gregor1.UID, gen uint64,
 	err error,
 ) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen == c.gen && utils.IsActiveUser(db.G(), uid) {
+	if gen == c.gen && utils.IsActiveUser(g, uid) {
 		c.failedUID = uid
 		c.failErr = err
 	}
@@ -146,14 +146,14 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 	found, err = db.Get(ctx, key, &entry)
 	switch {
 	case errors.Is(err, encrypteddb.ErrUnsupportedVersion):
-		return data, gen, c.keepReadFailure(db, uid, gen, err)
+		return data, gen, c.keepReadFailure(db.G(), uid, gen, err)
 	case errors.Is(err, encrypteddb.ErrUndecodable) && c.newerOnDisk(ctx, db, key):
-		return data, gen, c.keepReadFailure(db, uid, gen,
+		return data, gen, c.keepReadFailure(db.G(), uid, gen,
 			fmt.Errorf("entry from a newer client can't be decoded: %v", err))
 	case err != nil && !encrypteddb.IsUnusableData(err):
 		return data, gen, err
 	case found && entry.Version > c.version:
-		return data, gen, c.keepReadFailure(db, uid, gen,
+		return data, gen, c.keepReadFailure(db.G(), uid, gen,
 			fmt.Errorf("entry version %d is newer than %d", entry.Version, c.version))
 	case found && entry.Version == c.version:
 		data = entry.Data.deepCopy()
@@ -174,15 +174,15 @@ func (c *userMemCache[T]) loadLocked(ctx context.Context, db *encrypteddb.Encryp
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen == c.gen {
-		c.cacheLocked(db, uid, data)
+		c.cacheLocked(db.G(), uid, data)
 	}
 	return data, gen, nil
 }
 
 // cacheLocked keeps a copy of data in memory, if uid is the active user.
 // Callers hold mu.
-func (c *userMemCache[T]) cacheLocked(db *encrypteddb.EncryptedDB, uid gregor1.UID, data T) {
-	if !utils.IsActiveUser(db.G(), uid) {
+func (c *userMemCache[T]) cacheLocked(g *libkb.GlobalContext, uid gregor1.UID, data T) {
+	if !utils.IsActiveUser(g, uid) {
 		return
 	}
 	c.uid = uid
@@ -214,7 +214,7 @@ func (c *userMemCache[T]) writeLocked(ctx context.Context, db *encrypteddb.Encry
 	if err := db.PutRaw(key, dat); err != nil {
 		return err
 	}
-	c.cacheLocked(db, uid, data)
+	c.cacheLocked(db.G(), uid, data)
 	return nil
 }
 
