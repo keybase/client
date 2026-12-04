@@ -204,3 +204,53 @@ func TestConvLoaderStopWaitsOnlyForItsRun(t *testing.T) {
 	}
 	stopConvLoader(t, loader)
 }
+
+// A Start while started ends the previous run; a later Stop (logout, or test
+// cleanup) still waits for that run's load to exit.
+func TestConvLoaderStopWaitsForSupersededRun(t *testing.T) {
+	loader, clock := newConvLoaderRestartTest(t, "convLoaderStopWaitsForSupersededRun")
+	ctx := context.TODO()
+	loading := make(chan struct{})
+	release := make(chan struct{})
+	job := countedJob(new(atomic.Int32))
+	job.PostLoadHook = func(context.Context, chat1.ThreadView, types.ConvLoaderJob) {
+		close(loading)
+		<-release
+	}
+
+	loader.Start(ctx, convLoaderTestAlice)
+	require.NoError(t, loader.Queue(ctx, job))
+	clock.BlockUntil(1)
+	clock.Advance(time.Hour)
+	<-loading
+	loader.Start(ctx, convLoaderTestBob)
+	stopped := loader.Stop(ctx)
+	select {
+	case <-stopped:
+		close(release)
+		require.FailNow(t, "Stop did not wait for the superseded run's load")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Stop timed out")
+	}
+}
+
+// The runs that each restart ends are let go once their loops exit.
+func TestConvLoaderEndedRunsArePruned(t *testing.T) {
+	loader, _ := newConvLoaderRestartTest(t, "convLoaderEndedRunsArePruned")
+	ctx := context.TODO()
+	for range 10 {
+		loader.Start(ctx, convLoaderTestAlice)
+		loader.Start(ctx, convLoaderTestBob)
+	}
+	require.Eventually(t, func() bool {
+		loader.Lock()
+		defer loader.Unlock()
+		return loader.stopped.Pending() == 0
+	}, 5*time.Second, time.Millisecond, "ended runs were kept after their loops exited")
+	stopConvLoader(t, loader)
+}
