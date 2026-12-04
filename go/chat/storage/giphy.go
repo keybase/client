@@ -86,6 +86,11 @@ func (i *giphyMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
 
 var giphyMemCache = newGiphyMemCacheImpl()
 
+// giphyStoreLock guards every GiphyStore's use of giphyMemCache, whose map is
+// shared. Callers make a new GiphyStore per call, so a lock on the store would
+// not cover them.
+var giphyStoreLock sync.Mutex
+
 type giphyDiskEntry struct {
 	Version int
 	Data    GiphyInternalStorage
@@ -93,7 +98,6 @@ type giphyDiskEntry struct {
 
 type GiphyStore struct {
 	globals.Contextified
-	sync.Mutex
 	utils.DebugLabeler
 
 	encryptedDB *encrypteddb.EncryptedDB
@@ -165,8 +169,8 @@ func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (
 }
 
 func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
-	s.Lock()
-	defer s.Unlock()
+	giphyStoreLock.Lock()
+	defer giphyStoreLock.Unlock()
 	cache := s.populateCacheLocked(ctx, uid)
 	resultItem, ok := cache.Results[giphy.TargetUrl]
 	if !ok {
@@ -196,8 +200,8 @@ type giphyFrequencyResultWithScore struct {
 // GiphyResults returns the user's most frequently used giphy results.
 // Results are ordered by frequency and then alphabetically but may be empty
 func (s *GiphyStore) GiphyResults(ctx context.Context, uid gregor1.UID, limit int) []chat1.GiphySearchResult {
-	s.Lock()
-	defer s.Unlock()
+	giphyStoreLock.Lock()
+	defer giphyStoreLock.Unlock()
 
 	cache := s.populateCacheLocked(ctx, uid)
 

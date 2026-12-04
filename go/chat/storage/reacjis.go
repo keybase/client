@@ -122,6 +122,11 @@ func (i *reacjiMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
 
 var reacjiMemCache = newReacjiMemCacheImpl()
 
+// reacjiStoreLock guards every ReacjiStore's use of reacjiMemCache, whose maps
+// are shared. Callers make a new ReacjiStore per call, so a lock on the store
+// would not cover them.
+var reacjiStoreLock sync.Mutex
+
 type reacjiPair struct {
 	name  string
 	score float64
@@ -144,7 +149,6 @@ type reacjiDiskEntry struct {
 
 type ReacjiStore struct {
 	globals.Contextified
-	sync.Mutex
 	utils.DebugLabeler
 
 	encryptedDB *encrypteddb.EncryptedDB
@@ -230,8 +234,8 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 }
 
 func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode string) error {
-	s.Lock()
-	defer s.Unlock()
+	reacjiStoreLock.Lock()
+	defer reacjiStoreLock.Unlock()
 	if !EmojiHasAlias(shortCode) && !globals.EmojiPattern.MatchString(shortCode) {
 		return nil
 	}
@@ -255,8 +259,8 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 	skinTone keybase1.ReacjiSkinTone,
 ) error {
-	s.Lock()
-	defer s.Unlock()
+	reacjiStoreLock.Lock()
+	defer reacjiStoreLock.Unlock()
 
 	if skinTone > 5 {
 		skinTone = 0
@@ -277,8 +281,8 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 }
 
 func (s *ReacjiStore) GetInternalStore(ctx context.Context, uid gregor1.UID) ReacjiInternalStorage {
-	s.Lock()
-	defer s.Unlock()
+	reacjiStoreLock.Lock()
+	defer reacjiStoreLock.Unlock()
 	return s.populateCacheLocked(ctx, uid)
 }
 
@@ -286,17 +290,18 @@ func (s *ReacjiStore) GetInternalStore(ctx context.Context, uid gregor1.UID) Rea
 // `DefaultTopReacjis` if there is not enough history. Results are ordered by
 // frequency and then alphabetically.
 func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1.UserReacjis {
-	s.Lock()
-	defer s.Unlock()
-
-	customMap := make(map[string]string)
-	customMapNoAnim := make(map[string]string)
-	cache := s.populateCacheLocked(ctx, uid)
 	noAnim, err := s.G().EmojiSource.AnimationsDisabled(ctx)
 	if err != nil {
 		s.Debug(ctx, "UserReacjis: failed to read animation setting: %s", err)
 		noAnim = false
 	}
+
+	reacjiStoreLock.Lock()
+	defer reacjiStoreLock.Unlock()
+
+	customMap := make(map[string]string)
+	customMapNoAnim := make(map[string]string)
+	cache := s.populateCacheLocked(ctx, uid)
 	// resolve custom emoji
 	for name := range cache.FrequencyMap {
 		if s.G().EmojiSource.IsStockEmoji(name) {
