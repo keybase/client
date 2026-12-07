@@ -44,9 +44,9 @@ named still needs its own entry.
 
 - **Files:** `src/node-haste/DependencyGraph.js`
 - **Why:** `react-native-worklets` Bundle Mode writes `react-native-worklets/.worklets/<hash>.js` during the babel transform. Metro's file map never crawled those files, so bundling fails with `Failed to get the SHA-1 for: .../.worklets/<n>.js`. The hunk hands such paths a throwaway hash.
-- **Upstream:** not ours. It is the patch worklets ships for Bundle Mode, in `software-mansion/react-native-reanimated` under `packages/react-native-worklets/bundleMode/patches/patch-package/`. Still shipped there (checked 2026-11-12).
+- **Upstream:** not ours. It is the patch worklets ships for Bundle Mode, in `software-mansion/react-native-reanimated` under `packages/react-native-worklets/bundleMode/patches/patch-package/`; ours is its `metro+0.88.0+001+bundle-mode.patch`. That directory's `metro-dev-bytecode` and `metro-config` 0.88 patches are only for the optional development-bytecode setup, which we don't use (checked 2026-12-07).
 - **Remove when:** worklets stops shipping the metro patch (Metro supports these modules natively), or we turn Bundle Mode off (`worklets.staticFeatureFlags.BUNDLE_MODE_ENABLED` in `package.json`).
-- **Check:** on a metro bump, re-take the hunk from that upstream directory rather than porting ours. Confirm the patch landed on the copy Expo bundles with (`require.resolve('@expo/metro/metro/node-haste/DependencyGraph')`; there must be one metro install), then `rm -f node_modules/react-native-worklets/.worklets/*.js` and run `expo export:embed --reset-cache`.
+- **Check:** on a metro bump, re-take the hunk from that upstream directory rather than porting ours. Confirm the patch landed on the copy Expo bundles with (`require.resolve('@expo/metro/metro/node-haste/DependencyGraph')`; there must be one metro install: the `**/metro*` resolutions in `package.json` hold every copy on the version Expo's `@expo/metro` pins), then `rm -f node_modules/react-native-worklets/.worklets/*.js` and run `expo export:embed --reset-cache`.
 
 ## metro-runtime
 
@@ -54,7 +54,7 @@ named still needs its own entry.
 
 - **Files:** `src/modules/HMRClient.js`
 - **Why:** in Bundle Mode a hot update is evaluated on the JS runtime only, so worklet runtimes keep running the old module. The hunk forwards each update through `__workletsModuleProxy.propagateModuleUpdate`. Dev only.
-- **Upstream:** not ours; same source and state as the `metro` patch above (checked 2026-11-12).
+- **Upstream:** not ours; same source and state as the `metro` patch above; upstream's `metro-runtime+0.88.0.patch` (checked 2026-12-07).
 - **Remove when:** same as the `metro` patch. The two go together.
 - **Check:** dev build: edit a worklet body, save, and the running animation or gesture must pick up the change without a reload.
 

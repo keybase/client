@@ -5,7 +5,7 @@ PODS:
     - ReactNativeDependencies
   - EXConstants (58.0.16):
     - ExpoModulesCore
-  - Expo (58.1.0):
+  - Expo (58.1.1):
     - ExpoModulesCore
     - ExpoModulesJSI
     - hermes-engine
@@ -2811,7 +2811,7 @@ SPEC CHECKSUMS:
   boost: 8502bfdc46e2804408af2e163049ece181009af4
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
   EXConstants: aeda76f4be923fc719522ae162dd0b8c6483f9cc
-  Expo: 58f7b09c8b550a1417b8bdeeba7dcdd4056d5338
+  Expo: ec2e40090f9e4075663665bd13f944d85e61f882
   ExpoAsset: eda9e4844b55b78d4e71a0e2de767a038f3a0806
   ExpoAudio: 04b22b00783fe443c15121138f827b808fdf8c71
   ExpoCamera: 5d9ae8e9c52e102d9a21b2a903478dcd79ce3ddc

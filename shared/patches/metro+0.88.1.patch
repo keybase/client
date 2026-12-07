@@ -1,20 +1,21 @@
 diff --git a/node_modules/metro/src/node-haste/DependencyGraph.js b/node_modules/metro/src/node-haste/DependencyGraph.js
-index 3a76e63..0bd66c5 100644
+index 672a1b0..5464fc1 100644
 --- a/node_modules/metro/src/node-haste/DependencyGraph.js
 +++ b/node_modules/metro/src/node-haste/DependencyGraph.js
-@@ -33,6 +33,11 @@ function getOrCreateMap(map, field) {
+@@ -36,6 +36,12 @@ function getOrCreateMap(map, field) {
    }
    return subMap;
  }
 +
-+const workletsDirPath = _nodePath.default.join(
++const workletsDirPath = `${_nodePath.default.sep}${_nodePath.default.join(
 +  "react-native-worklets",
 +  ".worklets",
-+);
++)}${_nodePath.default.sep}`;
++
  class DependencyGraph extends _nodeEvents.default {
    #packageCache;
    #dependencyPlugin;
-@@ -137,6 +142,14 @@ class DependencyGraph extends _nodeEvents.default {
+@@ -165,6 +171,14 @@ class DependencyGraph extends _nodeEvents.default {
      return (0, _nullthrows.default)(this._fileSystem).getAllFiles();
    }
    async getOrComputeSha1(mixedPath) {
