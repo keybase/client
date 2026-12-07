@@ -544,13 +544,17 @@ func (u *Unfurler) previewScrape(ctx context.Context, uid gregor1.UID, convID ch
 	// keeps the caller's log tags and identify behaviour and drops only the
 	// caller's cancellation. the scraper bounds the work with its own request
 	// timeout. logout still cancels it.
-	scrapeCtx := globals.WithStop(context.WithoutCancel(ctx), u.G().SessionContext())
+	scrapeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopOnLogout := context.AfterFunc(u.G().SessionContext(), cancel)
 	type scrapeRes struct {
 		unfurl chat1.Unfurl
 		err    error
 	}
 	ch := make(chan scrapeRes, 1)
 	go func() {
+		// the scrape can outlive this call, so release it when the scrape ends
+		defer cancel()
+		defer stopOnLogout()
 		unfurl, err := u.groupedScrapeAndPackage(scrapeCtx, uid, convID, url)
 		ch <- scrapeRes{unfurl: unfurl, err: err}
 	}()
@@ -687,7 +691,7 @@ func (u *Unfurler) unfurl(ctx context.Context, outboxID chat1.OutboxID) {
 	}
 	// Detach from the caller so the RPC ending does not kill the scrape, and
 	// cancel it when the chat session ends.
-	ctx = globals.WithStop(libkb.CopyTagsToBackground(ctx), u.G().SessionContext())
+	ctx = libkb.WithLogTagsFrom(u.G().SessionContext(), ctx)
 	f := func(ctx context.Context) (unfurl *chat1.Unfurl, err error) {
 		defer func() { u.testingSendUnfurl(unfurl) }()
 		defer u.doneUnfurling(outboxID)

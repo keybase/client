@@ -258,8 +258,12 @@ func ChatCtx(ctx context.Context, g *Context, mode keybase1.TLFIdentifyBehavior,
 	return res
 }
 
+// BackgroundChatCtx returns a context for work that outlives sourceCtx. It
+// carries sourceCtx's chat values and is cancelled when the chat session ends,
+// so logout does not wait out work it already started. It only layers values
+// on the session context, so it registers nothing there and needs no release.
 func BackgroundChatCtx(sourceCtx context.Context, g *Context) context.Context {
-	rctx := libkb.CopyTagsToBackground(sourceCtx)
+	rctx := libkb.WithLogTagsFrom(g.SessionContext(), sourceCtx)
 	if epoch, ok := ctxChatSession(sourceCtx); ok {
 		rctx = context.WithValue(rctx, chatSessionKey, epoch)
 	}
@@ -287,19 +291,5 @@ func BackgroundChatCtx(sourceCtx context.Context, g *Context) context.Context {
 	if IsEmojiHarvesterCtx(sourceCtx) {
 		rctx = CtxMakeEmojiHarvester(rctx)
 	}
-	// Detach from the RPC context (CopyTagsToBackground) but still die on
-	// logout. Otherwise Stop waits out whatever this goroutine already started.
-	return WithStop(rctx, g.SessionContext())
-}
-
-// WithStop returns a context that carries ctx's values and is cancelled when
-// ctx or stop is done. A nil stop returns ctx unchanged.
-func WithStop(ctx, stop context.Context) context.Context {
-	if stop == nil {
-		return ctx
-	}
-	child, cancel := context.WithCancel(ctx)
-	stopAfter := context.AfterFunc(stop, cancel)
-	context.AfterFunc(child, func() { stopAfter() })
-	return child
+	return rctx
 }

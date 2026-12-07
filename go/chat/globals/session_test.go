@@ -3,7 +3,6 @@ package globals
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/keybase/client/go/libkb"
 	"github.com/stretchr/testify/require"
@@ -52,21 +51,4 @@ func TestChatSessionContextCancelledOnLogout(t *testing.T) {
 
 	c.MarkChatReady()
 	require.NoError(t, c.SessionContext().Err())
-}
-
-func TestWithStopCancelsWhenParentStops(t *testing.T) {
-	parent, cancel := context.WithCancel(context.Background())
-	child := WithStop(context.WithValue(context.Background(), chatSessionKey, uint64(3)), parent)
-	require.NoError(t, child.Err())
-	epoch, ok := ctxChatSession(child)
-	require.True(t, ok)
-	require.Equal(t, uint64(3), epoch)
-
-	cancel()
-	select {
-	case <-child.Done():
-	case <-time.After(time.Second):
-		require.Fail(t, "child was not cancelled")
-	}
-	require.ErrorIs(t, child.Err(), context.Canceled)
 }
