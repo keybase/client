@@ -1,0 +1,20 @@
+packaging/linux/tuxbot/bot/tuxbot/tuxbot.go
+  s_3e517233946487::t_2be1ed62cf1941 346-347,353-354,357
+  s_3e517233946487::t_6a3974a4ef9c6e 308-309,316-317,320
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "62ea1740ce42e927d8ff993098b73902753060f4",
+  "prompts": {},
+  "sessions": {
+    "s_3e517233946487": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "77c6ec8d-db5b-4595-b550-e5a9b4518553",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
