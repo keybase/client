@@ -248,3 +248,23 @@ func TestEmojiAliasLookupDiskHitIsKept(t *testing.T) {
 		require.NoError(t, g.LocalChatDb.Delete(s.dbKey(uid)))
 	}
 }
+
+// A team-only fetch, as the first after a login, does not stand in for the
+// full lookup on disk.
+func TestEmojiAliasLookupPartialFetchKeepsFull(t *testing.T) {
+	ctc, _ := setupChatTest(t, "emojipartial")
+	defer ctc.Cleanup()
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+	s := NewDevConvEmojiSource(ctc.Context(), nil)
+	uid := devices.SwitchTo(ctc.TestContext, "testuser")
+	full := map[string]chat1.Emoji{"party": {Alias: "party"}, "team": {Alias: "team"}}
+	require.NoError(t, s.putAliasLookup(ctx, uid, full, chat1.EmojiFetchOpts{}))
+
+	require.NoError(t, s.OnLogout(libkb.NewMetaContextForTest(ctc.TestContext)))
+	require.NoError(t, s.putAliasLookup(ctx, uid, map[string]chat1.Emoji{"team": {Alias: "team"}},
+		chat1.EmojiFetchOpts{OnlyInTeam: true}))
+	res, err := s.getAliasLookup(ctx, uid)
+	require.NoError(t, err)
+	require.Equal(t, full, res)
+}

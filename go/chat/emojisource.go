@@ -176,16 +176,14 @@ func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID
 ) error {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	// set this if it is blank, or a full fetch
-	if !opts.OnlyInTeam || s.aliasLookup == nil || !uid.Eq(s.aliasLookupUID) {
-		s.aliasLookup = aliasLookup
-		s.aliasLookupUID = uid
+	// Only a full fetch is kept; after a partial one the next lookup reads the
+	// full lookup from disk.
+	if opts.OnlyInTeam {
+		return nil
 	}
-	// only commit to disk if this is a full lookup
-	if !opts.OnlyInTeam {
-		return s.encryptedDB(uid).Put(ctx, s.dbKey(uid), s.aliasLookup)
-	}
-	return nil
+	s.aliasLookup = aliasLookup
+	s.aliasLookupUID = uid
+	return s.encryptedDB(uid).Put(ctx, s.dbKey(uid), s.aliasLookup)
 }
 
 func (s *DevConvEmojiSource) addAdvanced(ctx context.Context, uid gregor1.UID,
