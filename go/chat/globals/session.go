@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/keybase/client/go/libkb"
+	"github.com/keybase/client/go/protocol/gregor1"
 )
 
 type (
@@ -37,16 +38,18 @@ func (c *ChatContext) BeginChatLogout() {
 	c.sessionCtx = cancelled
 }
 
-// PrepareChatSession installs a live context for the next account's background
-// work, unless the current one is still live (chat starts twice at startup).
-// The session stays blocked until MarkChatReady.
-func (c *ChatContext) PrepareChatSession() {
+// PrepareChatSession installs a live context for uid's background work, unless
+// the current one is still live and was made for uid (chat starts twice at
+// startup). The session stays blocked until MarkChatReady.
+func (c *ChatContext) PrepareChatSession(uid gregor1.UID) {
 	c.sessionMu.Lock()
 	defer c.sessionMu.Unlock()
-	if c.sessionCtx != nil && c.sessionCtx.Err() == nil {
+	if c.sessionCtx != nil && c.sessionCtx.Err() == nil && uid.Eq(c.sessionUID) {
 		return
 	}
+	c.cancelSessionLocked()
 	c.sessionCtx, c.sessionCancel = context.WithCancel(context.Background())
+	c.sessionUID = uid
 }
 
 func (c *ChatContext) MarkChatReady() {

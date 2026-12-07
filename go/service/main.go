@@ -482,7 +482,7 @@ func (d *Service) startChatModules() {
 		g := globals.NewContext(d.G(), d.ChatG())
 		// Fresh context before modules start, so their background work is not
 		// parented on the context BeginChatLogout just cancelled.
-		g.PrepareChatSession()
+		g.PrepareChatSession(uid)
 		g.PushHandler.Start(context.Background(), uid)
 		g.MessageDeliverer.Start(context.Background(), uid)
 		g.ConvLoader.Start(context.Background(), uid)

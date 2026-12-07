@@ -9,6 +9,7 @@ import (
 	"github.com/keybase/client/go/badges"
 	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/libkb"
+	"github.com/keybase/client/go/protocol/gregor1"
 )
 
 var (
@@ -59,6 +60,8 @@ type ChatContext struct {
 	// Nil until first use; tests that never log in get a live context.
 	sessionCtx    context.Context
 	sessionCancel context.CancelFunc
+	// sessionUID is the user PrepareChatSession made sessionCtx for.
+	sessionUID gregor1.UID
 }
 
 func (c *ChatContext) Describe() string {
