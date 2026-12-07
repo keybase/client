@@ -3086,58 +3086,58 @@
     modern-tar "^0.8.6"
     yargs "^18.0.0"
 
-"@react-native-community/cli-clean@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-clean/-/cli-clean-21.1.1.tgz#450674d96e626d071570e0800bfa5bf8f281c46e"
-  integrity sha512-6vOG/NgBXDEmFsB7cgUE83kpzi+AfsgEl/xzOqC+sxUQZsbKsF8hNEPECjk62RMVrI5Cp8UMpUWXpyAib7KhQg==
+"@react-native-community/cli-clean@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-clean/-/cli-clean-21.1.2.tgz#ebd0a60f5e5d3ee9a86e42c9212744a3525b4eea"
+  integrity sha512-8lHG7h8Q5t1BJwQ32IvkE9buQyfqd/Tm0CtGECVuSN8Wwq56hpGm5wFB5FfV7Ws9hXQy8f/VvvqfraNaSMtvGA==
   dependencies:
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-tools" "21.1.2"
     execa "^5.0.0"
     fast-glob "^3.3.2"
     picocolors "^1.1.1"
 
-"@react-native-community/cli-config-android@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-config-android/-/cli-config-android-21.1.1.tgz#9f5636cbff1e68d340124f9f486684c0a0209c17"
-  integrity sha512-z0uWoIflCWWclllEbd9kYxR87Bw3BAb5ycXJ6B5rpgbdnjynrAA6B816zqFcOxYuQOY3Y4+hgti0xMbjBFlAtg==
+"@react-native-community/cli-config-android@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-config-android/-/cli-config-android-21.1.2.tgz#f5ca7745195430a17e5e06d08c64467216512eea"
+  integrity sha512-hlnm4TT7leTWi3uM1AvMEADYEev/ndSYCZbYv5qhKIBSg4JbM/xgYLOX71d8TNU6ljtMxforAub6Gh6qdZa8Jg==
   dependencies:
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-tools" "21.1.2"
     fast-glob "^3.3.2"
     fast-xml-parser "^5.3.6"
     picocolors "^1.1.1"
 
-"@react-native-community/cli-config-apple@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-config-apple/-/cli-config-apple-21.1.1.tgz#f44bdbfce27274ea4967b485f4f5dd51f5f860ba"
-  integrity sha512-akagK1av/AbNJnV+h8y8gYyw7rpsDVC70VSZBoXg2jowU8yCGpRvJM9CGFKBVWexzaD1Dt2ggw7umV24hoSZxg==
+"@react-native-community/cli-config-apple@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-config-apple/-/cli-config-apple-21.1.2.tgz#12ca70084530e634c2ba806caa77b35c7c0fda4e"
+  integrity sha512-YeW8FFMr+SKa6XemTmf6MEPZw24/x7F5xsXUc83awo7BwoFbIHbo34LwbcH5ovmBRPUEMDj2oU9hggI6jdQe6g==
   dependencies:
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-tools" "21.1.2"
     execa "^5.0.0"
     fast-glob "^3.3.2"
     picocolors "^1.1.1"
 
-"@react-native-community/cli-config@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-config/-/cli-config-21.1.1.tgz#2175d41eb2ada3b4626129889ddde0b1f31abe65"
-  integrity sha512-EG35/rkbigh+YNejN72qRaZe1w9Rp1RuiYM9KJHGFHFkQ73zxDIDozg5xFi5pqgvnsiCk7Kn0hoVyzYUnFzvGA==
+"@react-native-community/cli-config@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-config/-/cli-config-21.1.2.tgz#902393e5a8ec27050e4230ef6cb71b059327d484"
+  integrity sha512-aD6Ihv4mbgDMUKQbbptzG3uvNHFHVBocxu3CrIQjQB62dmmu5KzCDX0frfEmSDSA6DEjlJTd94rkK6lO80KrTw==
   dependencies:
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-tools" "21.1.2"
     cosmiconfig "^9.0.0"
     deepmerge "^4.3.0"
     fast-glob "^3.3.2"
     joi "^17.2.1"
     picocolors "^1.1.1"
 
-"@react-native-community/cli-doctor@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-doctor/-/cli-doctor-21.1.1.tgz#6cf8079fbea6386fde89e79780ca6e266db69bae"
-  integrity sha512-Zw/QarIkZYTVYY6zKjOGi1UBfTPzkKkwNSYbIk5yHybId6WynXie7uLrJ++0aEr4YZvvQClpBy+UBk1u810iYg==
+"@react-native-community/cli-doctor@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-doctor/-/cli-doctor-21.1.2.tgz#7497655f4dbede6496428c72b6e5e193ececeff6"
+  integrity sha512-ry0/XnPYp3ew0eGu2Jik6gfGQgek/zS465h2yGbNW/AFpupHZhcodUGftdpYyKdW6+3a29ctZkpFTj1G27qK/Q==
   dependencies:
-    "@react-native-community/cli-config" "21.1.1"
-    "@react-native-community/cli-platform-android" "21.1.1"
-    "@react-native-community/cli-platform-apple" "21.1.1"
-    "@react-native-community/cli-platform-ios" "21.1.1"
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-config" "21.1.2"
+    "@react-native-community/cli-platform-android" "21.1.2"
+    "@react-native-community/cli-platform-apple" "21.1.2"
+    "@react-native-community/cli-platform-ios" "21.1.2"
+    "@react-native-community/cli-tools" "21.1.2"
     command-exists "^1.2.8"
     deepmerge "^4.3.0"
     envinfo "^7.13.0"
@@ -3149,41 +3149,41 @@
     wcwidth "^1.0.1"
     yaml "^2.2.1"
 
-"@react-native-community/cli-platform-android@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-platform-android/-/cli-platform-android-21.1.1.tgz#8e3c1eff7c24486c5d1229050ad435c5e424ea8d"
-  integrity sha512-+3Ibc0BCwdx6Ipi35DLsYmyhk+2MKEOcHiJV1dw4pKY87MCmOb4ji6ud8SZLevKHn+s6AhDAv8KIsitLvc0+9A==
+"@react-native-community/cli-platform-android@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-platform-android/-/cli-platform-android-21.1.2.tgz#00541019c9d905bf54d9bb57e1960c9fdcba855f"
+  integrity sha512-kSPFDU/HyfOUmlrzePCctB/cXZx9+N0rfgno59A64kQCmN2APMLp3YX6WVlRfCgYVSIyUpKlHoKRhdxbjWwSag==
   dependencies:
-    "@react-native-community/cli-config-android" "21.1.1"
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-config-android" "21.1.2"
+    "@react-native-community/cli-tools" "21.1.2"
     execa "^5.0.0"
     logkitty "^0.7.1"
     picocolors "^1.1.1"
 
-"@react-native-community/cli-platform-apple@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-platform-apple/-/cli-platform-apple-21.1.1.tgz#20b92ed6ca8f59bde682243b0a64a7a3815c0454"
-  integrity sha512-GNEHKS3KTBYInBNQGh3N2uP+QzXYOqiXoc3MUk4jIAmhWauXvRaamKQhoXD6LJJGKrQZCqNuNHpXyePBf3Eqgg==
+"@react-native-community/cli-platform-apple@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-platform-apple/-/cli-platform-apple-21.1.2.tgz#020e590d46a60e9a2185bfdc790f4235ef934778"
+  integrity sha512-htjXw4F1w7AkfqTNG73UVqLMkuT9pAGTeO4lGoGTyDHUZvPYb2qp+KDIrG4RO/ocbH8tndqBBwa4sMjPxV4aUA==
   dependencies:
-    "@react-native-community/cli-config-apple" "21.1.1"
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-config-apple" "21.1.2"
+    "@react-native-community/cli-tools" "21.1.2"
     execa "^5.0.0"
     fast-xml-parser "^5.3.6"
     picocolors "^1.1.1"
 
-"@react-native-community/cli-platform-ios@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-platform-ios/-/cli-platform-ios-21.1.1.tgz#a13a22d3943b2abda38a97a45c963ae3224fa82a"
-  integrity sha512-GNzavOSZj8AS5Gpm1IjUjcDAE1SKCzgEtJOOYAO4grHhp1WWXipAP0piPJgpZPaAX7stOgiNHKKCXed94BfKgQ==
+"@react-native-community/cli-platform-ios@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-platform-ios/-/cli-platform-ios-21.1.2.tgz#871866862f2bde39b79348b05e37f1e7ee71f1d7"
+  integrity sha512-oOOzJyzD67/Mfa4d8DBZ/rdDn5f92SCX8AMa4Lo9VuEAZ5VKKg9ds5gSIxtvB7uuFJ9KyyTW5YefCHU4Rgf/Gw==
   dependencies:
-    "@react-native-community/cli-platform-apple" "21.1.1"
+    "@react-native-community/cli-platform-apple" "21.1.2"
 
-"@react-native-community/cli-server-api@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-server-api/-/cli-server-api-21.1.1.tgz#69b67e8cdc52fb9e996fff8530d095ec9ed08c66"
-  integrity sha512-gCW3AZ/2wuRiM3ZpbuxF1NnqY6fgKbvMTtC5I1ErmZdGUEDayp96kUkcekEBg7eAXYaGFY4imxS5NqjaptJglg==
+"@react-native-community/cli-server-api@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-server-api/-/cli-server-api-21.1.2.tgz#2221ca6c7e7570c6b84a212ec558063583f9b23b"
+  integrity sha512-Os0KYKDnCTqbGBwlzSn2BiUXg5NBO2XPYJ+2uUK+UYUnm+uWY+3cgveb/9zwXT4kSwYY3kR26up4vli4RN19Sw==
   dependencies:
-    "@react-native-community/cli-tools" "21.1.1"
+    "@react-native-community/cli-tools" "21.1.2"
     body-parser "^2.2.2"
     compression "^1.7.1"
     connect "^3.6.5"
@@ -3194,10 +3194,10 @@
     serve-static "^1.13.1"
     ws "^6.2.3"
 
-"@react-native-community/cli-tools@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-tools/-/cli-tools-21.1.1.tgz#8e523d3fe61fbf5d297f41c413ee4c490a475b42"
-  integrity sha512-hH+wvNmID+1vRBBVxIIYBUNCqLfidNb5nX69ZZp5cogWZEA/y+DyjBCbGbrpVNTKSGuqWwCQdejjbOkgP0TLug==
+"@react-native-community/cli-tools@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-tools/-/cli-tools-21.1.2.tgz#c950761b57152eabfb44ea46df632be94435df0a"
+  integrity sha512-xeGHe5MAWtqG11Nm+Y16qVrg3BKtDDZgLqRi5JomYuMmlq22+SWHgZK3AzX9J8GOciQVKNou3wNBr49HF9jzkg==
   dependencies:
     "@vscode/sudo-prompt" "^9.0.0"
     appdirsjs "^1.2.4"
@@ -3210,26 +3210,26 @@
     prompts "^2.4.2"
     semver "^7.5.2"
 
-"@react-native-community/cli-types@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli-types/-/cli-types-21.1.1.tgz#cffeb13ed76d924442f7ae3e6bd729bdcbc5e136"
-  integrity sha512-8ModfCIcBIsOl+0QfrH2splfBA1dlKMOMEmtttTFqjIygQLftxiHIFA2fPkjhpIFrS06o5tWHsh/PUSgWPUt+g==
+"@react-native-community/cli-types@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli-types/-/cli-types-21.1.2.tgz#16cd3ae5d03bcbc3d4303b85f5e41258209c79ed"
+  integrity sha512-TnBni+Pst+O+IAdOGsJstioEw95nkV13am1ybrDyDJDDtGlPGXJDfP9YJuTNQvZJZ5cnm5OBLZetNgW9XRPkig==
   dependencies:
     joi "^17.2.1"
 
-"@react-native-community/cli@21.1.1":
-  version "21.1.1"
-  resolved "https://registry.yarnpkg.com/@react-native-community/cli/-/cli-21.1.1.tgz#7ffa009d5d05606f45bc3b10190f85ebf81367ee"
-  integrity sha512-G+7SatCIHNaH7qOvN6BGHyCUdFR3uMOMG46FxEiW/WiuLsw0vgrwwGt7x6+pnVc1xw6Mi7SPvV6tDOL6bAOnLw==
+"@react-native-community/cli@21.1.2":
+  version "21.1.2"
+  resolved "https://registry.yarnpkg.com/@react-native-community/cli/-/cli-21.1.2.tgz#625f364c62e598edf58dfba9dc2ec017d319f63d"
+  integrity sha512-uW5rItiB4eEsvVjv/zACquKFZoadMdGwjZJIgOGYjFX8LqInMoWlDlcTkLNQLc7BZdg57yBrhPGTboV0hMiK4w==
   dependencies:
-    "@react-native-community/cli-clean" "21.1.1"
-    "@react-native-community/cli-config" "21.1.1"
-    "@react-native-community/cli-doctor" "21.1.1"
-    "@react-native-community/cli-platform-android" "21.1.1"
-    "@react-native-community/cli-platform-ios" "21.1.1"
-    "@react-native-community/cli-server-api" "21.1.1"
-    "@react-native-community/cli-tools" "21.1.1"
-    "@react-native-community/cli-types" "21.1.1"
+    "@react-native-community/cli-clean" "21.1.2"
+    "@react-native-community/cli-config" "21.1.2"
+    "@react-native-community/cli-doctor" "21.1.2"
+    "@react-native-community/cli-platform-android" "21.1.2"
+    "@react-native-community/cli-platform-ios" "21.1.2"
+    "@react-native-community/cli-server-api" "21.1.2"
+    "@react-native-community/cli-tools" "21.1.2"
+    "@react-native-community/cli-types" "21.1.2"
     commander "^9.4.1"
     deepmerge "^4.3.0"
     execa "^5.0.0"
