@@ -147,10 +147,11 @@ func (l *LiveLocationTracker) restoreLocked(ctx context.Context) {
 	l.Debug(ctx, "restoreLocked: restored %d trackers", len(trackers))
 	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	for _, t := range trackers {
-		if t.IsStopped() {
+		// The tracks are saved under one key for every user, so skip another
+		// user's trackers, and those saved before trackers recorded their user.
+		if t.IsStopped() || !t.uid.Eq(l.uid) {
 			continue
 		}
-		t.uid = l.uid
 		l.trackers[t.Key()] = t
 		l.goTrackerLocked(t)
 	}

@@ -71,3 +71,27 @@ func TestLiveLocationDropsOtherUserTracking(t *testing.T) {
 	l.GetCurrentPosition(ctx, watchBugsTestUID, watchBugsTestConvID, 2)
 	require.False(t, l.ActivelyTracking(ctx))
 }
+
+// Start restores only the trackers its own user saved.
+func TestLiveLocationRestoresOwnUserTrackers(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationRestoreUser", 0)
+	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	uid := devices.SwitchTo(tc, "testuser")
+
+	other := newLocationTrack(watchBugsTestConvID, 1, time.Now().Add(time.Hour), false, 10, false)
+	other.uid = watchBugsTestUID
+	own := newLocationTrack(watchBugsTestConvID, 2, time.Now().Add(time.Hour), false, 10, false)
+	own.uid = uid
+	require.NoError(t, l.storage.Save(ctx, []*locationTrack{other, own}))
+
+	l.Start(ctx, uid)
+	l.Lock()
+	defer l.Unlock()
+	require.Len(t, l.trackers, 1)
+	for _, tr := range l.trackers {
+		require.Equal(t, chat1.MessageID(2), tr.msgID)
+		require.Equal(t, uid, tr.uid)
+	}
+}

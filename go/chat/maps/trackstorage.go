@@ -21,6 +21,7 @@ type diskLocationTrack struct {
 	GetCurrentPosition bool                 `codec:"P"`
 	MaxCoords          int                  `codec:"MC"`
 	Stopped            bool                 `codec:"S"`
+	UID                gregor1.UID          `codec:"U"`
 }
 
 type diskTrackStorage struct {

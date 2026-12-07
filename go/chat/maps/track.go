@@ -102,6 +102,7 @@ func (t *locationTrack) ToDisk() diskLocationTrack {
 		GetCurrentPosition: t.getCurrentPosition,
 		MaxCoords:          t.maxCoords,
 		Stopped:            t.stopped,
+		UID:                t.uid,
 	}
 }
 
@@ -129,5 +130,6 @@ func newLocationTrackFromDisk(d diskLocationTrack) *locationTrack {
 	t := newLocationTrack(d.ConvID, d.MsgID, gregor1.FromTime(d.EndTime), d.GetCurrentPosition, d.MaxCoords,
 		d.Stopped)
 	t.allCoords = d.Coords
+	t.uid = d.UID
 	return t
 }
