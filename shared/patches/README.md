@@ -96,7 +96,7 @@ named still needs its own entry.
 
 - **Files:** `ios/RNSScreenStackHeaderSubview.mm` (`configureBarButtonItem`)
 - **Why:** without an identifier UIKit treats the custom left and right items of each screen as new, and on iOS 26 plays the glass assemble animation on every push and pop. A fixed per-slot identifier lets it morph them in place. Added in #29302.
-- **Upstream:** not reported (checked 2026-11-12).
+- **Upstream:** not reported (checked 2026-12-07; latest release 4.31.0).
 - **Remove when:** react-native-screens sets an identifier on custom bar button items itself.
 - **Check:** iOS 26, without the hunk: push and pop between two screens that both have a custom right item. The item must morph in place, not re-assemble.
 
@@ -104,6 +104,6 @@ named still needs its own entry.
 
 - **Files:** `ios/tabs/host/RNSTabBarController.mm`
 - **Why:** when the app starts on a tab other than the first, the first selection animated: the iOS 26 glass pill slid from tab 0 to the startup tab. The first selection now runs inside `performWithoutAnimation`. Added in #29622.
-- **Upstream:** not reported (checked 2026-11-12).
+- **Upstream:** not reported (checked 2026-12-07; latest release 4.31.0).
 - **Remove when:** react-native-screens applies the initial tab selection without animation.
 - **Check:** iOS 26, without the hunk: cold start onto a tab other than the first. The pill must already be on the startup tab in the first frame.

@@ -69,14 +69,14 @@ index 1f5bdf5..81c9b7e 100644
    if (@available(iOS 26.0, *)) {
      [self requestLayoutIfNavigationBarFrameChanged];
 diff --git a/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm b/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
-index fdbd403..27d01b0 100644
+index fdbd403..bd2df1c 100644
 --- a/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
 +++ b/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
 @@ -688,6 +688,14 @@ + (void)updateViewController:(UIViewController *)vc
        config.largeTitle ? UINavigationItemLargeTitleDisplayModeAlways : UINavigationItemLargeTitleDisplayModeNever;
  #endif
  
-+#if RNS_IPHONE_OS_VERSION_AVAILABLE(27_2) && !TARGET_OS_TV
++#if RNS_IPHONE_OS_VERSION_AVAILABLE(27_2)
 +  if (@available(iOS 27.2, *)) {
 +    // Automatic leading-aligns the title in an iPhone Duo split, where the bar shares the
 +    // half with a side column. Titles are centered everywhere else in the app.
