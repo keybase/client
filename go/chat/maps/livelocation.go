@@ -57,6 +57,10 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	defer l.Trace(ctx, nil, "Start")()
 	l.Lock()
 	defer l.Unlock()
+	if l.started && uid.Eq(l.uid) {
+		// Login hooks run again at startup; keep the running trackers.
+		return
+	}
 	l.uid = uid
 	l.started = true
 	l.workCtx, l.workCancel = context.WithCancel(l.G().SessionContext())

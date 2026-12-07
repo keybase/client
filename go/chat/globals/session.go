@@ -38,11 +38,14 @@ func (c *ChatContext) BeginChatLogout() {
 }
 
 // PrepareChatSession installs a live context for the next account's background
-// work. The session stays blocked until MarkChatReady.
+// work, unless the current one is still live (chat starts twice at startup).
+// The session stays blocked until MarkChatReady.
 func (c *ChatContext) PrepareChatSession() {
 	c.sessionMu.Lock()
 	defer c.sessionMu.Unlock()
-	c.cancelSessionLocked()
+	if c.sessionCtx != nil && c.sessionCtx.Err() == nil {
+		return
+	}
 	c.sessionCtx, c.sessionCancel = context.WithCancel(context.Background())
 }
 

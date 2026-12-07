@@ -100,3 +100,29 @@ func TestLiveLocationRestoresOwnUserTrackers(t *testing.T) {
 	}
 	require.ElementsMatch(t, []chat1.MessageID{2, 3}, restored)
 }
+
+// The service starts chat twice at startup for the same user: a restored
+// tracker keeps running and stays tracked.
+func TestLiveLocationRestartSameUserKeepsTracker(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationRestartSameUser", 0)
+	ui := &fakeWatchChatUI{}
+	l := newLiveLocationBugsTestTracker(t, tc, ui)
+	ctx := context.Background()
+	var devices kbtest.TestDevices
+	uid := devices.SwitchTo(tc, "testuser")
+	tr := newLocationTrack(watchBugsTestConvID, 1, time.Now().Add(time.Hour), false, 10, false)
+	tr.uid = uid
+	require.NoError(t, l.storage.Save(ctx, []*locationTrack{tr}))
+
+	l.G().PrepareChatSession()
+	l.Start(ctx, uid)
+	require.Eventually(t, func() bool { return ui.Watches() > 0 }, 5*time.Second, time.Millisecond)
+	l.G().PrepareChatSession()
+	l.Start(ctx, uid)
+	time.Sleep(200 * time.Millisecond)
+
+	require.True(t, l.ActivelyTracking(ctx))
+	res, err := l.storage.Restore(ctx)
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+}
