@@ -127,9 +127,9 @@ func (s *GiphyStore) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
-func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (cache GiphyInternalStorage) {
+func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (cache GiphyInternalStorage, err error) {
 	if found, cache := giphyMemCache.Get(uid); found {
-		return cache
+		return cache, nil
 	}
 
 	cache = NewGiphyInternalStorage()
@@ -137,14 +137,13 @@ func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (
 	var entry giphyDiskEntry
 	found, err := s.encryptedDB(uid).Get(ctx, dbKey, &entry)
 	if err != nil && !encrypteddb.IsUnusableData(err) {
-		s.Debug(ctx, "giphy map read failed: %s", err)
-		return cache
+		return cache, err
 	}
 	// populate the cache after we fetch from disk
 	defer func() { giphyMemCache.Put(uid, cache) }()
 	if err != nil || !found {
 		s.Debug(ctx, "giphy map not found on disk")
-		return cache
+		return cache, nil
 	}
 
 	if entry.Version != giphyDiskVersion {
@@ -153,7 +152,7 @@ func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (
 		if err = s.encryptedDB(uid).Delete(ctx, dbKey); err != nil {
 			s.Debug(ctx, "unable to delete cache entry: %v", err)
 		}
-		return cache
+		return cache, nil
 	}
 
 	if entry.Data.Results == nil {
@@ -161,13 +160,16 @@ func (s *GiphyStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (
 	}
 
 	cache = entry.Data
-	return cache
+	return cache, nil
 }
 
 func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.GiphySearchResult) error {
 	giphyMemCache.storeLock.Lock()
 	defer giphyMemCache.storeLock.Unlock()
-	cache := s.populateCacheLocked(ctx, uid)
+	cache, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		return err
+	}
 	resultItem, ok := cache.Results[giphy.TargetUrl]
 	if !ok {
 		resultItem.Result = giphy
@@ -177,7 +179,7 @@ func (s *GiphyStore) Put(ctx context.Context, uid gregor1.UID, giphy chat1.Giphy
 	cache.Results[giphy.TargetUrl] = resultItem
 
 	dbKey := s.dbKey(uid)
-	err := s.encryptedDB(uid).Put(ctx, dbKey, giphyDiskEntry{
+	err = s.encryptedDB(uid).Put(ctx, dbKey, giphyDiskEntry{
 		Version: giphyDiskVersion,
 		Data:    cache,
 	})
@@ -199,7 +201,10 @@ func (s *GiphyStore) GiphyResults(ctx context.Context, uid gregor1.UID, limit in
 	giphyMemCache.storeLock.Lock()
 	defer giphyMemCache.storeLock.Unlock()
 
-	cache := s.populateCacheLocked(ctx, uid)
+	cache, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		s.Debug(ctx, "GiphyResults: read failed: %s", err)
+	}
 
 	pairs := make([]giphyFrequencyResultWithScore, 0, len(cache.Results))
 	for _, res := range cache.Results {
