@@ -205,6 +205,7 @@ func TestEmojiAliasLookupPerUser(t *testing.T) {
 	require.NoError(t, s.OnLogout(mctx))
 	uidB := devices.SwitchTo(ctc.TestContext, "testuser2")
 	lateErr := s.putAliasLookup(ctx, uidA, map[string]chat1.Emoji{"late": {Alias: "late"}}, chat1.EmojiFetchOpts{})
+	require.Nil(t, s.aliasLookup, "a lookup that failed to save is not kept")
 	res, err := s.getAliasLookup(ctx, uidB)
 	require.NoError(t, err)
 	require.Empty(t, res)

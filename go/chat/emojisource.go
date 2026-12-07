@@ -147,7 +147,7 @@ func (s *DevConvEmojiSource) getAliasLookup(ctx context.Context, uid gregor1.UID
 			return nil, err
 		}
 		if !found {
-			return make(map[string]chat1.Emoji), nil
+			res = make(map[string]chat1.Emoji)
 		}
 		s.aliasLookup, s.aliasLookupUID = res, uid
 	}
@@ -176,14 +176,15 @@ func (s *DevConvEmojiSource) putAliasLookup(ctx context.Context, uid gregor1.UID
 ) error {
 	s.aliasLookupLock.Lock()
 	defer s.aliasLookupLock.Unlock()
-	// Only a full fetch is kept; after a partial one the next lookup reads the
-	// full lookup from disk.
+	// A team-only fetch is neither kept nor saved; only a full lookup is.
 	if opts.OnlyInTeam {
 		return nil
 	}
-	s.aliasLookup = aliasLookup
-	s.aliasLookupUID = uid
-	return s.encryptedDB(uid).Put(ctx, s.dbKey(uid), s.aliasLookup)
+	if err := s.encryptedDB(uid).Put(ctx, s.dbKey(uid), aliasLookup); err != nil {
+		return err
+	}
+	s.aliasLookup, s.aliasLookupUID = aliasLookup, uid
+	return nil
 }
 
 func (s *DevConvEmojiSource) addAdvanced(ctx context.Context, uid gregor1.UID,
