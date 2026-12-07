@@ -44,9 +44,9 @@ named still needs its own entry.
 
 - **Files:** `src/node-haste/DependencyGraph.js`
 - **Why:** `react-native-worklets` Bundle Mode writes `react-native-worklets/.worklets/<hash>.js` during the babel transform. Metro's file map never crawled those files, so bundling fails with `Failed to get the SHA-1 for: .../.worklets/<n>.js`. The hunk hands such paths a throwaway hash.
-- **Upstream:** not ours. It is the patch worklets ships for Bundle Mode, in `software-mansion/react-native-reanimated` under `packages/react-native-worklets/bundleMode/patches/patch-package/`. Still shipped there (checked 2026-11-12).
+- **Upstream:** not ours. It is the patch worklets ships for Bundle Mode, in `software-mansion/react-native-reanimated` under `packages/react-native-worklets/bundleMode/patches/patch-package/`; ours is its `metro+0.88.0+001+bundle-mode.patch`. That directory's `metro-dev-bytecode` and `metro-config` 0.88 patches are only for the optional development-bytecode setup, which we don't use (checked 2026-12-07).
 - **Remove when:** worklets stops shipping the metro patch (Metro supports these modules natively), or we turn Bundle Mode off (`worklets.staticFeatureFlags.BUNDLE_MODE_ENABLED` in `package.json`).
-- **Check:** on a metro bump, re-take the hunk from that upstream directory rather than porting ours. Confirm the patch landed on the copy Expo bundles with (`require.resolve('@expo/metro/metro/node-haste/DependencyGraph')`; there must be one metro install), then `rm -f node_modules/react-native-worklets/.worklets/*.js` and run `expo export:embed --reset-cache`.
+- **Check:** on a metro bump, re-take the hunk from that upstream directory rather than porting ours. Confirm the patch landed on the copy Expo bundles with (`require.resolve('@expo/metro/metro/node-haste/DependencyGraph')`; there must be one metro install: the `**/metro*` resolutions in `package.json` hold every copy on the version Expo's `@expo/metro` pins), then `rm -f node_modules/react-native-worklets/.worklets/*.js` and run `expo export:embed --reset-cache`.
 
 ## metro-runtime
 
@@ -54,7 +54,7 @@ named still needs its own entry.
 
 - **Files:** `src/modules/HMRClient.js`
 - **Why:** in Bundle Mode a hot update is evaluated on the JS runtime only, so worklet runtimes keep running the old module. The hunk forwards each update through `__workletsModuleProxy.propagateModuleUpdate`. Dev only.
-- **Upstream:** not ours; same source and state as the `metro` patch above (checked 2026-11-12).
+- **Upstream:** not ours; same source and state as the `metro` patch above; upstream's `metro-runtime+0.88.0.patch` (checked 2026-12-07).
 - **Remove when:** same as the `metro` patch. The two go together.
 - **Check:** dev build: edit a worklet body, save, and the running animation or gesture must pick up the change without a reload.
 
@@ -64,23 +64,15 @@ named still needs its own entry.
 
 - **Files:** `ios/RNSScreenStack.mm`, `ios/RNSScreenStackHeaderSubview.mm` (`layoutNavigationBar`), `ios/utils/UINavigationBar+RNSUtility.h`, `ios/utils/UINavigationBar+RNSUtility.mm`
 - **Why:** `-[RNSNavigationController viewDidLayoutSubviews]` commits and mounts a shadow-tree update synchronously, and mounting forces another layout pass of the same navigation bar. On iOS 26 that nested pass crashes in `-[UINavigationController _effectiveSearchControllerForSearchBarGivenTopNavigationItem:]`. The patch marks the bar as being laid out and turns the nested pass into `setNeedsLayout`. Added in #29508 after a TestFlight crash.
-- **Upstream:** software-mansion/react-native-screens#4483, open, not fixed on main (checked 2026-11-12; latest release 4.30.1).
+- **Upstream:** software-mansion/react-native-screens#4483, open, not fixed in 4.31.0 (checked 2026-12-07).
 - **Remove when:** #4483 is closed by a change that is in the release we install.
 - **Check:** no local repro: it came from crash reports. Remove only on the upstream fix, then watch crash reports for that signature on the next build.
-
-### Header subviews enumerated over a copy
-
-- **Files:** `ios/RNSScreenStackHeaderConfig.mm`
-- **Why:** updating a header subview's shadow state mounts synchronously and can add or remove header subviews while `reactSubviews` is being enumerated: `NSGenericException`, collection mutated while being enumerated. The comment in the hunk cites #4483; the matching upstream issue is #4811.
-- **Upstream:** fixed on main by software-mansion/react-native-screens#4851 (issue #4811), merged 2026-10-21, not in 4.30.1 (checked 2026-11-12).
-- **Remove when:** bumping to the first release that contains #4851 (expected 4.31). The hunk will then fail to apply; drop it instead of porting it.
-- **Check:** the new version's `RNSScreenStackHeaderConfig.mm` iterates `[self.reactSubviews copy]` in `updateHeaderStateInShadowTreeInContextOfNavigationBar`.
 
 ### Header titles always centered
 
 - **Files:** `ios/RNSScreenStackHeaderConfig.mm` (`updateViewController:`, `titleAlignment`)
 - **Why:** on an iPhone Duo in a split, UIKit's automatic title alignment leading-aligns every header title (the bar shares the half with a side column), so titles sit at the left next to centered content. iOS 27.2's `UINavigationItem.titleAlignment = Center` keeps them centered, as on every other device. react-native-screens has no prop for it (`headerTitleAlign` is Android only).
-- **Upstream:** not reported (checked 2026-11-19; latest release 4.30.1).
+- **Upstream:** not reported (checked 2026-12-07; latest release 4.31.0).
 - **Remove when:** react-native-screens maps `headerTitleAlign` to `titleAlignment` on iOS; then set `headerTitleAlign: 'center'` in `router-v2/router.tsx` and `router-v2/common.tsx` instead.
 - **Check:** iPhone Duo in a split, without the hunk: a header title (an Encrypt output modal, a pushed profile) is leading-aligned. With it, centered.
 
@@ -88,7 +80,7 @@ named still needs its own entry.
 
 - **Files:** `ios/RNSScreen.mm` (`preferredVerticalBarBehavior`)
 - **Why:** on iOS 27.1+ every presentation gets its own vertical bar (an iPhone Duo's side column). In a split, a modal's header reserved a 76pt strip by the screen edge for it: the sheet's icon items moved there (the PDF viewer's share button sat left of Cancel) and the title centered off the sheet's middle. A native modal now returns `UIVerticalBarBehaviorDisabled`, so its items stay in its header as on an iPhone.
-- **Upstream:** not reported (checked 2026-11-19; latest release 4.30.1).
+- **Upstream:** not reported (checked 2026-12-07; latest release 4.31.0).
 - **Remove when:** react-native-screens exposes the vertical bar behavior as a screen option; then set it on our modal routes instead.
 - **Check:** iPhone Duo in a split, without the hunk: open a modal (Encrypt output, a PDF). The header's safe area has a 76pt leading inset and the PDF's share button sits by the screen edge. With it, the inset is 0.
 
@@ -96,7 +88,7 @@ named still needs its own entry.
 
 - **Files:** `ios/RNSScreen.mm`
 - **Why:** unhiding a hidden bar during a push makes iOS 26 slide the whole `UINavigationBar` in as its own plane, out of step with the screen. The tabs screen keeps an empty transparent bar visible instead, marked with `headerBackTitle: 'RNS_EMPTY_BAR'` (`router-v2/router.tsx`), and this hunk cancels that bar's safe-area inset so nested headers do not shift down by its height. Added in #29409.
-- **Upstream:** software-mansion/react-native-screens#3773, open (checked 2026-11-12).
+- **Upstream:** software-mansion/react-native-screens#3773, open (checked 2026-12-07).
 - **Remove when:** #3773 is fixed in the release we install and the tabs screen can go back to a hidden header. Remove it together with the `RNS_EMPTY_BAR` options in `router-v2/router.tsx` and the comments in `router-v2/routes.tsx` and `login/routes.tsx`.
 - **Check:** iOS 26, with the tabs screen's header hidden and this hunk gone: push from a tab root into a chat thread and from login into "Create account". The bar must not slide separately or flash.
 
@@ -104,7 +96,7 @@ named still needs its own entry.
 
 - **Files:** `ios/RNSScreenStackHeaderSubview.mm` (`configureBarButtonItem`)
 - **Why:** without an identifier UIKit treats the custom left and right items of each screen as new, and on iOS 26 plays the glass assemble animation on every push and pop. A fixed per-slot identifier lets it morph them in place. Added in #29302.
-- **Upstream:** not reported (checked 2026-11-12).
+- **Upstream:** not reported (checked 2026-12-07; latest release 4.31.0).
 - **Remove when:** react-native-screens sets an identifier on custom bar button items itself.
 - **Check:** iOS 26, without the hunk: push and pop between two screens that both have a custom right item. The item must morph in place, not re-assemble.
 
@@ -112,6 +104,6 @@ named still needs its own entry.
 
 - **Files:** `ios/tabs/host/RNSTabBarController.mm`
 - **Why:** when the app starts on a tab other than the first, the first selection animated: the iOS 26 glass pill slid from tab 0 to the startup tab. The first selection now runs inside `performWithoutAnimation`. Added in #29622.
-- **Upstream:** not reported (checked 2026-11-12).
+- **Upstream:** not reported (checked 2026-12-07; latest release 4.31.0).
 - **Remove when:** react-native-screens applies the initial tab selection without animation.
 - **Check:** iOS 26, without the hunk: cold start onto a tab other than the first. The pill must already be on the startup tab in the first frame.
