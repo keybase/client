@@ -94,9 +94,34 @@ func TestConvLoaderRestartEndsPreviousRun(t *testing.T) {
 	}
 }
 
-// A Start for the same user, as at startup, keeps the in-flight load running.
-func TestConvLoaderSameUserRestartKeepsLoad(t *testing.T) {
+// A Start for the same user, as at startup, leaves the running loader alone:
+// its in-flight load and its queue are kept.
+func TestConvLoaderSameUserStartIsNoop(t *testing.T) {
 	ctc, loader := setupConvLoaderNoSignupTest(t, "convloadersameuser")
+	defer ctc.Cleanup()
+	ctx := context.TODO()
+	loader.loadWait = 0
+	started := make(chan context.Context, 1)
+	release := make(chan struct{})
+	loader.Start(ctx, gregor1.UID{1})
+	loader.Lock()
+	loader.loadCh <- blockingLoad(1, started, release)
+	queue := loader.queue
+	loader.Unlock()
+	loadCtx := receiveCtx(t, started)
+
+	loader.Start(ctx, gregor1.UID{1})
+	require.NoError(t, loadCtx.Err())
+	loader.Lock()
+	require.Same(t, queue, loader.queue)
+	loader.Unlock()
+	close(release)
+	<-loader.Stop(ctx)
+}
+
+// Logout cancels an in-flight load before the loader is stopped.
+func TestConvLoaderLogoutCancelsLoad(t *testing.T) {
+	ctc, loader := setupConvLoaderNoSignupTest(t, "convloaderlogout")
 	defer ctc.Cleanup()
 	ctx := context.TODO()
 	loader.loadWait = 0
@@ -108,8 +133,8 @@ func TestConvLoaderSameUserRestartKeepsLoad(t *testing.T) {
 	loader.Unlock()
 	loadCtx := receiveCtx(t, started)
 
-	loader.Start(ctx, gregor1.UID{1})
-	require.NoError(t, loadCtx.Err())
+	ctc.Context().BeginChatLogout()
+	require.Error(t, loadCtx.Err())
 	close(release)
 	<-loader.Stop(ctx)
 }

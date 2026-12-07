@@ -209,12 +209,14 @@ func (b *BackgroundConvLoader) Start(ctx context.Context, uid gregor1.UID) {
 		b.Debug(ctx, "BackgroundConvLoader disabled, aborting Start")
 		return
 	}
+	if b.started && uid.Eq(b.uid) {
+		// Login hooks run again at startup; keep the running loader and its queue.
+		b.Debug(ctx, "Start: already started for %s", uid)
+		return
+	}
 	b.Debug(ctx, "Start")
 	if b.started {
-		// A same-user restart lets in-flight loads finish.
-		if !uid.Eq(b.uid) {
-			b.cancelActiveLoadsLocked()
-		}
+		b.cancelActiveLoadsLocked()
 		close(b.stopCh)
 		b.stopCh = make(chan struct{})
 	}
@@ -475,7 +477,7 @@ func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid grego
 	}
 	var al activeLoad
 	al.Ctx, al.CancelFn = context.WithCancel(
-		globals.ChatCtx(utils.MakeConvLoaderContext(ictx), b.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil,
+		globals.ChatCtx(utils.MakeConvLoaderContext(libkb.WithLogTagsFrom(b.G().SessionContext(), ictx)), b.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil,
 			b.identNotifier))
 	ctx := al.Ctx
 	alKey := b.addActiveLoadLocked(al)
