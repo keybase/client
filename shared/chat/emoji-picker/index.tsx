@@ -360,26 +360,11 @@ function EmojiPicker(props: Props) {
   // pipeline for fast list of results. Go through chunkData only
   // when the width changes to do that processing as infrequently as possible
   if (props.filter) {
+    // custom emoji matches are uncapped, so a team with many fills more than the picker
     const results = getFilterResults(props.filter)
-    // NOTE: maxEmojiSearchResults = 50 currently. this never fills the screen
-    // (on iPhone 5S)
-    // so I'm not adding a ScrollView here. If we increase that later check
-    // if this can sometimes overflow the screen here & add a ScrollView
     return (
-      <Kb.Box2
-        direction="horizontal"
-        fullWidth={true}
-        centerChildren={true}
-        alignItems="flex-start"
-        overflow="hidden"
-        style={Kb.Styles.globalStyles.flexGrow}
-      >
-        <Kb.Box2
-          direction="horizontal"
-          fullWidth={true}
-          centerChildren={true}
-          style={Kb.Styles.collapseStyles([styles.emojiRowContainer, styles.flexWrap])}
-        >
+      <Kb.ScrollView style={styles.searchResults}>
+        <Kb.Box2 direction="horizontal" fullWidth={true} centerChildren={true} style={styles.flexWrap}>
           {getSectionHeader('Search results')}
           {results.map(e => getEmojiSingle(e, skinTone))}
           {[...Array<unknown>(emojisPerLine - (results.length % emojisPerLine))].map((_, index) =>
@@ -387,7 +372,7 @@ function EmojiPicker(props: Props) {
           )}
           {makeNotFound()}
         </Kb.Box2>
-      </Kb.Box2>
+      </Kb.ScrollView>
     )
   }
 
@@ -467,6 +452,11 @@ const useStyles = Kb.Styles.createStyleHook(
       notFoundContainer: {
         height: notFoundHeight,
         ...Kb.Styles.padding(Kb.Styles.globalMargins.medium, 0),
+      },
+      searchResults: {
+        flexGrow: 1,
+        flexShrink: 1,
+        minHeight: 0,
       },
       sectionHeader: {
         backgroundColor: theme.white,
