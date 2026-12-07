@@ -241,6 +241,34 @@ export const useInboxRowSmall = (id: string): InboxRowSmall => {
   )
 }
 
+// The row useInboxRowSmall computes, without typing, read once from the stores, and a subscription to
+// every store it reads (for the menubar widget's proxy, which sends rows to a window whose chat stores
+// are empty; the widget doesn't show typing, so a typing change doesn't re-send its rows)
+export const subscribeInboxRowSmall = (onChange: () => void) => {
+  const unsubs = [
+    useInboxMetadataState.subscribe(onChange),
+    useInboxLayoutState.subscribe(onChange),
+    useInboxBadgeState.subscribe(onChange),
+    useCurrentUserState.subscribe(onChange),
+  ]
+  return () => {
+    unsubs.forEach(unsub => unsub())
+  }
+}
+
+export const getInboxRowSmall = (id: T.Chat.ConversationIDKey): InboxRowSmall => {
+  const {metas, participants} = useInboxMetadataState.getState()
+  return computeSmallRow(
+    id,
+    useCurrentUserState.getState().username,
+    metas.get(id),
+    participants.get(id),
+    getSmallLayoutRow(useInboxLayoutState.getState(), id),
+    useInboxBadgeState.getState().counts.get(id),
+    undefined
+  )
+}
+
 // Narrow muted read for callers (swipe actions) that don't need the full row —
 // three primitive subscriptions instead of the six-slice computeSmallRow.
 export const useInboxRowIsMuted = (id: string): boolean => {
@@ -254,6 +282,9 @@ export const useInboxRowIsMuted = (id: string): boolean => {
 
 export const useInboxRowIsPinned = (id: string): boolean =>
   useInboxLayoutState(s => getSmallLayoutRow(s, id)?.isPinned ?? false)
+
+export const getInboxRowIsPinned = (id: T.Chat.ConversationIDKey): boolean =>
+  getSmallLayoutRow(useInboxLayoutState.getState(), id)?.isPinned ?? false
 
 // True only for the first pinned row in the layout, so "Move to top" hides off the
 // authoritative layout order instead of the laggy gregor-pushed pin list.
