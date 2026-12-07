@@ -410,12 +410,6 @@ func (b *BackgroundConvLoader) loadLoop(uid gregor1.UID, queue *jobQueue, loadCh
 	for {
 		select {
 		case task := <-loadCh:
-			select {
-			case <-stopCh:
-				b.Debug(bgctx, "loadLoop: shutting down for %s", uid)
-				return nil
-			default:
-			}
 			switch {
 			case b.isSuspended():
 				b.Debug(bgctx, "loadLoop: suspended, re-enqueueing task: %s", task.job)
@@ -477,7 +471,7 @@ func (b *BackgroundConvLoader) load(ictx context.Context, task clTask, uid grego
 	}
 	var al activeLoad
 	al.Ctx, al.CancelFn = context.WithCancel(
-		globals.ChatCtx(utils.MakeConvLoaderContext(libkb.WithLogTagsFrom(b.G().SessionContext(), ictx)), b.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil,
+		globals.ChatCtx(utils.MakeConvLoaderContext(b.G().SessionContext()), b.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil,
 			b.identNotifier))
 	ctx := al.Ctx
 	alKey := b.addActiveLoadLocked(al)

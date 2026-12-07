@@ -59,8 +59,9 @@ func TestConvLoaderRestartEndsPreviousRun(t *testing.T) {
 	uidA := gregor1.UID{1}
 	uidB := gregor1.UID{2}
 
-	// The previous run's load loop picks between its closed stop channel and
-	// a waiting job at random, so repeat to catch it taking a job.
+	// Before each run had its own load channel, the previous run's load loop
+	// picked between its closed stop channel and a waiting job at random, so
+	// repeat to catch it taking a job.
 	for range 10 {
 		startedA := make(chan context.Context, 1)
 		releaseA := make(chan struct{})

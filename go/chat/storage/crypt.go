@@ -29,7 +29,8 @@ func GetSecretBoxKeyWithUID(ctx context.Context, g *libkb.GlobalContext, uid gre
 }
 
 // LocalChatDBForUID returns a func that gives a LocalChatDb view encrypted with
-// uid's device key. The view's Get and Put fail unless uid is the active user.
+// uid's device key. Reading a stored value and writing fail unless uid is the
+// active user; Delete needs no key and works for any uid.
 func LocalChatDBForUID(g *globals.Context) func(uid gregor1.UID) *encrypteddb.EncryptedDB {
 	return func(uid gregor1.UID) *encrypteddb.EncryptedDB {
 		return encrypteddb.New(g.ExternalG(), func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb },
