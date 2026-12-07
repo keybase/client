@@ -305,45 +305,19 @@ func (c Tuxbot) Dispatch(msg chat1.MsgSummary, args []string) (err error) {
 				"DOCKERHUB_USERNAME="+c.dockerUsername,
 				"DOCKERHUB_PASSWORD="+c.dockerPassword,
 			)
-			pushCmd.Stdout = nil
-			rd, err := pushCmd.StdoutPipe()
-			if err != nil {
-				c.Info("failed to prepare a stdout pipe: %v", err)
-			}
-
-			allOfStdout := make(chan []byte)
-			defer close(allOfStdout)
-			go func() {
-				defer rd.Close()
-
-				pushOutput := []byte{}
-				pushBuffer := make([]byte, 255)
-				for {
-					n, err := rd.Read(pushBuffer)
-					if err != nil {
-						if err != io.EOF {
-							c.Debug("docker push read error: %v", err)
-						}
-						break
-					}
-					os.Stdout.Write(pushBuffer[:n])
-					pushOutput = append(pushOutput, pushBuffer[:n]...)
-				}
-				allOfStdout <- pushOutput
-			}()
+			var pushOutput bytes.Buffer
+			pushCmd.Stdout = io.MultiWriter(os.Stdout, &pushOutput)
 
 			if err := pushCmd.Start(); err != nil {
 				c.Info("docker push start error: %v", err)
 				return
 			}
 
-			err = pushCmd.Wait()
-			stdout := <-allOfStdout
-			if err != nil {
-				c.Info("docker push wait error: %v\nstderr logged to journal, stdout:\n```\n%s```", err, string(stdout))
+			if err := pushCmd.Wait(); err != nil {
+				c.Info("docker push wait error: %v\nstderr logged to journal, stdout:\n```\n%s```", err, pushOutput.String())
 				return
 			}
-			c.Info("@%s %s", msg.Sender.Username, string(stdout))
+			c.Info("@%s %s", msg.Sender.Username, pushOutput.String())
 		}()
 		return nil
 	case "release-docker":
@@ -369,44 +343,18 @@ func (c Tuxbot) Dispatch(msg chat1.MsgSummary, args []string) (err error) {
 			"DOCKERHUB_USERNAME="+c.dockerUsername,
 			"DOCKERHUB_PASSWORD="+c.dockerPassword,
 		)
-		pushCmd.Stdout = nil
-		rd, err := pushCmd.StdoutPipe()
-		if err != nil {
-			c.Info("failed to prepare a stdout pipe: %v", err)
-		}
-
-		allOfStdout := make(chan []byte)
-		defer close(allOfStdout)
-		go func() {
-			defer rd.Close()
-
-			pushOutput := []byte{}
-			pushBuffer := make([]byte, 255)
-			for {
-				n, err := rd.Read(pushBuffer)
-				if err != nil {
-					if err != io.EOF {
-						c.Debug("docker push read error: %v", err)
-					}
-					break
-				}
-				os.Stdout.Write(pushBuffer[:n])
-				pushOutput = append(pushOutput, pushBuffer[:n]...)
-			}
-			allOfStdout <- pushOutput
-		}()
+		var pushOutput bytes.Buffer
+		pushCmd.Stdout = io.MultiWriter(os.Stdout, &pushOutput)
 
 		if err := pushCmd.Start(); err != nil {
 			return err
 		}
 
-		err = pushCmd.Wait()
-		stdout := <-allOfStdout
-		if err != nil {
-			c.Info("docker push wait error: %v\nstderr logged to journal, stdout:\n```\n%s```", err, string(stdout))
+		if err := pushCmd.Wait(); err != nil {
+			c.Info("docker push wait error: %v\nstderr logged to journal, stdout:\n```\n%s```", err, pushOutput.String())
 			return err
 		}
-		c.Info("@%s %s", msg.Sender.Username, string(stdout))
+		c.Info("@%s %s", msg.Sender.Username, pushOutput.String())
 		return nil
 	case "tuxjournal", "journal":
 		filename := fmt.Sprintf("/keybase/team/%s/%s-%s.txt", c.archiveTeam, command, time.Now().Format(time.RFC3339))
