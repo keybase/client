@@ -72,7 +72,8 @@ func TestLiveLocationDropsOtherUserTracking(t *testing.T) {
 	require.False(t, l.ActivelyTracking(ctx))
 }
 
-// Start restores only the trackers its own user saved.
+// Start restores its own user's trackers, and those saved before trackers
+// recorded their user, but not another user's.
 func TestLiveLocationRestoresOwnUserTrackers(t *testing.T) {
 	tc := libkb.SetupTest(t, "LiveLocationRestoreUser", 0)
 	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
@@ -80,18 +81,22 @@ func TestLiveLocationRestoresOwnUserTrackers(t *testing.T) {
 	var devices kbtest.TestDevices
 	uid := devices.SwitchTo(tc, "testuser")
 
-	other := newLocationTrack(watchBugsTestConvID, 1, time.Now().Add(time.Hour), false, 10, false)
-	other.uid = watchBugsTestUID
-	own := newLocationTrack(watchBugsTestConvID, 2, time.Now().Add(time.Hour), false, 10, false)
-	own.uid = uid
-	require.NoError(t, l.storage.Save(ctx, []*locationTrack{other, own}))
+	track := func(msgID chat1.MessageID, uid gregor1.UID) *locationTrack {
+		t := newLocationTrack(watchBugsTestConvID, msgID, time.Now().Add(time.Hour), false, 10, false)
+		t.uid = uid
+		return t
+	}
+	require.NoError(t, l.storage.Save(ctx, []*locationTrack{
+		track(1, watchBugsTestUID), track(2, uid), track(3, nil),
+	}))
 
 	l.Start(ctx, uid)
 	l.Lock()
 	defer l.Unlock()
-	require.Len(t, l.trackers, 1)
+	var restored []chat1.MessageID
 	for _, tr := range l.trackers {
-		require.Equal(t, chat1.MessageID(2), tr.msgID)
 		require.Equal(t, uid, tr.uid)
+		restored = append(restored, tr.msgID)
 	}
+	require.ElementsMatch(t, []chat1.MessageID{2, 3}, restored)
 }
