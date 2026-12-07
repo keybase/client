@@ -61,6 +61,15 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 		// Login hooks run again at startup; keep the running trackers.
 		return
 	}
+	// Another user's trackers, running if no Stop came first, or stopped and
+	// still in the map, are not this user's.
+	if l.workCancel != nil {
+		l.workCancel()
+	}
+	for _, t := range l.trackers {
+		t.Stop()
+	}
+	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	l.uid = uid
 	l.started = true
 	l.workCtx, l.workCancel = context.WithCancel(l.G().SessionContext())

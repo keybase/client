@@ -40,23 +40,37 @@ func (h *uidRecordingChatHelper) recorded() []gregor1.UID {
 // user's Start.
 func TestLiveLocationUpdatesPostAsTrackerUser(t *testing.T) {
 	tc := libkb.SetupTest(t, "LiveLocationTrackerUser", 0)
-	ui := &fakeWatchChatUI{}
-	l := newLiveLocationBugsTestTracker(t, tc, ui)
+	l := newLiveLocationBugsTestTracker(t, tc, &fakeWatchChatUI{})
 	helper := &uidRecordingChatHelper{MockChatHelper: kbtest.NewMockChatHelper()}
 	tc.G.ChatHelper = helper
-	l.TestingCoordsAddedCh = make(chan struct{}, 10)
+	ctx := context.Background()
+	tr := newLocationTrack(watchBugsTestConvID, 1, time.Now().Add(time.Hour), false, 10, false)
+	tr.uid = watchBugsTestUID
+
+	l.Start(ctx, gregor1.UID{0, 2})
+	_ = l.updateMapUnfurl(ctx, tr, false)
+	require.Equal(t, []gregor1.UID{watchBugsTestUID}, helper.recorded())
+}
+
+// Another user's Start ends the previous user's trackers.
+func TestLiveLocationOtherUserStartEndsTrackers(t *testing.T) {
+	tc := libkb.SetupTest(t, "LiveLocationOtherUserStart", 0)
+	ui := &fakeWatchChatUI{}
+	l := newLiveLocationBugsTestTracker(t, tc, ui)
 	ctx := context.Background()
 
 	l.StartTracking(ctx, watchBugsTestUID, watchBugsTestConvID, 1, time.Now().Add(time.Hour))
 	require.Eventually(t, func() bool { return ui.Watches() > 0 }, 5*time.Second, time.Millisecond)
-	l.Start(ctx, gregor1.UID{0, 2})
-	l.LocationUpdate(ctx, chat1.Coordinate{Lat: 1, Lon: 1})
-	select {
-	case <-l.TestingCoordsAddedCh:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "tracker did not take the update")
+	l.Lock()
+	var tr *locationTrack
+	for _, x := range l.trackers {
+		tr = x
 	}
-	require.Equal(t, []gregor1.UID{watchBugsTestUID}, helper.recorded())
+	l.Unlock()
+
+	l.Start(ctx, gregor1.UID{0, 2})
+	require.False(t, l.ActivelyTracking(ctx))
+	require.True(t, tr.IsStopped())
 }
 
 // A StartTracking or GetCurrentPosition from a user who is no longer the
@@ -114,10 +128,10 @@ func TestLiveLocationRestartSameUserKeepsTracker(t *testing.T) {
 	tr.uid = uid
 	require.NoError(t, l.storage.Save(ctx, []*locationTrack{tr}))
 
-	l.G().PrepareChatSession()
+	l.G().PrepareChatSession(uid)
 	l.Start(ctx, uid)
 	require.Eventually(t, func() bool { return ui.Watches() > 0 }, 5*time.Second, time.Millisecond)
-	l.G().PrepareChatSession()
+	l.G().PrepareChatSession(uid)
 	l.Start(ctx, uid)
 	time.Sleep(200 * time.Millisecond)
 
