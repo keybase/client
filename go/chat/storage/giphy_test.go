@@ -37,9 +37,7 @@ func TestGiphyStoreConcurrentStores(t *testing.T) {
 	const iters = 25
 	var wg sync.WaitGroup
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range iters {
 				if err := newStore().Put(ctx, uid, giphy); err != nil {
 					t.Error(err)
@@ -47,7 +45,7 @@ func TestGiphyStoreConcurrentStores(t *testing.T) {
 				}
 				newStore().GiphyResults(ctx, uid, 5)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

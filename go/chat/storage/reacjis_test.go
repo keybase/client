@@ -37,9 +37,7 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 	const iters = 25
 	var wg sync.WaitGroup
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range iters {
 				if err := newStore().PutReacji(ctx, uid, ":tada:"); err != nil {
 					t.Error(err)
@@ -47,7 +45,7 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 				}
 				newStore().UserReacjis(ctx, uid)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

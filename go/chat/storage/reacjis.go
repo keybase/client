@@ -76,6 +76,10 @@ func NewReacjiInternalStorage() ReacjiInternalStorage {
 
 type reacjiMemCacheImpl struct {
 	sync.RWMutex
+	// storeLock is held by a ReacjiStore across each read-modify-write of the
+	// cached maps. Callers make a new ReacjiStore per call, so the lock lives
+	// here, beside the data they share.
+	storeLock sync.Mutex
 
 	uid  gregor1.UID
 	data ReacjiInternalStorage
@@ -121,11 +125,6 @@ func (i *reacjiMemCacheImpl) OnDbNuke(mctx libkb.MetaContext) error {
 }
 
 var reacjiMemCache = newReacjiMemCacheImpl()
-
-// reacjiStoreLock guards every ReacjiStore's use of reacjiMemCache, whose maps
-// are shared. Callers make a new ReacjiStore per call, so a lock on the store
-// would not cover them.
-var reacjiStoreLock sync.Mutex
 
 type reacjiPair struct {
 	name  string
@@ -234,8 +233,8 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 }
 
 func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode string) error {
-	reacjiStoreLock.Lock()
-	defer reacjiStoreLock.Unlock()
+	reacjiMemCache.storeLock.Lock()
+	defer reacjiMemCache.storeLock.Unlock()
 	if !EmojiHasAlias(shortCode) && !globals.EmojiPattern.MatchString(shortCode) {
 		return nil
 	}
@@ -259,8 +258,8 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 	skinTone keybase1.ReacjiSkinTone,
 ) error {
-	reacjiStoreLock.Lock()
-	defer reacjiStoreLock.Unlock()
+	reacjiMemCache.storeLock.Lock()
+	defer reacjiMemCache.storeLock.Unlock()
 
 	if skinTone > 5 {
 		skinTone = 0
@@ -281,8 +280,8 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 }
 
 func (s *ReacjiStore) GetInternalStore(ctx context.Context, uid gregor1.UID) ReacjiInternalStorage {
-	reacjiStoreLock.Lock()
-	defer reacjiStoreLock.Unlock()
+	reacjiMemCache.storeLock.Lock()
+	defer reacjiMemCache.storeLock.Unlock()
 	return s.populateCacheLocked(ctx, uid)
 }
 
@@ -296,8 +295,8 @@ func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1
 		noAnim = false
 	}
 
-	reacjiStoreLock.Lock()
-	defer reacjiStoreLock.Unlock()
+	reacjiMemCache.storeLock.Lock()
+	defer reacjiMemCache.storeLock.Unlock()
 
 	customMap := make(map[string]string)
 	customMapNoAnim := make(map[string]string)
