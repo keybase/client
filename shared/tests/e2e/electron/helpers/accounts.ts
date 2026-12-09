@@ -1,8 +1,9 @@
 // Runs part of a flow as another account, or signed out, and always puts the app back on the smoke
 // account. The app's service is the main service, so switching the app switches it too; each
 // wrapper checks it is back on the smoke account before it returns.
-import {expect, type Page} from '@playwright/test'
+import {expect, type Page, type TestInfo} from '@playwright/test'
 import {loadE2EAccounts, requireLegacyUser} from '@/tests/e2e/accounts/env'
+import {withDeadline} from '@/tests/e2e/shared/deadline'
 import {mainWhoami, requireMainIsSmoke} from '@/tests/e2e/shared/peer-service'
 import {thenRestoring} from '@/tests/e2e/shared/restore'
 import * as T from '@/tests/e2e/shared/test-ids'
@@ -13,6 +14,25 @@ import {nameMatcher, tabBarName} from './second-sign-in'
 
 // signs in from a stored secret, so seconds; the bound covers a slow service
 const SIGN_IN_MS = 30_000
+
+// The session state the router picks the logged-in or logged-out screens from, for a failure that
+// left the app on the wrong one. Never throws, and a renderer that does not answer within 3s is noted
+// instead, so the restore after this still runs.
+export const attachSessionState = async (page: Page, testInfo: TestInfo) => {
+  const read = page.evaluate(async () => {
+    const mod = (await import('/stores/config.tsx' as string)) as {
+      useConfigState: {getState: () => Record<string, unknown>}
+    }
+    const {loggedIn, userSwitching, userSwitchingFromLoggedIn, userSwitchingTo} = mod.useConfigState.getState()
+    return {loggedIn, userSwitching, userSwitchingFromLoggedIn, userSwitchingTo}
+  })
+  // its own rejection after the deadline has no one waiting on it
+  read.catch(() => {})
+  const state = await withDeadline(read, 3_000, 'the session state').catch((e: unknown) => ({unreadable: String(e)}))
+  await testInfo
+    .attach('session-state', {body: JSON.stringify(state, null, 2), contentType: 'application/json'})
+    .catch(() => {})
+}
 
 // Runs `f` with the app (and the main service) switched to `user`, through the app's own account
 // switcher, then switches back to the smoke account whether `f` passed or threw.

@@ -32,6 +32,7 @@ import {emptySecretField, focusSecretField, submitSecret} from '../gate/secret-i
 import {clearSecretOnScreen, markSecretOnScreen} from '../gate/secret-screen.ts'
 import {
   clearLoginPasswordMark,
+  justSignOut,
   restoreSecondSecret,
   rowShows,
   storedSecretOf,
@@ -73,7 +74,7 @@ describe('settings password', function () {
   //   save      the keyboard 1, Save enabled 6, seq 2, clickUntil 10, the call 12, its count 2, the
   //             screen gone 61, the mark cleared 2 = 96
   //   check     the iOS check CHECK_S;  repair  REPAIR_S;  checkOrRepair  2 CHECK_S + REPAIR_S
-  //   sign out  the More tab 20, the row 55, its text 10, its tap 1, the login list 60, signed out 30,
+  //   sign out  the More tab 20, the row 55, its text 10, justSignOut 12, the login list 60, signed out 30,
   //             the secret dropped 52, the password screen 30, two row reads 20
   //   sign in   signInWithPassword 150, the secret stored 52, the mark cleared 21
   //   step      2 (its 1s settle and the attach)
@@ -214,7 +215,7 @@ describe('settings password', function () {
 
   // On the second account: Settings > Sign out > "Just sign out" (which drops its stored secret), then
   // its password from the login screen, which stores it again. Bound: asSecond 425, the account 1,
-  // sign out 278, step 2, sign in 223, step 2 = 931.
+  // sign out 289, step 2, sign in 223, step 2 = 942.
   const signOutAndBackIn = async (password: string) =>
     asSecond(async () => {
       const {secondUser, smokeUser} = loadE2EAccounts()
@@ -222,7 +223,7 @@ describe('settings password', function () {
       await navigateToMore()
       await tapSettingsRow('Sign out')
       await byText('You will need it to sign back in.').waitForExist({timeout: 10_000, timeoutMsg: 'the sign-out screen never showed'})
-      await byText('Just sign out').click()
+      await justSignOut()
       await el(T.LOGIN_USER_LIST).waitForExist({timeout: 60_000, timeoutMsg: 'the login screen never showed after signing out'})
       await waitFor('the app to sign out', async () => ((await appAccount()).loggedIn ? undefined : true), {interval: 500, timeout: 30_000})
       await waitStoredSecret(secondUser, false)
@@ -241,9 +242,9 @@ describe('settings password', function () {
 
   it('the second account password changed from the phone, then signed in with', async function () {
     // worst case (s): stored 22, the env file 1, seq 2, change 805, checkOrRepair 2 CHECK_S + REPAIR_S, the
-    // promotion 1, the env file 1, step 2, signOutAndBackIn 931, stored 22, smoke 1, step 2, manual 2;
+    // promotion 1, the env file 1, step 2, signOutAndBackIn 942, stored 22, smoke 1, step 2, manual 2;
     // and 60 to spare
-    this.timeout((22 + 1 + 2 + 805 + 2 * CHECK_S + REPAIR_S + 1 + 1 + 2 + 931 + 22 + 1 + 2 + 2 + 60) * 1_000)
+    this.timeout((22 + 1 + 2 + 805 + 2 * CHECK_S + REPAIR_S + 1 + 1 + 2 + 942 + 22 + 1 + 2 + 2 + 60) * 1_000)
     const env = loadE2EEnv()
     // refuses while a change that stopped part way is unresolved
     requirePhoneSecondPassword(env)

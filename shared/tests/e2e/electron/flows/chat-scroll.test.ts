@@ -15,6 +15,7 @@ import {
   isOrdinalCentred,
   messageMenu,
   navigationWithoutSearch,
+  openChannelFresh,
   openConversationByName,
   openThreadSearch,
   ordinalRect,
@@ -91,12 +92,6 @@ const rowTop = (g: ThreadGeometry, ordinal: number) => g.rows.find(r => r.ordina
 // The ordinal of the newest row rendered, once the list has settled.
 const newestRendered = (g: ThreadGeometry) => g.rows.at(-1)?.ordinal ?? -1
 
-// Opens `channel` fresh: the thread is switched away from first, so the list mounts and loads anew.
-const openFresh = async (page: Page, channel: E2EChannel) => {
-  const away = channel === E2E_CHANNELS.scratch ? E2E_CHANNELS.media : E2E_CHANNELS.scratch
-  await openConversationByName(page, data.team, away)
-  await openConversationByName(page, data.team, channel)
-}
 
 // A reading short enough for an assertion message.
 const summary = (g: ThreadGeometry) =>
@@ -119,7 +114,7 @@ const expectAtEnd = async (page: Page) => {
 // Every frame from the thread's list showing until it settles, so a miss says whether it reached
 // the end and what grew after.
 const openScratchAtEnd = async (page: Page) => {
-  await openFresh(page, E2E_CHANNELS.scratch)
+  await openChannelFresh(page, E2E_CHANNELS.scratch)
   await startScrollerFrames(page)
   const g = await waitForScrollStable(page)
   const frames = await stopScrollerFrames(page)
@@ -225,7 +220,7 @@ test.describe('opening', () => {
   test('a short thread lands at the bottom once its intro card has grown the header', async ({page}) => {
     // Every message of e2e-short arrives in the first page, so the header's intro card (the
     // new-chat card) renders after the rows and grows the header above them.
-    await openFresh(page, E2E_CHANNELS.short)
+    await openChannelFresh(page, E2E_CHANNELS.short)
     const newest = await waitForRow(page, shortMarker(SHORT_COUNT))
     await expect(page.getByTestId(T.CHAT_MESSAGE_LIST).getByText('This conversation is end-to-end encrypted.')).toHaveCount(1, {timeout: 10_000})
     const g = await expectAtEnd(page)
@@ -277,7 +272,7 @@ test.describe('opening', () => {
   test('at the bottom with the header in view, the header growing keeps the thread at the bottom', async ({page}) => {
     const cdp = await page.context().newCDPSession(page)
     try {
-      await openFresh(page, E2E_CHANNELS.short)
+      await openChannelFresh(page, E2E_CHANNELS.short)
       const newest = await waitForRow(page, shortMarker(SHORT_COUNT))
       const before = await expectAtEnd(page)
       const windowHeight = await page.evaluate(() => (globalThis as unknown as {innerHeight: number}).innerHeight)
@@ -304,7 +299,7 @@ test.describe('opening', () => {
   })
 
   test('a long thread with more history to load lands at the bottom', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     const newest = await waitForRow(page, longMarker(LONG_COUNT))
     const g = await expectAtEnd(page)
     expect(newestRendered(g)).toBe(newest)
@@ -350,7 +345,7 @@ test.describe('new messages', () => {
 
 test.describe('search', () => {
   test('a deep hit loads its page and is centred', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     await expectAtEnd(page)
     const {index, token} = LONG_SEARCH_TOKENS.deep
     // the hit is far older than the first page the thread loaded
@@ -361,7 +356,7 @@ test.describe('search', () => {
   })
 
   test('selecting the same hit again after scrolling away centres it again', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     const {index, token} = LONG_SEARCH_TOKENS.middle
     const ordinal = await searchAndSelect(page, token, longMarker(index))
     await expectCentred(page, ordinal)
@@ -378,7 +373,7 @@ test.describe('search', () => {
   // The chat tab is hidden (display: none) while another tab is shown, and showing an element again
   // restarts its CSS animations: a highlight that has played must stay put when the tab comes back.
   test('a hit highlight that has played does not replay when the chat tab is shown again', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     await recordHighlights(page)
     const {index, token} = LONG_SEARCH_TOKENS.middle
     const ordinal = await searchAndSelect(page, token, longMarker(index))
@@ -398,7 +393,7 @@ test.describe('search', () => {
   // Clicking the hit the search selected by itself centres it where it already is: nothing reloads,
   // so its row is never rebuilt and its highlight fades in once.
   test('clicking the hit the search already selected flashes it once and reloads nothing', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     await recordHighlights(page)
     const {index, token} = LONG_SEARCH_TOKENS.middle
     await openThreadSearch(page)
@@ -432,7 +427,7 @@ test.describe('search', () => {
   ]
   for (const {how, move} of readerMoves) {
     test(`${how} during centring stops it`, async ({page}) => {
-      await openFresh(page, E2E_CHANNELS.long)
+      await openChannelFresh(page, E2E_CHANNELS.long)
       await expectAtEnd(page)
       const {index, token} = LONG_SEARCH_TOKENS.middle
       await openThreadSearch(page)
@@ -457,7 +452,7 @@ test.describe('search', () => {
   }
 
   test('closing search leaves the list where it is', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     const {index, token} = LONG_SEARCH_TOKENS.middle
     const ordinal = await searchAndSelect(page, token, longMarker(index))
     await expectCentred(page, ordinal)
@@ -496,7 +491,7 @@ test.describe('search', () => {
   })
 
   test('jump to recent from a deep hit lands at the newest message', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     const {index, token} = LONG_SEARCH_TOKENS.deep
     const ordinal = await searchAndSelect(page, token, longMarker(index))
     await expectCentred(page, ordinal)
@@ -520,7 +515,7 @@ test.describe('search', () => {
   }
 
   test('jump to recent from a centred hit closes search and navigates nowhere else', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     const {index, token} = LONG_SEARCH_TOKENS.deep
     const ordinal = await searchAndSelect(page, token, longMarker(index))
     await expectCentred(page, ordinal)
@@ -534,12 +529,14 @@ test.describe('search', () => {
   })
 
   test('a send while centred on a hit closes search, lands at the sent message, and navigates nowhere else', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.scratch)
+    await openChannelFresh(page, E2E_CHANNELS.scratch)
     await openThreadSearch(page)
-    // the channel's oldest messages are its seeding pads (e2e-scratch-pad-<n>), far back from its end
-    const hits = await searchFor(page, 'scratch')
+    // the channel's oldest messages are its seeding pads (e2e-scratch-pad-<n>), far back from its end.
+    // Only they hold "pad": "scratch" also finds the scratch anchors, which pile up near the end (each
+    // run can post one and the sweeper keeps them), and the hit list draws only its newest rows.
+    const hits = await searchFor(page, 'pad')
     expect(hits.length, 'hits for the seeding pads').toBeGreaterThan(0)
-    // the oldest hit, at the bottom of the hit list, which scrolls
+    // the oldest hit drawn, at the bottom of the hit list, which scrolls
     await threadSearch(page).getByTestId(T.CHAT_THREAD_SEARCH_HIT).nth(hits.length - 1).scrollIntoViewIfNeeded({timeout: 5_000})
     await selectHit(page, hits.length - 1)
     await expect.poll(async () => (await readThreadGeometry(page))?.distanceFromEnd ?? 0, {timeout: 10_000}).toBeGreaterThan(200)
@@ -603,7 +600,7 @@ const scrollThroughPages = async (
 test.describe('paging', () => {
   test('scrolling up loads older pages without moving the reader, back to the first message', async ({page}) => {
     test.setTimeout(120_000)
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     await expectAtEnd(page)
     const oldest = longMarker(1)
     const pageLoads = await scrollThroughPages(
@@ -619,7 +616,7 @@ test.describe('paging', () => {
 
   test('scrolling down from an old hit loads newer pages without jumps until the present', async ({page}) => {
     test.setTimeout(120_000)
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     const {index, token} = LONG_SEARCH_TOKENS.deep
     const ordinal = await searchAndSelect(page, token, longMarker(index))
     await expectCentred(page, ordinal)
@@ -700,7 +697,7 @@ test.describe('back to the bottom', () => {
 // what is typed, and the window is resized. The newest message stays at the bottom through both.
 test.describe('the view changing at the bottom', () => {
   test('the composer growing and shrinking keeps the thread at the bottom', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     const newest = await waitForRow(page, longMarker(LONG_COUNT))
     const before = await expectAtEnd(page)
     try {
@@ -721,7 +718,7 @@ test.describe('the view changing at the bottom', () => {
   test('the window getting shorter and taller keeps the thread at the bottom', async ({page}) => {
     const cdp = await page.context().newCDPSession(page)
     try {
-      await openFresh(page, E2E_CHANNELS.long)
+      await openChannelFresh(page, E2E_CHANNELS.long)
       const newest = await waitForRow(page, longMarker(LONG_COUNT))
       const before = await expectAtEnd(page)
       let previous = before.viewHeight
@@ -759,7 +756,7 @@ test.describe('editing', () => {
   }
 
   test('editing a message in view does not scroll the thread', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.scratch)
+    await openChannelFresh(page, E2E_CHANNELS.scratch)
     const text = `e2e-scroll-edit-visible-${Date.now()}`
     const ordinal = await sendMessage(page, text)
     await expectAtEnd(page)
@@ -782,7 +779,7 @@ test.describe('editing', () => {
     const cdp = await page.context().newCDPSession(page)
     try {
       await cdp.send('Emulation.setDeviceMetricsOverride', {deviceScaleFactor: 0, height: 470, mobile: false, width: 1000})
-      await openFresh(page, E2E_CHANNELS.scratch)
+      await openChannelFresh(page, E2E_CHANNELS.scratch)
       const text = `e2e-scroll-edit-long-${Date.now()}`
       const ordinal = await sendMessage(page, text)
       // enough rows below it that the reveal centres it rather than resting at the end
@@ -833,7 +830,7 @@ test.describe('editing', () => {
   })
 
   test('editing a message scrolled out of view brings it into view', async ({page}) => {
-    await openFresh(page, E2E_CHANNELS.scratch)
+    await openChannelFresh(page, E2E_CHANNELS.scratch)
     const text = `e2e-scroll-edit-offscreen-${Date.now()}`
     const ordinal = await sendMessage(page, text)
     await expectAtEnd(page)
@@ -852,7 +849,7 @@ test.describe('editing', () => {
 // Seeing the unread line is catching up: the pill shows only for a line the reader has not had on
 // screen, so it is checked from a fresh open, which lands at the end with the line above the view.
 test('an unread line above the view shows the catch-up pill, which centres the unread line', async ({page}) => {
-  await openFresh(page, E2E_CHANNELS.long)
+  await openChannelFresh(page, E2E_CHANNELS.long)
   await expectAtEnd(page)
   await wheelThread(page, -1_500)
   const up = await waitForScrollStable(page)
@@ -865,7 +862,7 @@ test('an unread line above the view shows the catch-up pill, which centres the u
     await waitForScrollStable(page)
     await expect(catchUp(page)).toHaveCount(0)
 
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
     await expectAtEnd(page)
     await expect(catchUp(page)).toBeVisible({timeout: 5_000})
 
@@ -874,12 +871,12 @@ test('an unread line above the view shows the catch-up pill, which centres the u
     await expect(catchUp(page)).toHaveCount(0, {timeout: 5_000})
   } finally {
     // a fresh open marks the thread read again
-    await openFresh(page, E2E_CHANNELS.long)
+    await openChannelFresh(page, E2E_CHANNELS.long)
   }
 })
 
 test('returning to the chat tab keeps the reader in place', async ({page}) => {
-  await openFresh(page, E2E_CHANNELS.long)
+  await openChannelFresh(page, E2E_CHANNELS.long)
   await expectAtEnd(page)
   await wheelThread(page, -700)
   const before = await waitForScrollStable(page)

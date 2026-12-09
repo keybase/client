@@ -180,22 +180,47 @@ export const appDrawsDark = async (device: string, expected: boolean): Promise<b
 
 // The just-launched app's location permission. The read is a promise, so its answer waits under a
 // global the next evals poll (as gate/app-ask.ts askApp does; no recorder runs yet, and it sends no
-// RPC). A read that fails or does not answer within LOCATION_READ_MS throws.
+// RPC). A runtime that reloaded since the read started (the global gone, seen once at launch) gets the
+// read started again. A read that fails or does not answer within LOCATION_READ_MS throws.
 export const appLocationPermission = async (device: string): Promise<LocationPermission> => {
   const page = async () => inspectorPageFor(device, BUNDLE_ID)
-  await evalInPage<boolean>(
-    await page(),
-    `globalThis.__kbE2ELaunchLocation = {state: 'pending'}
-     Promise.resolve()
-       .then(() => ${LOCATION_PERMISSION})
-       .then(value => (globalThis.__kbE2ELaunchLocation = {state: 'answered', value}), e => (globalThis.__kbE2ELaunchLocation = {state: 'failed', error: String(e && e.message)}))
-     return true`
-  )
+  const startRead = async () =>
+    evalInPage<boolean>(
+      await page(),
+      `globalThis.__kbE2ELaunchLocation = {state: 'pending'}
+       Promise.resolve()
+         .then(() => ${LOCATION_PERMISSION})
+         .then(value => (globalThis.__kbE2ELaunchLocation = {state: 'answered', value}), e => (globalThis.__kbE2ELaunchLocation = {state: 'failed', error: String(e && e.message)}))
+       return true`
+    )
+  await startRead()
   return until('the app to read its location permission', LOCATION_READ_MS, async () => {
-    const r = await evalInPage<{state: string; value?: LocationPermission; error?: string}>(await page(), 'return globalThis.__kbE2ELaunchLocation')
+    const r = await evalInPage<{state: string; value?: LocationPermission; error?: string} | null>(
+      await page(),
+      'return globalThis.__kbE2ELaunchLocation ?? null'
+    )
+    if (!r) {
+      await startRead()
+      return undefined
+    }
     if (r.state === 'failed') throw new Error(`reading the app's location permission failed: ${r.error ?? '?'}`)
     return r.state === 'answered' ? r.value : undefined
   })
+}
+
+// Whether keybase.ios's screen protector (Settings > Screen protector) is saved on, read from the
+// gui_config.json the service keeps in the app group: it needs no app, Metro or service, and an
+// unreadable config throws instead of reading as off. As constants/platform.tsx
+// getSecureFlagSetting, a missing key (or config) is off on iOS and any value but false is on.
+export const screenProtectorSaved = (udid: string): boolean => {
+  const line = runSync('xcrun', ['simctl', 'get_app_container', udid, BUNDLE_ID, 'groups'], 30_000)
+    .split('\n')
+    .find(l => l.startsWith('group.keybase\t'))
+  if (!line) throw new Error(`${BUNDLE_ID} has no group.keybase container on ${udid}`)
+  const file = path.join(line.slice('group.keybase\t'.length).trim(), 'Library/Application Support/Keybase/gui_config.json')
+  if (!fs.existsSync(file)) return false
+  const ui = (JSON.parse(fs.readFileSync(file, 'utf8')) as {ui?: {screenprotector?: unknown}}).ui
+  return ui?.screenprotector !== undefined && ui.screenprotector !== null && ui.screenprotector !== false
 }
 
 // Where the app's Go log ends now. Taken before the app is launched, so what appPendingOutbox reads

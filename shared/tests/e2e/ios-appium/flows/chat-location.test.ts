@@ -57,7 +57,8 @@ import {currentCallSeq, waitForUiCall} from '../gate/recorder'
 import {step} from '../gate/step'
 import {cancelAppOutbox, openConversation, typeInComposer, waitSignedIn} from '../helpers/chat'
 import {el, waitForTestID} from '../helpers/elements'
-import {expectScreen} from '../gate/screens'
+import {expectScreen, screenName} from '../gate/screens'
+import {clickUntil} from '../helpers/files'
 import {goLogMark, nsLogSince, waitFor, waitForAppState, waitForLinesInOrder} from '../helpers/lifecycle'
 import {linesSince} from '../gate/go-log-lib.ts'
 import {escapeToTabs} from '../helpers/navigate'
@@ -197,18 +198,33 @@ describe('chat location', function () {
     return made
   }
 
-  // The location screen from the composer's + menu. Bound: more 12, screen 21 = 33.
+  // Whether a tap on `testID` took: it left the tree, or the app's route says so. The tree is read
+  // first: an app read straight after the tap lost the tap every time (seen live). A route that cannot
+  // be read says nothing, so `took` gets undefined for it.
+  const tapTook = async (testID: string, took: (screen: string | undefined) => boolean) =>
+    !(await el(testID).isExisting()) || took(await screenName())
+
+  // The location screen from the composer's + menu. Bound: more 12, the row's taps 10, screen 21 = 43.
   const openLocationScreen = async (convID: string) => {
     await el(T.CHAT_MORE_BUTTON).click()
     await el(T.CHAT_MORE_SHARE_LOCATION).waitForExist({timeout: 10_000})
-    await el(T.CHAT_MORE_SHARE_LOCATION).click()
+    // the row is in the tree while the sheet still slides up, and a tap then misses it: tapped again
+    // only while the row is still there and the app's route is not yet the location screen
+    await clickUntil(
+      async () => el(T.CHAT_MORE_SHARE_LOCATION),
+      async () => tapTook(T.CHAT_MORE_SHARE_LOCATION, name => name === 'chatLocationPreview'),
+      "the + menu's Share your location"
+    )
     await expectScreen('the location screen', 'chatLocationPreview', p => p['conversationIDKey'] === convID, 20_000)
   }
 
-  // Bound: button 11.
+  // Bound: button 10, taps 10 = 20.
   const tapLocationButton = async (testID: string) => {
     await el(testID).waitForExist({timeout: 10_000})
-    await el(testID).click()
+    // a tap while the screen still slides up misses; every button closes the screen in its press
+    // handler (clearModals, before its send), so it is tapped again only while the button is still
+    // there and the app's route is still the location screen: a tap that took is never repeated
+    await clickUntil(async () => el(testID), async () => tapTook(testID, name => name !== undefined && name !== 'chatLocationPreview'), `the location screen's ${testID}`)
   }
 
   // Bound: composer 8.
@@ -240,8 +256,8 @@ describe('chat location', function () {
   // Starts a 15 minute live share from the location screen, and waits for the service to track with the
   // native watcher running, read from `since` (the test's start, before its grant). The app starts the
   // watcher as soon as location is granted and keeps it for the share, so no start follows the tap;
-  // the previous test's restore stopped it. Bound: mark 120, button 11, go 31, watcher 140 (20s of
-  // reads overrun by one 120) = 302.
+  // the previous test's restore stopped it. Bound: mark 120, button 20, go 31, watcher 140 (20s of
+  // reads overrun by one 120) = 311.
   const startLiveShare = async (convID: string, since: Date) => {
     const mark = goLogMark()
     sharingIn = convID
@@ -256,8 +272,8 @@ describe('chat location', function () {
   // -- tests ----------------------------------------------------------------------------------------
 
   it('the current location is sent from the location screen and read back in the channel', async function () {
-    // worst case (s): in channel 1102, seq 2, location screen 33, calls 32, step 2, button 11, cli 90,
-    // step 2 = 1274
+    // worst case (s): in channel 1102, seq 2, location screen 43, calls 32, step 2, button 20, cli 90,
+    // step 2 = 1293
     this.timeout(1_320_000)
     const {convID, topicName} = await inChannelWithLocation()
     const seq = await currentCallSeq()
@@ -273,10 +289,10 @@ describe('chat location', function () {
   })
 
   it('live location from the location screen posts a move in the foreground and one in the background, and stops from the composer', async function () {
-    // worst case (s): in channel 1102, location screen 33, live share 302, cli 90, step 2; the
+    // worst case (s): in channel 1102, location screen 43, live share 311, cli 90, step 2; the
     // foreground move 421, step 2; the background: mark 120, background 1, bg go 21, the move 421,
     // foreground 1, active 31, step 2; the stop: mark 120, composer 8, stopped 151, watcher 140, step
-    // 2 = 2970
+    // 2 = 2989
     this.timeout(3_050_000)
     const since = new Date(Date.now() - 1_000)
     const {convID, topicName} = await inChannelWithLocation()
@@ -314,8 +330,8 @@ describe('chat location', function () {
   // registered its chat UI, so the restored tracker never asks the app to watch the location and no
   // move is posted.
   it('with the app killed while sharing, the relaunched app restores the share and posts a move once it is in front', async function () {
-    // worst case (s): in channel 1102, location screen 33, live share 302, cli 90, step 2; relaunch
-    // 616, restored 121, signed in 90, the move 421, step 2 = 2779
+    // worst case (s): in channel 1102, location screen 43, live share 311, cli 90, step 2; relaunch
+    // 616, restored 121, signed in 90, the move 421, step 2 = 2798
     this.timeout(2_850_000)
     const since = new Date(Date.now() - 1_000)
     const {convID, topicName} = await inChannelWithLocation()

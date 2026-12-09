@@ -6,6 +6,7 @@ import {appAccount, restoreToSmoke} from '../gate/accounts'
 import {fieldLength} from '../gate/secret-input'
 import {
   emptyLoginField,
+  justSignOut,
   loginScreen,
   restoreSecondSecret,
   rowShows,
@@ -75,7 +76,7 @@ describe('account login', function () {
         await step('On the second account, the sign-out screen asks to test the password first')
 
         // sends login.logout with keepSecrets false: the phone forgets the second account's secret
-        await byText('Just sign out').click()
+        await justSignOut()
         await el(T.LOGIN_USER_LIST).waitForExist({timeout: 60_000, timeoutMsg: 'the login screen never showed after signing out'})
         await waitFor('the app to sign out', async () => ((await appAccount()).loggedIn ? undefined : true), {interval: 500, timeout: 30_000})
         await waitStoredSecret(secondUser, false)

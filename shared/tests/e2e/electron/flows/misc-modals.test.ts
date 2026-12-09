@@ -51,7 +51,9 @@ test('wallet section renders', async ({page}, testInfo) => {
     const walletRow = page.getByTestId(T.SETTINGS_ROW_WALLET).locator('visible=true')
     await expect(walletRow, 'the Wallet row in the settings nav').toBeVisible({timeout: 5_000})
     await walletRow.click()
-    await expect(page.getByTestId(T.SETTINGS_WALLET).getByText('Secret key', {exact: true}).first()).toBeVisible({timeout: 10_000})
+    // the accounts load syncs the legacy account's secrets first (key/fetch_private), which for this
+    // account takes ~9s on its own: the page spins until then
+    await expect(page.getByTestId(T.SETTINGS_WALLET).getByText('Secret key', {exact: true}).first()).toBeVisible({timeout: 30_000})
     await step(page, testInfo, 'wallet section')
   })
 })
