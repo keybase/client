@@ -26,8 +26,9 @@ func TestReacjiStoreConcurrentStores(t *testing.T) {
 	key[0] = 1
 	newStore := func() *ReacjiStore {
 		s := NewReacjiStore(tc.Context())
-		s.encryptedDB = encrypteddb.New(tc.G,
+		db := encrypteddb.New(tc.G,
 			func(g *libkb.GlobalContext) *libkb.JSONLocalDb { return g.LocalChatDb }, fixedKeyFn(&key))
+		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return db }
 		return s
 	}
 	uid := gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())

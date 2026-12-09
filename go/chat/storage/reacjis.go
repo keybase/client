@@ -150,7 +150,7 @@ type ReacjiStore struct {
 	globals.Contextified
 	utils.DebugLabeler
 
-	encryptedDB *encrypteddb.EncryptedDB
+	encryptedDB func(uid gregor1.UID) *encrypteddb.EncryptedDB
 }
 
 // Keeps map counting emoji used in reactions for each user. Used to populate
@@ -163,16 +163,10 @@ type ReacjiStore struct {
 //	               ...
 //	        },
 func NewReacjiStore(g *globals.Context) *ReacjiStore {
-	keyFn := func(ctx context.Context) ([32]byte, error) {
-		return GetSecretBoxKey(ctx, g.ExternalG())
-	}
-	dbFn := func(g *libkb.GlobalContext) *libkb.JSONLocalDb {
-		return g.LocalChatDb
-	}
 	return &ReacjiStore{
 		Contextified: globals.NewContextified(g),
 		DebugLabeler: utils.NewDebugLabeler(g.ExternalG(), "ReacjiStore", false),
-		encryptedDB:  encrypteddb.New(g.ExternalG(), dbFn, keyFn),
+		encryptedDB:  LocalChatDBForUID(g),
 	}
 }
 
@@ -183,30 +177,32 @@ func (s *ReacjiStore) dbKey(uid gregor1.UID) libkb.DbKey {
 	}
 }
 
-func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (cache ReacjiInternalStorage) {
+func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) (cache ReacjiInternalStorage, err error) {
 	if found, cache := reacjiMemCache.Get(uid); found {
-		return cache
+		return cache, nil
 	}
 
-	// populate the cache after we fetch from disk
 	cache = NewReacjiInternalStorage()
-	defer func() { reacjiMemCache.Put(uid, cache) }()
-
 	dbKey := s.dbKey(uid)
 	var entry reacjiDiskEntry
-	found, err := s.encryptedDB.Get(ctx, dbKey, &entry)
+	found, err := s.encryptedDB(uid).Get(ctx, dbKey, &entry)
+	if err != nil && !encrypteddb.IsUnusableData(err) {
+		return cache, err
+	}
+	// populate the cache after we fetch from disk
+	defer func() { reacjiMemCache.Put(uid, cache) }()
 	if err != nil || !found {
 		s.Debug(ctx, "reacji map not found on disk")
-		return cache
+		return cache, nil
 	}
 
 	if entry.Version != reacjiDiskVersion {
 		// drop the history if our format changed
 		s.Debug(ctx, "Deleting reacjiCache found version %d, current version %d", entry.Version, reacjiDiskVersion)
-		if err = s.encryptedDB.Delete(ctx, dbKey); err != nil {
+		if err = s.encryptedDB(uid).Delete(ctx, dbKey); err != nil {
 			s.Debug(ctx, "unable to delete cache entry: %v", err)
 		}
-		return cache
+		return cache, nil
 	}
 
 	if entry.Data.FrequencyMap == nil {
@@ -229,7 +225,7 @@ func (s *ReacjiStore) populateCacheLocked(ctx context.Context, uid gregor1.UID) 
 			delete(cache.MtimeMap, name)
 		}
 	}
-	return cache
+	return cache, nil
 }
 
 func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode string) error {
@@ -238,13 +234,16 @@ func (s *ReacjiStore) PutReacji(ctx context.Context, uid gregor1.UID, shortCode 
 	if !EmojiHasAlias(shortCode) && !globals.EmojiPattern.MatchString(shortCode) {
 		return nil
 	}
-	cache := s.populateCacheLocked(ctx, uid)
+	cache, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		return err
+	}
 	shortCode = NormalizeShortCode(shortCode)
 	cache.FrequencyMap[shortCode]++
 	cache.MtimeMap[shortCode] = gregor1.ToTime(time.Now())
 
 	dbKey := s.dbKey(uid)
-	err := s.encryptedDB.Put(ctx, dbKey, reacjiDiskEntry{
+	err = s.encryptedDB(uid).Put(ctx, dbKey, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
 	})
@@ -265,10 +264,13 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 		skinTone = 0
 	}
 
-	cache := s.populateCacheLocked(ctx, uid)
+	cache, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		return err
+	}
 	cache.SkinTone = skinTone
 	dbKey := s.dbKey(uid)
-	err := s.encryptedDB.Put(ctx, dbKey, reacjiDiskEntry{
+	err = s.encryptedDB(uid).Put(ctx, dbKey, reacjiDiskEntry{
 		Version: reacjiDiskVersion,
 		Data:    cache,
 	})
@@ -282,7 +284,11 @@ func (s *ReacjiStore) PutSkinTone(ctx context.Context, uid gregor1.UID,
 func (s *ReacjiStore) GetInternalStore(ctx context.Context, uid gregor1.UID) ReacjiInternalStorage {
 	reacjiMemCache.storeLock.Lock()
 	defer reacjiMemCache.storeLock.Unlock()
-	return s.populateCacheLocked(ctx, uid)
+	cache, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		s.Debug(ctx, "GetInternalStore: read failed: %s", err)
+	}
+	return cache
 }
 
 // UserReacjis returns the user's most frequently used reacjis falling back to
@@ -300,7 +306,10 @@ func (s *ReacjiStore) UserReacjis(ctx context.Context, uid gregor1.UID) keybase1
 
 	customMap := make(map[string]string)
 	customMapNoAnim := make(map[string]string)
-	cache := s.populateCacheLocked(ctx, uid)
+	cache, err := s.populateCacheLocked(ctx, uid)
+	if err != nil {
+		s.Debug(ctx, "UserReacjis: read failed: %s", err)
+	}
 	// resolve custom emoji
 	for name := range cache.FrequencyMap {
 		if s.G().EmojiSource.IsStockEmoji(name) {

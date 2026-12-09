@@ -24,6 +24,8 @@ type locationTrack struct {
 	maxCoords          int
 	stopped            bool
 	perm               chat1.UIWatchPositionPerm
+	// uid is the user the tracker posts updates as.
+	uid gregor1.UID
 }
 
 func (t *locationTrack) GetCoords() (res []chat1.Coordinate) {
@@ -100,6 +102,7 @@ func (t *locationTrack) ToDisk() diskLocationTrack {
 		GetCurrentPosition: t.getCurrentPosition,
 		MaxCoords:          t.maxCoords,
 		Stopped:            t.stopped,
+		UID:                t.uid,
 	}
 }
 
@@ -127,5 +130,6 @@ func newLocationTrackFromDisk(d diskLocationTrack) *locationTrack {
 	t := newLocationTrack(d.ConvID, d.MsgID, gregor1.FromTime(d.EndTime), d.GetCurrentPosition, d.MaxCoords,
 		d.Stopped)
 	t.allCoords = d.Coords
+	t.uid = d.UID
 	return t
 }

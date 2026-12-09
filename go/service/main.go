@@ -482,7 +482,7 @@ func (d *Service) startChatModules() {
 		g := globals.NewContext(d.G(), d.ChatG())
 		// Fresh context before modules start, so their background work is not
 		// parented on the context BeginChatLogout just cancelled.
-		g.PrepareChatSession()
+		g.PrepareChatSession(uid)
 		g.PushHandler.Start(context.Background(), uid)
 		g.MessageDeliverer.Start(context.Background(), uid)
 		g.ConvLoader.Start(context.Background(), uid)
@@ -620,7 +620,10 @@ func (d *Service) SetupChatModules(ri func() chat1.RemoteInterface) {
 	}
 	g.UIThreadLoader = chat.NewUIThreadLoader(g, ri)
 	g.ParticipantsSource = chat.NewCachingParticipantSource(g, ri)
-	g.EmojiSource = chat.NewDevConvEmojiSource(g, ri)
+	emojiSource := chat.NewDevConvEmojiSource(g, ri)
+	g.EmojiSource = emojiSource
+	g.AddLogoutHook(emojiSource, "chat/EmojiSource")
+	g.AddDbNukeHook(emojiSource, "chat/EmojiSource")
 
 	// Set up Offlinables on Syncer
 	chatSyncer.RegisterOfflinable(g.InboxSource)

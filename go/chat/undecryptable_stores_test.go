@@ -7,6 +7,7 @@ import (
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/encrypteddb"
+	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
@@ -30,7 +31,8 @@ func TestEmojiAliasLookupUndecryptableIsMiss(t *testing.T) {
 
 	newSource := func() *DevConvEmojiSource {
 		s := NewDevConvEmojiSource(g, nil)
-		s.encryptedDB = testEncryptedDB(g, &key)
+		db := testEncryptedDB(g, &key)
+		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return db }
 		return s
 	}
 	written := map[string]chat1.Emoji{"party": {Alias: "party"}}
@@ -183,4 +185,87 @@ func TestDelivererUnreadableUploadStatusIsPermanent(t *testing.T) {
 			require.Equal(t, tc.perm, uerr.Perm, "status error: %v", tc.err)
 		})
 	}
+}
+
+// A fetch for one user that finishes after a logout must not hand its alias
+// lookup to the next user, nor write it with the next user's key.
+func TestEmojiAliasLookupPerUser(t *testing.T) {
+	ctc, _ := setupChatTest(t, "emojiperuser")
+	defer ctc.Cleanup()
+	ctx := context.TODO()
+	g := ctc.Context()
+	mctx := libkb.NewMetaContextForTest(ctc.TestContext)
+	var devices kbtest.TestDevices
+	s := NewDevConvEmojiSource(g, nil)
+
+	uidA := devices.SwitchTo(ctc.TestContext, "testuser")
+	lookupA := map[string]chat1.Emoji{"party": {Alias: "party"}}
+	require.NoError(t, s.putAliasLookup(ctx, uidA, lookupA, chat1.EmojiFetchOpts{}))
+
+	require.NoError(t, s.OnLogout(mctx))
+	uidB := devices.SwitchTo(ctc.TestContext, "testuser2")
+	lateErr := s.putAliasLookup(ctx, uidA, map[string]chat1.Emoji{"late": {Alias: "late"}}, chat1.EmojiFetchOpts{})
+	require.Nil(t, s.aliasLookup, "a lookup that failed to save is not kept")
+	res, err := s.getAliasLookup(ctx, uidB)
+	require.NoError(t, err)
+	require.Empty(t, res)
+
+	require.NoError(t, s.OnLogout(mctx))
+	devices.SwitchTo(ctc.TestContext, "testuser")
+	res, err = s.getAliasLookup(ctx, uidA)
+	require.NoError(t, err)
+	require.Equal(t, lookupA, res)
+	require.Error(t, lateErr)
+
+	require.NoError(t, g.LocalChatDb.Delete(s.dbKey(uidA)))
+	require.NoError(t, s.OnDbNuke(mctx))
+	res, err = s.getAliasLookup(ctx, uidA)
+	require.NoError(t, err)
+	require.Empty(t, res)
+}
+
+// A lookup read from disk stays in memory for later lookups.
+func TestEmojiAliasLookupDiskHitIsKept(t *testing.T) {
+	ctc, _ := setupChatTest(t, "emojidiskhit")
+	defer ctc.Cleanup()
+	ctx := context.TODO()
+	g := ctc.Context()
+	uid := gregor1.UID(libkb.UsernameToUID("testuser").ToBytes())
+	var key [32]byte
+	newSource := func() *DevConvEmojiSource {
+		s := NewDevConvEmojiSource(g, nil)
+		db := testEncryptedDB(g, &key)
+		s.encryptedDB = func(gregor1.UID) *encrypteddb.EncryptedDB { return db }
+		return s
+	}
+	written := map[string]chat1.Emoji{"party": {Alias: "party"}}
+	require.NoError(t, newSource().putAliasLookup(ctx, uid, written, chat1.EmojiFetchOpts{}))
+
+	s := newSource()
+	for range 2 {
+		res, err := s.getAliasLookup(ctx, uid)
+		require.NoError(t, err)
+		require.Equal(t, written, res)
+		require.NoError(t, g.LocalChatDb.Delete(s.dbKey(uid)))
+	}
+}
+
+// A team-only fetch, as the first after a login, does not stand in for the
+// full lookup on disk.
+func TestEmojiAliasLookupPartialFetchKeepsFull(t *testing.T) {
+	ctc, _ := setupChatTest(t, "emojipartial")
+	defer ctc.Cleanup()
+	ctx := context.TODO()
+	var devices kbtest.TestDevices
+	s := NewDevConvEmojiSource(ctc.Context(), nil)
+	uid := devices.SwitchTo(ctc.TestContext, "testuser")
+	full := map[string]chat1.Emoji{"party": {Alias: "party"}, "team": {Alias: "team"}}
+	require.NoError(t, s.putAliasLookup(ctx, uid, full, chat1.EmojiFetchOpts{}))
+
+	require.NoError(t, s.OnLogout(libkb.NewMetaContextForTest(ctc.TestContext)))
+	require.NoError(t, s.putAliasLookup(ctx, uid, map[string]chat1.Emoji{"team": {Alias: "team"}},
+		chat1.EmojiFetchOpts{OnlyInTeam: true}))
+	res, err := s.getAliasLookup(ctx, uid)
+	require.NoError(t, err)
+	require.Equal(t, full, res)
 }

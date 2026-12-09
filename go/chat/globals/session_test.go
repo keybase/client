@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/keybase/client/go/libkb"
+	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,12 +44,28 @@ func TestChatSessionContextCancelledOnLogout(t *testing.T) {
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.ErrorIs(t, c.SessionContext().Err(), context.Canceled)
 
-	c.PrepareChatSession()
+	c.PrepareChatSession(gregor1.UID{1})
 	next := c.SessionContext()
 	require.NoError(t, next.Err())
 	// The logged-out context stays cancelled after the next session is prepared.
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 
 	c.MarkChatReady()
+	require.NoError(t, c.SessionContext().Err())
+}
+
+// Preparing again for the same user keeps the live session, as chat starts
+// twice at startup; preparing for another user ends it.
+func TestPrepareChatSessionKeepsSameUser(t *testing.T) {
+	c := &ChatContext{}
+	c.PrepareChatSession(gregor1.UID{1})
+	ctx := c.SessionContext()
+
+	c.PrepareChatSession(gregor1.UID{1})
+	require.NoError(t, ctx.Err())
+	require.Equal(t, ctx, c.SessionContext())
+
+	c.PrepareChatSession(gregor1.UID{2})
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.NoError(t, c.SessionContext().Err())
 }

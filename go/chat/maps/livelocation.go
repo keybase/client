@@ -57,6 +57,19 @@ func (l *LiveLocationTracker) Start(ctx context.Context, uid gregor1.UID) {
 	defer l.Trace(ctx, nil, "Start")()
 	l.Lock()
 	defer l.Unlock()
+	if l.started && uid.Eq(l.uid) {
+		// Login hooks run again at startup; keep the running trackers.
+		return
+	}
+	// Another user's trackers, running if no Stop came first, or stopped and
+	// still in the map, are not this user's.
+	if l.workCancel != nil {
+		l.workCancel()
+	}
+	for _, t := range l.trackers {
+		t.Stop()
+	}
+	l.trackers = make(map[types.LiveLocationKey]*locationTrack)
 	l.uid = uid
 	l.started = true
 	l.workCtx, l.workCancel = context.WithCancel(l.G().SessionContext())
@@ -150,6 +163,14 @@ func (l *LiveLocationTracker) restoreLocked(ctx context.Context) {
 		if t.IsStopped() {
 			continue
 		}
+		// The tracks of every user share one DB entry, so skip another user's
+		// trackers. One saved before trackers recorded their user was saved
+		// with this device key, so it is this user's.
+		if len(t.uid) == 0 {
+			t.uid = l.uid
+		} else if !t.uid.Eq(l.uid) {
+			continue
+		}
 		l.trackers[t.Key()] = t
 		l.goTrackerLocked(t)
 	}
@@ -214,9 +235,9 @@ func (n *unfurlNotifyListener) NewChatActivity(uid keybase1.UID, activity chat1.
 func (l *LiveLocationTracker) updateMapUnfurl(ctx context.Context, t *locationTrack, done bool) (err error) {
 	ctx = globals.ChatCtx(ctx, l.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil, nil)
 	defer l.Trace(ctx, &err, "updateMapUnfurl")()
-	// Copy under the lock: Stop nils uid and LocationUpdate writes lastCoord concurrently.
+	uid := t.uid
+	// Copy under the lock: LocationUpdate writes lastCoord concurrently.
 	l.Lock()
-	uid := l.uid
 	lastCoord := l.lastCoord
 	l.Unlock()
 	msg, err := l.G().ChatHelper.GetMessage(ctx, uid, t.convID, t.msgID, true, nil)
@@ -404,27 +425,37 @@ func (l *LiveLocationTracker) tracker(ctx context.Context, t *locationTrack) err
 	}
 }
 
-func (l *LiveLocationTracker) GetCurrentPosition(ctx context.Context, convID chat1.ConversationID,
+func (l *LiveLocationTracker) GetCurrentPosition(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID,
 	msgID chat1.MessageID,
 ) {
 	defer l.Trace(ctx, nil, "GetCurrentPosition")()
 	l.Lock()
 	defer l.Unlock()
+	if !uid.Eq(l.uid) {
+		l.Debug(ctx, "GetCurrentPosition: not the started user, skipping")
+		return
+	}
 	// start up a live location tracker for a small amount of time to make sure we get a good
 	// coordinate
 	t := newLocationTrack(convID, msgID, l.clock.Now().Add(4*time.Second), true, l.maxCoords, false)
+	t.uid = uid
 	l.trackers[t.Key()] = t
 	l.saveLocked(ctx)
 	l.goTrackerLocked(t)
 }
 
-func (l *LiveLocationTracker) StartTracking(ctx context.Context, convID chat1.ConversationID,
+func (l *LiveLocationTracker) StartTracking(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID,
 	msgID chat1.MessageID, endTime time.Time,
 ) {
 	defer l.Trace(ctx, nil, "StartTracking")()
 	l.Lock()
 	defer l.Unlock()
+	if !uid.Eq(l.uid) {
+		l.Debug(ctx, "StartTracking: not the started user, skipping")
+		return
+	}
 	t := newLocationTrack(convID, msgID, endTime, false, l.maxCoords, false)
+	t.uid = uid
 	l.trackers[t.Key()] = t
 	l.saveLocked(ctx)
 	l.goTrackerLocked(t)
