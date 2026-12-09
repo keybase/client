@@ -436,6 +436,13 @@ func TestChatSrvLiveLocationStopTracking(t *testing.T) {
 
 	livelocation.StopAllTracking(context.TODO())
 	checkCoords(t, unfurler, coords, timeout)
+	// Wait for the tracker goroutine to exit: it removes itself from the
+	// tracker map and disk after its final unfurl, which can race a restart.
+	select {
+	case <-livelocation.Stop(context.TODO()):
+	case <-time.After(timeout):
+		require.Fail(t, "tracker goroutines did not exit")
+	}
 
 	livelocation.Start(context.TODO(), users[0].User.GetUID().ToBytes())
 	require.False(t, livelocation.ActivelyTracking(context.TODO()))
