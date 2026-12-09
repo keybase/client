@@ -1,0 +1,19 @@
+go/chat/livelocation_test.go
+  s_99dc649f31053f::t_a78aa24ecbbc16 439-445
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "f856b1f8d221b1cddb35558391c1e103e68d2d83",
+  "prompts": {},
+  "sessions": {
+    "s_99dc649f31053f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5635f5f5-8aeb-4569-a69a-ff7abc7bdf6e",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
