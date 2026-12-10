@@ -220,7 +220,8 @@
     "**/@typescript-eslint/typescript-estree/minimatch": "11.0.12",
     "**/mocha/minimatch": "11.0.12",
     "**/readdir-glob/minimatch": "11.0.12",
-    "**/test-exclude/minimatch": "11.0.12"
+    "**/test-exclude/minimatch": "11.0.12",
+    "**/css-what": "8.1.0"
   },
   "typecoverage": {
     "detail": true,
