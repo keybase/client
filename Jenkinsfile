@@ -45,8 +45,28 @@ def logKbwebServices(container) {
   archive("kbweb-logs.tar.gz")
 }
 
+def notifyMasterFailure(repoName, env, currentBuild) {
+  if (env.BRANCH_NAME != "master" || helpers.getCauseString(currentBuild) == "upstream") {
+    return
+  }
+  def commitLine = env.GIT_COMMIT ? "Commit: https://github.com/keybase/${repoName}/commit/${env.GIT_COMMIT}" : "Commit: unknown"
+  def msg = "*BROKEN: master on keybase/${repoName}* failed\n${commitLine}\nFailing job: ${env.BUILD_URL}"
+  try {
+    withCredentials([string(credentialsId: 'master-ci-failure-webhook', variable: 'MASTER_CI_FAILURE_WEBHOOK')]) {
+      httpRequest(
+        httpMode: "POST",
+        url: env.MASTER_CI_FAILURE_WEBHOOK,
+        contentType: "APPLICATION_JSON",
+        requestBody: groovy.json.JsonOutput.toJson([msg: msg]),
+      )
+    }
+  } catch (ex) {
+    println "Unable to post master failure webhook: ${ex.getMessage()}"
+  }
+}
+
 helpers.rootLinuxNode(env, {
-  helpers.slackOnError("client", env, currentBuild)
+  notifyMasterFailure("client", env, currentBuild)
 }, {}) {
   properties([
     [$class: "BuildDiscarderProperty",
@@ -930,7 +950,6 @@ def testGoTestSuite(prefix, packagesToTest) {
     string(credentialsId: 'citogo-flake-webhook', variable : 'CITOGO_FLAKE_WEBHOOK'),
     string(credentialsId: 'citogo-aws-secret-access-key', variable : 'CITOGO_AWS_SECRET_ACCESS_KEY'),
     string(credentialsId: 'citogo-aws-access-key-id', variable : 'CITOGO_AWS_ACCESS_KEY_ID'),
-    string(credentialsId: 'citogo-master-fail-webhook', variable : 'CITOGO_MASTER_FAIL_WEBHOOK'),
   ]) {
     executeInWorkers(4, false /* runFirstItemAlone */, packageTestRunList)
   }
