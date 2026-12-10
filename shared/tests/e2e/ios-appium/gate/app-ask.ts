@@ -386,8 +386,8 @@ export type MediaPermission = {add: string; read: string; readAccess: string}
 export const mediaPermission = async () =>
   askApp<MediaPermission>(
     "the app's photo library permission",
-    `${MEDIA}.getPermissionsAsync(false)
-       .then(r => ${MEDIA}.getPermissionsAsync(true).then(a => ({add: a.status, read: r.status, readAccess: r.accessPrivileges ?? 'none'})))`
+    `${MEDIA}.MediaLibrary.getPermissions(false)
+       .then(r => ${MEDIA}.MediaLibrary.getPermissions(true).then(a => ({add: a.status, read: r.status, readAccess: r.accessPrivileges ?? 'none'})))`
   )
 
 export type {AssetInfo}
@@ -416,7 +416,7 @@ export const assetInfo = async (id: string) =>
 export const requestFullPhotoAccess = async (timeout = 30_000) =>
   askApp<{granted: boolean; readAccess: string}>(
     'full photo access',
-    `${MEDIA}.requestPermissionsAsync(false).then(r => ({granted: !!r.granted, readAccess: r.accessPrivileges ?? 'none'}))`,
+    `${MEDIA}.MediaLibrary.requestPermissions(false).then(r => ({granted: !!r.granted, readAccess: r.accessPrivileges ?? 'none'}))`,
     timeout
   )
 

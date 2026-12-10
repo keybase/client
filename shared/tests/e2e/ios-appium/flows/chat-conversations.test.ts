@@ -355,7 +355,9 @@ describe('chat conversations', function () {
           e => e.attrs['visible'] === 'true' && e.type === 'XCUIElementTypeOther'
         )
         const header = (name: string) => rows.filter(e => labelParts(e.attrs['label'] ?? '')[0] === name).map(e => sourceRect(e.attrs))
-        const hits = (name: string) => rows.filter(e => labelHas(e.attrs['label'] ?? '', name)).map(e => sourceRect(e.attrs))
+        // a frame counts once: a wrapper at the row's frame can carry the row's label too
+        const hits = (name: string) =>
+          [...new Map(rows.filter(e => labelHas(e.attrs['label'] ?? '', name)).map(e => [JSON.stringify(sourceRect(e.attrs)), sourceRect(e.attrs)])).values()]
         const chats = header('Chats')
         if (chats.length !== 1) return undefined
         if (hits(other).length) throw new Error('the filter lists a channel its query does not match')

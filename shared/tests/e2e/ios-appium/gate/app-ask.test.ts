@@ -172,10 +172,12 @@ beforeEach(() => {
           return Promise.resolve(mockApp.assets.map(a => ({id: a.id})))
         }
       },
-      requestPermissionsAsync: async (writeOnly?: boolean) =>
-        answer(`media permission request ${writeOnly ? 'add' : 'read'}`, {accessPrivileges: 'all', granted: true, status: 'granted'}),
-      getPermissionsAsync: async (writeOnly?: boolean) =>
-        answer(`media permission ${writeOnly ? 'add' : 'read'}`, writeOnly ? {status: 'granted'} : {accessPrivileges: 'none', status: 'denied'}),
+      MediaLibrary: {
+        requestPermissions: async (writeOnly?: boolean) =>
+          answer(`media permission request ${writeOnly ? 'add' : 'read'}`, {accessPrivileges: 'all', granted: true, status: 'granted'}),
+        getPermissions: async (writeOnly?: boolean) =>
+          answer(`media permission ${writeOnly ? 'add' : 'read'}`, writeOnly ? {status: 'granted'} : {accessPrivileges: 'none', status: 'denied'}),
+      },
     },
     'stores/darkmode.tsx': {
       useDarkModeState: {getState: () => ({darkModePreference: 'alwaysLight', supported: true, systemDarkMode: false})},
