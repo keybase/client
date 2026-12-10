@@ -1,0 +1,22 @@
+go/kbfs/libkbfs/fetch_decider.go
+  s_27d84fa0d3fa3c::t_87e609b9614ffa 36-41,49,57-58,62-70,83-89,100-103,106,124,128-140
+  s_27d84fa0d3fa3c::t_31f07044dac594 141-142
+go/kbfs/libkbfs/quota_usage.go
+  s_27d84fa0d3fa3c::t_de418121dde7bd 96-97,99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "9fb0a74e32b2a00c29a8de29b438b57824a47f50",
+  "prompts": {},
+  "sessions": {
+    "s_27d84fa0d3fa3c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1ae25eaf-8967-4d0e-a85e-31abb59e977e",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
