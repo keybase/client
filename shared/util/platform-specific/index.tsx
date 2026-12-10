@@ -90,7 +90,7 @@ export async function saveAttachmentToCameraRoll(filePath: string, mimeType: str
   try {
     if (isIOS) {
       // Asset.create only checks permission and never prompts, so request add-only access first
-      const p = await MediaLibrary.requestPermissionsAsync(true)
+      const p = await MediaLibrary.MediaLibrary.requestPermissions(true)
       if (!p.granted) {
         throw new Error('Please allow Keybase to add to your Photos in the phone settings.')
       }

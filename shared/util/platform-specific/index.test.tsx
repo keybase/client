@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 const mockPlatform = {isAndroidPreQ: false, isAndroidQ: false}
 const mockPerm = {request: jest.fn()}
-const mockMedia = {requestPermissionsAsync: jest.fn(), createAsset: jest.fn()}
+const mockMedia = {requestPermissions: jest.fn(), createAsset: jest.fn()}
 const mockKb = {
   addNotificationRequest: jest.fn(),
   androidOpenFile: jest.fn(),
@@ -20,7 +20,7 @@ jest.mock('react-native', () => ({
 }))
 jest.mock('expo-media-library', () => ({
   Asset: {create: (...a: Array<unknown>) => mockMedia.createAsset(...a)},
-  requestPermissionsAsync: (...a: Array<unknown>) => mockMedia.requestPermissionsAsync(...a),
+  MediaLibrary: {requestPermissions: (...a: Array<unknown>) => mockMedia.requestPermissions(...a)},
 }))
 jest.mock('expo-file-system', () => ({
   File: class {
@@ -54,7 +54,7 @@ beforeEach(() => {
   jest.replaceProperty(Platform, 'OS', 'android')
   fakeNativeKb.give(mockKb)
   mockPerm.request.mockReset().mockResolvedValue('granted')
-  mockMedia.requestPermissionsAsync.mockReset().mockResolvedValue({granted: true})
+  mockMedia.requestPermissions.mockReset().mockResolvedValue({granted: true})
   mockMedia.createAsset.mockReset().mockResolvedValue(undefined)
   mockKb.addNotificationRequest.mockReset().mockResolvedValue(undefined)
   mockKb.androidOpenFile.mockReset().mockResolvedValue(undefined)
@@ -77,7 +77,7 @@ test('requestPermissionsToWrite on Android 10+ resolves without prompting', asyn
   const {requestPermissionsToWrite} = atAndroidSdk(29)
   await requestPermissionsToWrite()
   expect(mockPerm.request).not.toHaveBeenCalled()
-  expect(mockMedia.requestPermissionsAsync).not.toHaveBeenCalled()
+  expect(mockMedia.requestPermissions).not.toHaveBeenCalled()
 })
 
 test('requestPermissionsToWrite before Android 10 asks for WRITE_EXTERNAL_STORAGE', async () => {
@@ -137,7 +137,7 @@ test('saveAttachmentToCameraRoll on Android 10 saves through androidSaveToGaller
   await saveAttachmentToCameraRoll('/cache/a.mp4', 'video/mp4')
   expect(mockKb.androidSaveToGallery).toHaveBeenCalledWith({mime: 'video/mp4', path: '/cache/a.mp4'})
   expect(mockPerm.request).not.toHaveBeenCalled()
-  expect(mockMedia.requestPermissionsAsync).not.toHaveBeenCalled()
+  expect(mockMedia.requestPermissions).not.toHaveBeenCalled()
   expect(mockMedia.createAsset).not.toHaveBeenCalled()
 })
 
@@ -169,7 +169,7 @@ test('saveAttachmentToCameraRoll on Android 11+ never requests permission', asyn
   const {saveAttachmentToCameraRoll} = atAndroidSdk(30)
   await saveAttachmentToCameraRoll('/cache/a.jpg', 'image/jpeg')
   expect(mockPerm.request).not.toHaveBeenCalled()
-  expect(mockMedia.requestPermissionsAsync).not.toHaveBeenCalled()
+  expect(mockMedia.requestPermissions).not.toHaveBeenCalled()
   expect(mockMedia.createAsset).toHaveBeenCalledWith('file:///cache/a.jpg')
   expect(mockKb.androidSaveToGallery).not.toHaveBeenCalled()
 })

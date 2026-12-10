@@ -14,8 +14,10 @@ jest.mock('expo-contacts', () => ({
   Contact: {getAllDetails: (...args: Array<unknown>) => mockGetAllDetails(...args)},
   ContactField: {EMAILS: 'emails', FULL_NAME: 'fullName', PHONES: 'phones'},
   PermissionStatus: {GRANTED: 'granted'},
-  getPermissionsAsync: async () => Promise.resolve({status: 'granted'}),
-  requestPermissionsAsync: async (...args: Array<unknown>) => Promise.resolve(mockRequestPermissions(...args)),
+  Contacts: {
+    getPermissions: async () => Promise.resolve({status: 'granted'}),
+    requestPermissions: async (...args: Array<unknown>) => Promise.resolve(mockRequestPermissions(...args)),
+  },
 }))
 jest.mock('expo-localization', () => ({getLocales: () => [{regionCode: 'US'}]}))
 jest.mock('react-native-kb', () => jest.requireActual<FakeNativeKbModule>('@/test/fake-native-kb').realKb())
