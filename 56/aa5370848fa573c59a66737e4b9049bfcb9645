@@ -1,0 +1,21 @@
+Jenkinsfile
+  s_f285a82cbcfe5e::t_94a7e5d876532d 53
+  s_f285a82cbcfe5e::t_250a800a53968a 48-51,54-67,69
+  s_f285a82cbcfe5e::t_e211c1d5f61dd5 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "56aa5370848fa573c59a66737e4b9049bfcb9645",
+  "prompts": {},
+  "sessions": {
+    "s_f285a82cbcfe5e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2f7b8b14-2413-49a0-bdb0-93485a989690",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
