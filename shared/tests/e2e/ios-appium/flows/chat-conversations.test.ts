@@ -22,7 +22,7 @@ import * as T from '../../shared/test-ids'
 import {creditSurface} from '../gate/attempt'
 import {requireSecondNotBlocked} from '../gate/blocks'
 import {inNameSection} from '../gate/chat-lib'
-import {labelParts, sourceElements, sourceRect} from '../gate/page-source-lib'
+import {framePredicate, labelHas, labelParts, sourceElements, sourceRect} from '../gate/page-source-lib'
 import {currentCallSeq, waitForUiCall} from '../gate/recorder'
 import {step} from '../gate/step'
 import {
@@ -345,26 +345,21 @@ describe('chat conversations', function () {
     await typeInSearchFilter(E2E_CHANNELS.short)
 
     // Read off one page source: the section headers are rows labelled "<name>, " (their collapse
-    // arrow), a channel hit's name a text " #<channel>" (a no-break space first), drawn twice at one
-    // frame (a text in a text), so frames are counted once.
+    // arrow), a channel hit a row whose label holds " #<channel>" (a no-break space first). The row
+    // is read, not its texts: after a relaunch XCUITest stops listing an accessible row's children.
     const laterSections = ['Open teams', 'Suggested teams', 'Featured bots', 'Suggested bots', 'Messages']
     const hitFrame = await waitFor(
       'the channel among the name hits',
       async () => {
-        const els = sourceElements(await browser.getPageSource()).filter(e => e.attrs['visible'] === 'true')
-        const header = (name: string) =>
-          els.filter(e => e.type === 'XCUIElementTypeOther' && labelParts(e.attrs['label'] ?? '')[0] === name).map(e => sourceRect(e.attrs))
-        const texts = (label: string) => {
-          const seen = new Set<string>()
-          return els
-            .filter(e => e.type === 'XCUIElementTypeStaticText' && (e.attrs['label'] ?? '').replace(/\u00a0/g, ' ').trim() === label)
-            .map(e => sourceRect(e.attrs))
-            .filter(r => !seen.has(JSON.stringify(r)) && !!seen.add(JSON.stringify(r)))
-        }
+        const rows = sourceElements(await browser.getPageSource()).filter(
+          e => e.attrs['visible'] === 'true' && e.type === 'XCUIElementTypeOther'
+        )
+        const header = (name: string) => rows.filter(e => labelParts(e.attrs['label'] ?? '')[0] === name).map(e => sourceRect(e.attrs))
+        const hits = (name: string) => rows.filter(e => labelHas(e.attrs['label'] ?? '', name)).map(e => sourceRect(e.attrs))
         const chats = header('Chats')
         if (chats.length !== 1) return undefined
-        if (texts(other).length) throw new Error('the filter lists a channel its query does not match')
-        const names = texts(want)
+        if (hits(other).length) throw new Error('the filter lists a channel its query does not match')
+        const names = hits(want)
         const inNames = inNameSection(names, chats[0]!, laterSections.flatMap(header))
         if (inNames.length > 1) throw new Error(`${inNames.length} name hits for the channel, not one`)
         return inNames.length === 1 ? names[inNames[0]!] : undefined
@@ -372,11 +367,7 @@ describe('chat conversations', function () {
       {interval: 500, timeout: 20_000}
     )
     // the element behind the hit, by its frame
-    let hit: WebdriverIO.Element | undefined
-    for (const e of await browser.$$(`-ios predicate string:type == "XCUIElementTypeStaticText" AND label ENDSWITH ${JSON.stringify(want)}`).getElements()) {
-      const at = await e.getLocation().catch(() => undefined)
-      if (at && Math.abs(at.y - hitFrame.y) < 1 && Math.abs(at.x - hitFrame.x) < 1) hit = e
-    }
+    const hit = (await browser.$$(`-ios predicate string:type == "XCUIElementTypeOther" AND ${framePredicate(hitFrame)}`).getElements())[0]
     if (!hit) throw new Error('the name hit moved before it could be tapped')
     await step('The filter lists the channel by name', {screenshot: false})
     await hit.click()
