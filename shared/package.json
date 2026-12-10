@@ -167,6 +167,7 @@
     "@react-native-community/cli-platform-android": "21.1.2",
     "@react-native-community/cli-platform-ios": "21.1.2",
     "@react-native/babel-preset": "0.89.0",
+    "@react-native/community-cli-plugin": "0.89.0",
     "@react-native/metro-config": "0.89.0",
     "@storybook/react": "10.6.10",
     "@storybook/react-vite": "10.6.10",
