@@ -1,0 +1,32 @@
+go/kbfs/libfs/remote_status.go
+  s_27d84fa0d3fa3c::t_1cbd24f96a22ee 46,56,58-63
+  s_27d84fa0d3fa3c::t_5fcef772e26502 55,57
+go/kbfs/libkbfs/quota_usage.go
+  s_27d84fa0d3fa3c::t_c71656fc892511 270
+  s_27d84fa0d3fa3c::t_8f5de9c4b5e5b5 58-63
+  s_27d84fa0d3fa3c::t_012b10214a16b6 117,119
+  s_27d84fa0d3fa3c::t_3f67883494af73 77,79-82,89-116,118,120
+  s_27d84fa0d3fa3c::t_ccdab2539d89da 226
+  s_27d84fa0d3fa3c::t_c3e8767f398bf6 121
+go/kbfs/libkbfs/config_local.go
+  s_27d84fa0d3fa3c::t_d80841f82ebf3d 1065,1068
+  s_27d84fa0d3fa3c::t_68df456a784d1f 1059-1064,1066-1067,1069-1070
+go/kbfs/search/indexer.go
+  s_27d84fa0d3fa3c::t_324dd5ad98b190 1463-1465
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.16",
+  "base_commit_sha": "7481c28b1ff84e0fe4361d50b6ed0ce43214af11",
+  "prompts": {},
+  "sessions": {
+    "s_27d84fa0d3fa3c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1ae25eaf-8967-4d0e-a85e-31abb59e977e",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Joshua Blum <joshua.blum@zoom.us>"
+    }
+  }
+}
