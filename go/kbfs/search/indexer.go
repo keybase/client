@@ -1460,6 +1460,9 @@ func (i *Indexer) Shutdown(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The loop canceled its context on exit, which stops the remote
+	// status goroutine started from it; wait for that goroutine too.
+	i.remoteStatus.Wait()
 
 	i.lock.Lock()
 	defer i.lock.Unlock()

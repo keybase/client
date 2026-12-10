@@ -1056,6 +1056,18 @@ func (c *ConfigLocal) BGFlushPeriod() time.Duration {
 // Shutdown implements the Config interface for ConfigLocal.
 func (c *ConfigLocal) Shutdown(ctx context.Context) error {
 	c.RekeyQueue().Shutdown()
+	c.lock.RLock()
+	quotas := make([]*EventuallyConsistentQuotaUsage, 0, len(c.quotaUsage))
+	for _, q := range c.quotaUsage {
+		quotas = append(quotas, q)
+	}
+	c.lock.RUnlock()
+	var errorList []error
+	for _, q := range quotas {
+		if err := q.Shutdown(ctx); err != nil {
+			errorList = append(errorList, err)
+		}
+	}
 	if c.CheckStateOnShutdown() && c.allKnownConfigsForTesting != nil {
 		// Before we do anything, wait for all archiving and
 		// journaling to finish.
@@ -1097,7 +1109,6 @@ func (c *ConfigLocal) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	var errorList []error
 	err := c.KBFSOps().Shutdown(ctx)
 	if err != nil {
 		errorList = append(errorList, err)

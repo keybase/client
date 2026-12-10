@@ -55,6 +55,12 @@ type EventuallyConsistentQuotaUsage struct {
 	mu      sync.RWMutex
 	cached  cachedQuotaUsage
 	bgFetch bool
+
+	// bgCtx is canceled by Shutdown, which stops background fetches
+	// and makes new ones refuse to start. bgWG tracks running ones.
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 }
 
 // QuotaUsageLogModule makes a log module for a quota usage log.
@@ -68,13 +74,49 @@ func NewEventuallyConsistentQuotaUsage(
 	config Config, log logger.Logger,
 	vlog *libkb.VDebugLog,
 ) *EventuallyConsistentQuotaUsage {
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	q := &EventuallyConsistentQuotaUsage{
-		config: config,
-		log:    log,
+		config:   config,
+		log:      log,
+		bgCtx:    bgCtx,
+		bgCancel: bgCancel,
 	}
 	q.fetcher = newFetchDecider(
 		q.log, vlog, q.getAndCache, ECQUCtxTagKey{}, ECQUID, q.config)
 	return q
+}
+
+// Shutdown cancels any background fetch and waits for the running
+// ones to exit, or for ctx to be done.
+func (q *EventuallyConsistentQuotaUsage) Shutdown(ctx context.Context) error {
+	q.mu.Lock()
+	q.bgCancel()
+	q.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		q.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// startBackgroundFetch runs doBackgroundFetch on a tracked goroutine,
+// unless Shutdown has already been called.
+func (q *EventuallyConsistentQuotaUsage) startBackgroundFetch() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.bgCtx.Err() != nil {
+		return
+	}
+	q.bgWG.Go(func() {
+		q.doBackgroundFetch()
+	})
 }
 
 // NewEventuallyConsistentTeamQuotaUsage creates a new
@@ -181,7 +223,7 @@ func (q *EventuallyConsistentQuotaUsage) doBackgroundFetch() {
 	}()
 
 	ctx := CtxWithRandomIDReplayable(
-		context.Background(), ECQUCtxTagKey{}, ECQUID, q.log)
+		q.bgCtx, ECQUCtxTagKey{}, ECQUID, q.log)
 	q.log.CDebugf(ctx, "Running background quota fetch, without a timeout")
 
 	quotaInfo, err := q.fetch(ctx)
@@ -225,7 +267,7 @@ func (q *EventuallyConsistentQuotaUsage) getAndCache(
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded):
-		go q.doBackgroundFetch()
+		q.startBackgroundFetch()
 		if quotaInfoFromCache != nil {
 			q.log.CDebugf(ctx, "Can't contact server; using cached quota")
 			quotaInfo = quotaInfoFromCache
