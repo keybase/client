@@ -93,17 +93,10 @@ func (q *EventuallyConsistentQuotaUsage) Shutdown(ctx context.Context) error {
 	q.bgCancel()
 	q.mu.Unlock()
 
-	done := make(chan struct{})
-	go func() {
-		q.bgWG.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := q.fetcher.Shutdown(ctx); err != nil {
+		return err
 	}
+	return waitWithCtx(ctx, &q.bgWG)
 }
 
 // startBackgroundFetch runs doBackgroundFetch on a tracked goroutine,

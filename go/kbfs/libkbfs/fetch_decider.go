@@ -33,6 +33,12 @@ type fetchDecider struct {
 	lock    sync.Mutex
 	readyCh chan struct{}
 	errPtr  *error
+
+	// bgCtx is canceled by Shutdown, which makes new background
+	// fetches refuse to start. bgWG tracks the running ones.
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 }
 
 func newFetchDecider(
@@ -40,6 +46,7 @@ func newFetchDecider(
 	fetcher func(ctx context.Context) error, tagKey any, tagName string,
 	clock clockGetter,
 ) *fetchDecider {
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &fetchDecider{
 		log:         log,
 		vlog:        vlog,
@@ -47,7 +54,18 @@ func newFetchDecider(
 		tagKey:      tagKey,
 		tagName:     tagName,
 		clockGetter: clock,
+		bgCtx:       bgCtx,
+		bgCancel:    bgCancel,
 	}
+}
+
+// Shutdown cancels any background fetch and waits for the running
+// ones to exit, or for ctx to be done.
+func (fd *fetchDecider) Shutdown(ctx context.Context) error {
+	fd.lock.Lock()
+	fd.bgCancel()
+	fd.lock.Unlock()
+	return waitWithCtx(ctx, &fd.bgWG)
 }
 
 func (fd *fetchDecider) launchBackgroundFetch(ctx context.Context) (
@@ -62,6 +80,13 @@ func (fd *fetchDecider) launchBackgroundFetch(ctx context.Context) (
 		return fd.readyCh, fd.errPtr
 	}
 
+	if err := fd.bgCtx.Err(); err != nil {
+		// Shut down: don't start a new fetch.
+		done := make(chan struct{})
+		close(done)
+		return done, &err
+	}
+
 	fd.readyCh = make(chan struct{})
 	fd.errPtr = new(error)
 
@@ -72,13 +97,13 @@ func (fd *fetchDecider) launchBackgroundFetch(ctx context.Context) (
 	fd.vlog.CLogf(
 		ctx, libkb.VLog1, "Spawning fetch in background with tag:%s=%v",
 		fd.tagName, id)
-	go func() {
-		// Make a new context so that it doesn't get canceled
-		// when returned.
+	fd.bgWG.Go(func() {
+		// Derive from bgCtx, not the caller's ctx, so the fetch
+		// doesn't get canceled when returned, but still stops on
+		// Shutdown.
 		logTags := make(logger.CtxLogTags)
 		logTags[fd.tagKey] = fd.tagName
-		bgCtx := logger.NewContextWithLogTags(
-			context.Background(), logTags)
+		bgCtx := logger.NewContextWithLogTags(fd.bgCtx, logTags)
 		bgCtx = context.WithValue(bgCtx, fd.tagKey, id)
 		// Make sure a timeout is on the context, in case the
 		// RPC blocks forever somehow, where we'd end up with
@@ -96,8 +121,23 @@ func (fd *fetchDecider) launchBackgroundFetch(ctx context.Context) (
 		close(fd.readyCh)
 		fd.readyCh = nil
 		fd.errPtr = nil
-	}()
+	})
 	return fd.readyCh, fd.errPtr
+}
+
+// waitWithCtx waits for wg to finish, or for ctx to be done.
+func waitWithCtx(ctx context.Context, wg *sync.WaitGroup) error {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Do decides whether to block on a fetch, launch a background fetch
