@@ -43,6 +43,7 @@ type RemoteStatus struct {
 	extraFileContents []byte
 	failingSince      time.Time
 	callbacks         RemoteStatusUpdater
+	loopWG            sync.WaitGroup
 }
 
 // Init a RemoteStatus and register it with libkbfs.
@@ -51,7 +52,15 @@ func (r *RemoteStatus) Init(ctx context.Context, log logger.Logger, config libkb
 	r.callbacks = rs
 	// A time in the far past that is not IsZero
 	r.failingSince = r.failingSince.Add(time.Second)
-	go r.loop(ctx, log, config)
+	r.loopWG.Go(func() {
+		r.loop(ctx, log, config)
+	})
+}
+
+// Wait blocks until the loop started by Init has exited. The loop
+// exits once the context passed to Init is canceled.
+func (r *RemoteStatus) Wait() {
+	r.loopWG.Wait()
 }
 
 func (r *RemoteStatus) loop(ctx context.Context, log logger.Logger, config libkbfs.Config) {
