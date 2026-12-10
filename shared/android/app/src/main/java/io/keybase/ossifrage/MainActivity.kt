@@ -16,7 +16,6 @@ import androidx.core.text.HtmlCompat
 import android.webkit.MimeTypeMap
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
-import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 import com.reactnativekb.IncomingShareCache
 import com.reactnativekb.IncomingShareFileName
@@ -262,11 +261,7 @@ class MainActivity : ReactActivity() {
     override fun getMainComponentName(): String = "Keybase"
 
     override fun createReactActivityDelegate(): ReactActivityDelegate {
-        return DefaultReactActivityDelegate(
-                this,
-                mainComponentName,  // If you opted-in for the New Architecture, we enable the Fabric Renderer.
-                fabricEnabled
-        )
+        return DefaultReactActivityDelegate(this, mainComponentName)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

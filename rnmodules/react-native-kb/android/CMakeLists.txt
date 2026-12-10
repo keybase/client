@@ -33,6 +33,10 @@ target_compile_definitions(
         MSGPACK_NO_BOOST
 )
 
+# RN headers reach folly; without its flags (FOLLY_NO_CONFIG) folly looks for folly-config.h
+include("${NODE_MODULES_DIR}/react-native/ReactAndroid/cmake-utils/folly-flags.cmake")
+target_compile_options(cpp PRIVATE ${folly_FLAGS})
+
 find_package(ReactAndroid REQUIRED CONFIG)
 find_package(fbjni REQUIRED CONFIG)
 find_library(LOG_LIB log)
