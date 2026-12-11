@@ -240,6 +240,7 @@ test('an account change empties the cache and refuses the old account’s late a
 
   act(() => {
     startNewAccountGeneration()
+    resetAllStores()
     fake.engine.cancelOutstandingSessions()
   })
   await flush()
