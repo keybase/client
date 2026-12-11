@@ -9,6 +9,7 @@ import * as NavTree from '@/constants/nav-tree'
 import {navigationRef} from '@/constants/navigator'
 import {resetAllStores} from '@/util/zustand'
 import {useConfigState} from '@/stores/config'
+import {useDaemonState} from '@/stores/daemon'
 import {useLoggedInScreens} from '@/router-v2/logged-in-screens'
 import {holdLoggedOutLink, releaseLoggedOutLink, useLinksLoggedIn} from '@/router-v2/logged-out-share'
 import {_onEngineIncoming, initSharedSubscriptions} from '@/constants/init/shared'
@@ -228,7 +229,7 @@ describe('the run ends on what the daemon says', () => {
     await flush()
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     daemonLoggedIn = false
     uninstallFakeEngine()
     fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
@@ -237,6 +238,10 @@ describe('the run ends on what the daemon says', () => {
     fake.answer('keybase.1.config.getBootstrapStatus', () => status(daemonLoggedIn))
     fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
     initSharedSubscriptions()
+    // The app has read the session, as its handshake does: the daemon store holds the logged-out
+    // session and applies the pushes that follow. A store reset keeps the session the previous
+    // test left, so without this read it would still say logged in.
+    await useDaemonState.getState().dispatch.readSessionFromDaemon('the test starts logged out')
   })
 
   // Through Save: Go has the new password and is logged in, and has not said so yet.
