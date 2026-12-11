@@ -2218,28 +2218,11 @@ func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 		Source:              source,
 	}
 
-	kinds := keybase1.TeamChangedKinds{
-		Membership: changes.MembershipChanged,
-		KeyRotated: changes.KeyRotated,
-		Renamed:    changes.Renamed,
-		Settings:   changes.Misc,
-	}
-	sendTeamChanged := kinds != (keybase1.TeamChangedKinds{})
-	changedArg := keybase1.TeamChangedArg{TeamID: teamID, Kinds: kinds}
-
-	// One pass serves both channels: a connection on teamChanged gets that in
-	// place of teamChangedByID.
 	var wg sync.WaitGroup
-	n.G().Log.CDebugf(ctx, "+ Sending TeamChangedByID notification (team:%v, seqno:%v, implicit:%v, kinds:%+v)",
-		teamID, latestSeqno, implicitTeam, kinds)
+	n.G().Log.CDebugf(ctx, "+ Sending TeamChangedByID notification (team:%v, seqno:%v, implicit:%v)",
+		teamID, latestSeqno, implicitTeam)
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
-		ch := n.getNotificationChannels(id)
-		switch {
-		case ch.TeamChanged:
-			if sendTeamChanged {
-				n.enqueueTeamChanged(&wg, id, xp, changedArg)
-			}
-		case ch.Team:
+		if n.wantsCoarseTeamNotifications(id) {
 			n.enqueueWG(&wg, id, func() {
 				_ = (keybase1.NotifyTeamClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
@@ -2252,11 +2235,15 @@ func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 
 	n.runListeners(func(listener NotifyListener) {
 		listener.TeamChangedByID(teamID, latestSeqno, implicitTeam, changes, latestHiddenSeqno, source)
-		if sendTeamChanged {
-			listener.TeamChanged(teamID, kinds, 0)
-		}
 	})
 	n.G().Log.CDebugf(ctx, "- Sent TeamChangedByID notification")
+
+	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{
+		Membership: changes.MembershipChanged,
+		KeyRotated: changes.KeyRotated,
+		Renamed:    changes.Renamed,
+		Settings:   changes.Misc,
+	}, 0)
 }
 
 // wantsCoarseTeamNotifications says whether a connection gets the team
@@ -2264,20 +2251,6 @@ func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 func (n *NotifyRouter) wantsCoarseTeamNotifications(id ConnectionID) bool {
 	ch := n.getNotificationChannels(id)
 	return ch.Team && !ch.TeamChanged
-}
-
-// enqueueTeamChanged queues teamChanged for id; a nil wg waits on nothing.
-func (n *NotifyRouter) enqueueTeamChanged(wg *sync.WaitGroup, id ConnectionID, xp rpc.Transporter, arg keybase1.TeamChangedArg) {
-	send := func() {
-		_ = (keybase1.NotifyTeamClient{
-			Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-		}).TeamChanged(context.Background(), arg)
-	}
-	if wg == nil {
-		n.enqueue(id, send)
-		return
-	}
-	n.enqueueWG(wg, id, send)
 }
 
 // HandleTeamChanged sends teamChanged, unless no kind is set. An empty teamID
@@ -2296,7 +2269,11 @@ func (n *NotifyRouter) HandleTeamChanged(ctx context.Context, teamID keybase1.Te
 	// one per changed team, which would otherwise wait on every client.
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).TeamChanged {
-			n.enqueueTeamChanged(nil, id, xp, arg)
+			n.enqueue(id, func() {
+				_ = (keybase1.NotifyTeamClient{
+					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
+				}).TeamChanged(context.Background(), arg)
+			})
 		}
 		return true
 	})
