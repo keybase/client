@@ -18,9 +18,6 @@ type TrackToken struct {
 	them                *libkb.User
 	trackStatementBytes []byte
 	trackStatement      *libkb.ProofMetadataRes
-	// set once the follow is stored locally or its link is sent to the server
-	// whether the link may be stored, locally or on the server
-	stored bool
 }
 
 type TrackTokenArg struct {
@@ -106,8 +103,10 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 	// errors. The follow itself is announced only once it is known to have
 	// happened (the self load that finds a link signed by this device does not
 	// announce it); an ignore is not a follow.
+	// whether the link may be stored, locally or on the server
+	stored := false
 	defer func() {
-		if !e.stored {
+		if !stored {
 			return
 		}
 		m.G().UserChanged(m.Ctx(), e.them.GetUID())
@@ -142,9 +141,9 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 	if e.arg.Options.LocalOnly || e.arg.Options.ExpiringLocal {
 		m.Debug("| Local")
 		err = e.storeLocalTrack(m)
-		e.stored = err == nil
+		stored = err == nil
 	} else {
-		e.stored = true
+		stored = true
 		err = e.storeRemoteTrack(m, signingKeyPub.GetKID())
 		if err == nil {
 			// if the remote track succeeded, remove local tracks
