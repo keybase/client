@@ -7,8 +7,8 @@ import {useSafeNavigation} from '@/util/safe-navigation'
 import {refreshConversationParticipants} from '@/chat/inbox/refresh-participants'
 import * as TestIDs from '@/tests/e2e/shared/test-ids'
 
-// Joining or leaving changes who is in the channel, and nothing recomputes its
-// participants on its own - see refreshConversationParticipants.
+// Joining or leaving changes who is in the channel, so it refreshes its
+// participants - see refreshConversationParticipants.
 export const joinChannel = async (conversationIDKey: T.Chat.ConversationIDKey) => {
   await T.RPCChat.localJoinConversationByIDLocalRpcPromise({
     convID: T.Chat.keyToConversationID(conversationIDKey),

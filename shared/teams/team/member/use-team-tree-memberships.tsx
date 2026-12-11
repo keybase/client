@@ -54,8 +54,8 @@ const toTeamTree = (memberships: ReadonlyArray<T.RPCGen.TeamTreeMembership> | nu
   return tree
 }
 
-// memberCount is left out: the service sends it when it caches a count, which every tree load
-// does for each team, and the rows carry the count the load computed
+// memberCount is left out: the service sends it when it first caches a team's count (every tree
+// load caches one per team) or a cached count changes, and a changed count also comes as membership
 // settings is in: a subteam made or deleted under a team of the tree comes as that team's settings
 const changesTree = (kinds: T.RPCGen.TeamChangedKinds) =>
   kinds.deleted || kinds.exited || kinds.membership || kinds.renamed || kinds.roles || kinds.settings
@@ -103,7 +103,6 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     }
   })
 
-  const loadWaitingKey = C.waitingKeyTeamsLoadTeamTree(targetTeamID, username)
   const params = {teamID: targetTeamID, username}
   const {data, error, loadCount, loading, reload} = useRpcData(
     T.RPCGen.teamsLoadTeamTreeMembershipsRpcPromise,
@@ -113,10 +112,8 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
         logger.warn(`Failed to load team tree memberships for ${targetTeamID}:${username}`, error)
       },
       select: toTeamTree,
-      waitingKey: loadWaitingKey,
     }
   )
-  const inFlight = C.Waiting.useAnyWaiting(loadWaitingKey)
   // the newest load failed: its error replaces the rows of an older one
   const tree = (error ? undefined : data) ?? emptyTree
 
@@ -132,8 +129,6 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     }
   }, [data, error, loadCount])
 
-  // a load on the wire may predate the change: it finishes and one more follows
-  const refresh = () => refreshRpcParams(T.RPCGen.teamsLoadTeamTreeMembershipsRpcPromise, params)
   // The cache throttles these (debounce and max wait are both the window): a lone change (an edit
   // made on this page) shows at once, and the rest wait for the window to end
   const refreshSoon = () =>
@@ -144,7 +139,7 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     if (changedTeamID === targetTeamID && teamGone(kinds)) {
       // the tree hangs off this team, so its rows are gone; the load says why
       setRpcData(T.RPCGen.teamsLoadTeamTreeMembershipsRpcPromise, params, () => undefined)
-      refresh()
+      reload()
     } else if (changesTree(kinds)) {
       refreshSoon()
     }
@@ -174,7 +169,7 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
   return {
     errors: tree.errors,
     loadError: error ? ((error as {desc?: string}).desc ?? error.message) : undefined,
-    loading: loading || inFlight,
+    loading,
     nodesIn,
     nodesNotIn: tree.nodesNotIn,
     reload,

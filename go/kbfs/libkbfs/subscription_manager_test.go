@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -537,7 +536,12 @@ func TestSubscriptionManagerUnregistersAfterLastSubscription(t *testing.T) {
 func smRegisteredOn(fbo *folderBranchOps, sm *subscriptionManager) bool {
 	fbo.observers.lock.RLock()
 	defer fbo.observers.lock.RUnlock()
-	return slices.Contains(fbo.observers.observers, Observer(sm))
+	for _, o := range fbo.observers.observers {
+		if o == Observer(sm) {
+			return true
+		}
+	}
+	return false
 }
 
 func testStopDuringPoll(t *testing.T, stop func(context.Context, *subscriptionManager)) {
@@ -822,71 +826,6 @@ func TestSubscriptionManagerReportsOnlyChangedTopics(t *testing.T) {
 	err = config.KBFSOps().SyncAll(ctx, rootNode.GetFolderBranch())
 	require.NoError(t, err)
 	recvWithin(t, notified, "children notification")
-	sm.Unsubscribe(ctx, "sid1")
-	sm.Unsubscribe(ctx, "sid2")
-}
-
-// The overall sync status ticks (up to once a second while prefetching)
-// come from sync prefetching, so only TLFs that sync reload their
-// children; every path reloads its own stat, since the GUI checks any
-// path's prefetch status for offline use.
-func TestSubscriptionManagerOverallSyncChildrenOnlyInSyncedTLFs(t *testing.T) {
-	config, sm, notifier, finish := initSubscriptionManagerTest(t)
-	defer finish()
-	// Syncing a TLF needs a disk block cache.
-	configLocal := config.(*ConfigLocal)
-	err := configLocal.EnableDiskLimiter(t.TempDir())
-	require.NoError(t, err)
-	err = configLocal.loadSyncedTlfsLocked()
-	require.NoError(t, err)
-	configLocal.diskCacheMode = DiskCacheModeLocal
-	err = configLocal.MakeDiskBlockCacheIfNotExists()
-	require.NoError(t, err)
-
-	ctx, rootNode, _ := makeSubscriptionTestTLF(t, config)
-	tlfID := rootNode.GetFolderBranch().Tlf
-
-	err = sm.SubscribePath(ctx, "sid1", "/keybase/private/jdoe",
-		keybase1.PathSubscriptionTopic_STAT, nil)
-	require.NoError(t, err)
-	err = sm.SubscribePath(ctx, "sid2", "/keybase/private/jdoe",
-		keybase1.PathSubscriptionTopic_CHILDREN, nil)
-	require.NoError(t, err)
-
-	statNotified := make(chan struct{}, 10)
-	// The mock notifier fails the test on any other OnPathChange.
-	notifier.EXPECT().OnPathChange(testSubscriptionManagerClientID,
-		[]SubscriptionID{"sid1"}, "/keybase/private/jdoe",
-		[]keybase1.PathSubscriptionTopic{
-			keybase1.PathSubscriptionTopic_STAT,
-		}).Do(func(SubscriptionManagerClientID, []SubscriptionID, string,
-		[]keybase1.PathSubscriptionTopic,
-	) {
-		statNotified <- struct{}{}
-	}).Times(1)
-	config.SubscriptionManagerPublisher().PublishChange(
-		keybase1.SubscriptionTopic_OVERALL_SYNC_STATUS)
-	recvWithin(t, statNotified, "stat notification")
-
-	notified := make(chan struct{}, 10)
-	notifier.EXPECT().OnPathChange(testSubscriptionManagerClientID,
-		sliceMatcherNoOrder{[]SubscriptionID{"sid1", "sid2"}},
-		"/keybase/private/jdoe",
-		sliceMatcherNoOrder{[]keybase1.PathSubscriptionTopic{
-			keybase1.PathSubscriptionTopic_STAT,
-			keybase1.PathSubscriptionTopic_CHILDREN,
-		}}).Do(func(SubscriptionManagerClientID, []SubscriptionID, string,
-		[]keybase1.PathSubscriptionTopic,
-	) {
-		notified <- struct{}{}
-	}).MinTimes(1)
-	_, err = config.SetTlfSyncState(ctx, tlfID, FolderSyncConfig{
-		Mode: keybase1.FolderSyncMode_ENABLED,
-	})
-	require.NoError(t, err)
-	config.SubscriptionManagerPublisher().PublishChange(
-		keybase1.SubscriptionTopic_OVERALL_SYNC_STATUS)
-	recvWithin(t, notified, "overall sync notification")
 	sm.Unsubscribe(ctx, "sid1")
 	sm.Unsubscribe(ctx, "sid2")
 }

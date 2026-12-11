@@ -2684,8 +2684,6 @@ func (j *tlfJournal) doResolveBranch(
 	j.log.CDebugf(ctx, "Put resolution rev=%d id=%s", rmd.Revision(), mdID)
 	j.config.SubscriptionManagerPublisher().PublishChange(
 		keybase1.SubscriptionTopic_JOURNAL_STATUS)
-	j.config.SubscriptionManagerPublisher().PublishChange(
-		keybase1.SubscriptionTopic_FILES_TAB_BADGE)
 
 	j.resume(journalPauseConflict)
 	j.signalWork()

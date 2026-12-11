@@ -107,16 +107,14 @@ func (h *UIInboxLoader) Start(ctx context.Context, uid gregor1.UID) {
 	h.convTransmitBatch = make(map[chat1.ConvIDStr]chat1.ConversationLocal)
 	stopCh := h.stopCh
 	transmitCh := h.transmitCh
-	h.unboxer = newInboxUnboxer(h.clock,
-		func(ctx context.Context, convIDs []chat1.ConversationID, final bool) []chat1.ConversationID {
-			return h.unboxPass(ctx, transmitCh, convIDs, final)
-		},
-		func(ctx context.Context) bool { return !h.G().InboxSource.IsOffline(ctx) })
+	h.unboxer = newInboxUnboxer(func(ctx context.Context, convIDs []chat1.ConversationID) {
+		h.unboxPass(ctx, transmitCh, convIDs)
+	})
 	h.setLastLayout(nil)
 	// registered under the lock, so a Stop never waits on eg while this start is still adding to it
 	h.eg.Go(func() error { return h.transmitLoop(workCtx, stopCh) })
 	h.eg.Go(func() error { return h.layoutLoop(workCtx, stopCh) })
-	h.eg.Go(func() error { return h.bigTeamUnboxLoop(workCtx, stopCh) })
+	h.eg.Go(func() error { return h.bigTeamUnboxLoop(workCtx, stopCh, transmitCh) })
 }
 
 func (h *UIInboxLoader) Stop(ctx context.Context) chan struct{} {
@@ -839,7 +837,7 @@ func (h *UIInboxLoader) queueBigTeamUnbox(convIDs []chat1.ConversationID) {
 	}
 }
 
-func (h *UIInboxLoader) bigTeamUnboxLoop(ctx context.Context, shutdownCh chan struct{}) error {
+func (h *UIInboxLoader) bigTeamUnboxLoop(ctx context.Context, shutdownCh chan struct{}, transmitCh chan any) error {
 	ctx = globals.ChatCtx(ctx, h.G(), keybase1.TLFIdentifyBehavior_GUI, nil, nil)
 	for {
 		select {
@@ -849,9 +847,7 @@ func (h *UIInboxLoader) bigTeamUnboxLoop(ctx context.Context, shutdownCh chan st
 			go func(ctx context.Context) {
 				defer close(doneCh)
 				h.Debug(ctx, "bigTeamUnboxLoop: pulled %d convs to unbox", len(convIDs))
-				if err := h.UpdateConvs(ctx, convIDs); err != nil {
-					h.Debug(ctx, "bigTeamUnboxLoop: unbox convs error: %s", err)
-				}
+				h.unboxPass(ctx, transmitCh, convIDs)
 				// update layout again after we have done all this work to get everything in the right order
 				h.UpdateLayout(ctx, chat1.InboxLayoutReselectMode_DEFAULT, "big team unbox")
 			}(ctx)
@@ -983,18 +979,6 @@ func (h *UIInboxLoader) UpdateLayoutFromSubteamRename(ctx context.Context, convs
 	if len(bigTeamConvs) > 0 {
 		h.queueBigTeamUnbox(bigTeamConvs)
 	}
-}
-
-func (h *UIInboxLoader) UpdateConvs(ctx context.Context, convIDs []chat1.ConversationID) (err error) {
-	defer h.Trace(ctx, &err, "UpdateConvs")()
-	if _, err := h.sessionUID(ctx); err != nil {
-		return err
-	}
-	query := chat1.GetInboxLocalQuery{
-		ComputeActiveList: true,
-		ConvIDs:           convIDs,
-	}
-	return h.LoadNonblock(ctx, &query, nil, true)
 }
 
 func (h *UIInboxLoader) UpdateLayoutFromSmallIncrease(ctx context.Context) {
