@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -537,7 +536,12 @@ func TestSubscriptionManagerUnregistersAfterLastSubscription(t *testing.T) {
 func smRegisteredOn(fbo *folderBranchOps, sm *subscriptionManager) bool {
 	fbo.observers.lock.RLock()
 	defer fbo.observers.lock.RUnlock()
-	return slices.Contains(fbo.observers.observers, Observer(sm))
+	for _, o := range fbo.observers.observers {
+		if o == Observer(sm) {
+			return true
+		}
+	}
+	return false
 }
 
 func testStopDuringPoll(t *testing.T, stop func(context.Context, *subscriptionManager)) {
