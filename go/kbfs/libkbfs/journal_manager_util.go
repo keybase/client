@@ -135,8 +135,7 @@ func FillInJournalStatusUnflushedPaths(ctx context.Context, config Config,
 		jStatus.UnflushedFilePaths = append(jStatus.UnflushedFilePaths, fps...)
 	}
 	// The statuses arrive in no particular order, so sort to keep
-	// the lists stable between calls.
-	slices.Sort(jStatus.UnflushedPaths)
+	// the file list stable between calls.
 	slices.Sort(jStatus.UnflushedFilePaths)
 	if incomplete {
 		jStatus.UnflushedPaths = append(jStatus.UnflushedPaths,

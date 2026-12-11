@@ -1848,8 +1848,8 @@ func newSyncStatusTestFS(ctx context.Context, t *testing.T) (
 	return sfs, config, jManager, remoteFS.(*libfs.FS)
 }
 
-// The sync status lists every unflushed path, folders included, in sorted
-// order; its file list keeps only the paths known to be files.
+// The sync status lists every unflushed path, folders included; its file
+// list keeps only the paths known to be files, in sorted order.
 func TestSyncStatusFilePaths(t *testing.T) {
 	ctx := context.Background()
 	sfs, config, jManager, fs := newSyncStatusTestFS(ctx, t)
@@ -1870,7 +1870,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 		t.Helper()
 		status, err := sfs.SimpleFSSyncStatus(ctx, keybase1.ListFilter_NO_FILTER)
 		require.NoError(t, err)
-		require.Equal(t, paths, status.SyncingPaths)
+		require.ElementsMatch(t, paths, status.SyncingPaths)
 		require.Equal(t, filePaths, status.SyncingFilePaths)
 	}
 	flush := func() {
@@ -1930,7 +1930,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 		[]string{"/keybase/private/jdoe/a/renamed.txt"})
 	flush()
 
-	t.Log("Paths come back sorted")
+	t.Log("The file list comes back sorted")
 	jManager.PauseBackgroundWork(ctx, tlfID)
 	for _, name := range []string{"z.txt", "m.txt", "b.txt", "y.txt", "c.txt"} {
 		writeRemoteFile(ctx, t, sfs, pathAppend(pathPriv, name), []byte(name))

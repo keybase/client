@@ -130,9 +130,7 @@ type TLFJournalStatus struct {
 	StoredFiles    int64
 	UnflushedBytes int64
 	UnflushedPaths []string
-	// UnflushedFilePaths are the UnflushedPaths known to be
-	// files. Left out of the JSON so `.kbfs_status` keeps its plain
-	// path list.
+	// UnflushedFilePaths: see JournalManagerStatus.
 	UnflushedFilePaths []string `json:"-"`
 	EndEstimate        *time.Time
 	QuotaUsedBytes     int64
@@ -1950,15 +1948,12 @@ func (j *tlfJournal) getJournalStatusWithPaths(ctx context.Context,
 	pathIsFile := make(map[string]bool)
 	for _, revPaths := range unflushedPaths {
 		for path, isFile := range revPaths {
-			prevIsFile, seen := pathIsFile[path]
-			if !seen {
-				jStatus.UnflushedPaths = append(jStatus.UnflushedPaths, path)
-			}
-			pathIsFile[path] = prevIsFile || isFile
+			pathIsFile[path] = pathIsFile[path] || isFile
 		}
 	}
-	for _, path := range jStatus.UnflushedPaths {
-		if pathIsFile[path] {
+	for path, isFile := range pathIsFile {
+		jStatus.UnflushedPaths = append(jStatus.UnflushedPaths, path)
+		if isFile {
 			jStatus.UnflushedFilePaths = append(jStatus.UnflushedFilePaths, path)
 		}
 	}
