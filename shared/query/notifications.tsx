@@ -57,7 +57,7 @@ const staleOn: Partial<Record<EngineGen.ActionType, ReadonlyArray<Stale>>> = {
   'keybase.1.NotifyDeviceHistory.deviceHistoryChanged': [devices],
   'keybase.1.NotifyTeam.teamChanged': [
     // The list spans every team, so its changes come in bursts across teams: one gregor team.change
-    // carries a row per team, the member count loop flushes every team it counted, and a local
+    // carries a row per team, a new role map sends one per team whose role changed, and a local
     // change is echoed back by the server.
     {debounceMs: 2_000, rpc: T.RPCGen.teamsTeamListUnverifiedRpcPromise, when: changesTeamsList},
     {rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise, when: newerRoleMap},
