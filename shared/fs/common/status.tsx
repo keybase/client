@@ -354,7 +354,7 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
     const settingsSubID = makeUUID()
     const uploadStatusSubID = makeUUID()
     const journalStatusSubID = makeUUID()
-    // allSettled: a subscribe that throws still lets the others' reads run
+    // allSettled: a subscribe that throws still lets all three reads run
     const subscribed = Promise.allSettled([
       subscribeNonPath(settingsSubID, T.RPCGen.SubscriptionTopic.settings, subscriptionErrorToActionOrThrow),
       subscribeNonPath(
