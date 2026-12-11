@@ -185,7 +185,9 @@ describe('the session comes from the service', () => {
     initSharedSubscriptions()
     useDaemonState.getState().dispatch.initBootstrapSteps([])
     useDaemonState.getState().dispatch.startHandshake()
-    await settle()
+    // the subscription, then the read
+    await settle(2)
+    expect(useDaemonState.getState().handshakeState).toBe('done')
   })
   afterEach(() => {
     uninstallFakeEngine()
