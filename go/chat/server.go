@@ -2460,27 +2460,23 @@ func (h *Server) SearchInbox(ctx context.Context, arg chat1.SearchInboxArg) (res
 		for searchHit := range hitUICh {
 			if opts.ConvID == nil {
 				numHits += len(searchHit.Hits)
-				select {
-				case <-ctx.Done():
+				if ctx.Err() != nil {
 					return nil
-				default:
-					_ = chatUI.ChatSearchInboxHit(ctx, chat1.ChatSearchInboxHitArg{
-						SearchHit: searchHit,
-					})
 				}
+				_ = chatUI.ChatSearchInboxHit(ctx, chat1.ChatSearchInboxHitArg{
+					SearchHit: searchHit,
+				})
 				continue
 			}
 			fresh := unsentSearchHits(sent, searchHit.Hits)
 			numHits += len(fresh)
 			for _, hit := range fresh {
-				select {
-				case <-ctx.Done():
+				if ctx.Err() != nil {
 					return nil
-				default:
-					_ = chatUI.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
-						SearchHit: hit,
-					})
 				}
+				_ = chatUI.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
+					SearchHit: hit,
+				})
 			}
 		}
 		return nil
