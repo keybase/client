@@ -353,20 +353,20 @@ describe('completion', () => {
     expect(loggedOutStack()).toEqual(['login', openScreen])
   })
 
-  // Its prompts are only in the logged-out screens, and Go would refuse it anyway.
-  test('a start while logged in shows the error as a modal and runs nothing', async () => {
+  // Go refuses a logged-in run; the app stays up, so its error shows as a modal over it.
+  test('a start while logged in takes no hold, and Go refusing it shows a modal', async () => {
     useConfigState.getState().dispatch.setLoggedIn(true)
     nav = installNavigation({rootState: makeRootState()})
     const attempts = mockRecoverAttempts()
-    startRecoverPassword({abortProvisioning: true, username: 'testuser'})
+    startRecoverPassword({username: 'testuser'})
     await flush()
 
-    expect(attempts).toEqual([])
     expect(useConfigState.getState().recoverPasswordHold).toBe(0)
+    attempts[0]!.reject(new RPCError('Already logged in as a different user', T.RPCGen.StatusCode.scalreadyloggedin))
+    await flush()
+
     expect(rootRouteNames()).toEqual(['loggedIn', 'recoverPasswordErrorModal'])
-    expect(nav.visibleScreen()?.params).toEqual({
-      error: 'You are already logged in as a different user; try logout first',
-    })
+    expect(nav.visibleScreen()?.params).toEqual({error: expect.stringContaining('Already logged in')})
   })
 
   test('handlers stop responding once the run is over', async () => {
