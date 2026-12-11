@@ -579,16 +579,14 @@ func (n *NotifyRouter) SendSessionChanged(ctx context.Context) {
 	}
 	ctx = CopyTagsToBackground(ctx)
 	go func() {
-		var targets []ConnectionID
 		xps := make(map[ConnectionID]rpc.Transporter)
 		n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 			if n.getNotificationChannels(id).Session {
-				targets = append(targets, id)
 				xps[id] = xp
 			}
 			return true
 		})
-		if len(targets) == 0 {
+		if len(xps) == 0 {
 			return
 		}
 		var read int
@@ -635,10 +633,9 @@ func (n *NotifyRouter) SendSessionChanged(ctx context.Context) {
 		n.sessionSeq++
 		status.SessionSeq = n.sessionSeq
 		n.G().Log.CDebugf(ctx, "| NotifyRouter: sessionChanged seq %d loggedIn %t to %d connections",
-			status.SessionSeq, status.LoggedIn, len(targets))
+			status.SessionSeq, status.LoggedIn, len(xps))
 		// Queued under sessionMu, so each connection gets them in seq order
-		for _, id := range targets {
-			xp := xps[id]
+		for id, xp := range xps {
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifySessionClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
