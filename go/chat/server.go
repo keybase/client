@@ -516,10 +516,7 @@ func (h *Server) NewConversationLocal(ctx context.Context, arg chat1.NewConversa
 		if err != nil {
 			h.Debug(ctx, "NewConversationLocal: unable to post new channel system message: %v", err)
 		}
-	}
-
-	// the channel exists from here, whether or not the unhide below works
-	if created {
+		// the channel exists from here, whether or not the unhide below works
 		notifyTeamChannelsChanged(ctx, h.G(), conv.GetMembersType(), conv.GetTopicType(), conv.Info.Triple.Tlfid)
 	}
 
@@ -532,6 +529,7 @@ func (h *Server) NewConversationLocal(ctx context.Context, arg chat1.NewConversa
 			return res, err
 		}
 	}
+
 	return res, nil
 }
 
