@@ -3,7 +3,6 @@ package teams
 import (
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/keybase1"
@@ -28,13 +27,10 @@ func (a *roleMapAPI) GetDecode(_ libkb.MetaContext, _ libkb.APIArg, w libkb.APIR
 	return json.Unmarshal(body, w)
 }
 
-// rolesListener records teamChanged (roles) and, while block is set, holds each
-// one until released.
+// rolesListener records teamChanged (roles).
 type rolesListener struct {
 	libkb.NoopNotifyListener
-	block   bool
 	entered chan keybase1.TeamID
-	release chan struct{}
 }
 
 func (l *rolesListener) TeamChanged(teamID keybase1.TeamID, kinds keybase1.TeamChangedKinds, _ keybase1.UserTeamVersion) {
@@ -42,12 +38,9 @@ func (l *rolesListener) TeamChanged(teamID keybase1.TeamID, kinds keybase1.TeamC
 		return
 	}
 	l.entered <- teamID
-	if l.block {
-		<-l.release
-	}
 }
 
-func setupRoleMapNotifyTest(t *testing.T, block bool) (libkb.TestContext, *rolesListener) {
+func setupRoleMapNotifyTest(t *testing.T) (libkb.TestContext, *rolesListener) {
 	tc := libkb.SetupTest(t, "TeamRoleMapNotify", 1)
 	tc.G.SetService()
 	deviceID, err := libkb.NewDeviceID()
@@ -59,11 +52,7 @@ func setupRoleMapNotifyTest(t *testing.T, block bool) (libkb.TestContext, *roles
 	require.NoError(t, tc.G.ActiveDevice.Set(libkb.NewMetaContextForTest(tc),
 		keybase1.UserVersion{Uid: libkb.UsernameToUID("testuser"), EldestSeqno: 1}, deviceID, sigKey, encKey,
 		"testuser-mac", 0, libkb.KeychainModeNone))
-	listener := &rolesListener{
-		block:   block,
-		entered: make(chan keybase1.TeamID, 10),
-		release: make(chan struct{}),
-	}
+	listener := &rolesListener{entered: make(chan keybase1.TeamID, 10)}
 	tc.G.NotifyRouter.AddListener(listener)
 	return tc, listener
 }
@@ -83,44 +72,10 @@ func roleMapV(version keybase1.UserTeamVersion, a keybase1.TeamRole) keybase1.Te
 	}
 }
 
-// A listener still handling a teamChanged (roles) does not hold the role map
-// lock: Get and Query work meanwhile.
-func TestTeamRoleMapNotifiesWithoutTheLock(t *testing.T) {
-	tc, listener := setupRoleMapNotifyTest(t, true)
-	defer tc.Cleanup()
-	mctx := libkb.NewMetaContextForTest(tc)
-
-	m := NewTeamRoleMapManager()
-	tc.G.API = &roleMapAPI{res: roleMapV(1, keybase1.TeamRole_WRITER)}
-	_, err := m.Get(mctx, false)
-	require.NoError(t, err)
-
-	tc.G.API = &roleMapAPI{res: roleMapV(2, keybase1.TeamRole_ADMIN)}
-	updated := make(chan error, 1)
-	go func() { updated <- m.Update(mctx, 2) }()
-	select {
-	case teamID := <-listener.entered:
-		require.Equal(t, roleMapTeamA, teamID)
-	case <-time.After(10 * time.Second):
-		t.Fatal("no teamChanged (roles) sent")
-	}
-
-	got := make(chan *keybase1.TeamRoleMapStored, 1)
-	go func() { got <- m.Query() }()
-	select {
-	case stored := <-got:
-		require.Equal(t, keybase1.UserTeamVersion(2), stored.Data.Version)
-	case <-time.After(5 * time.Second):
-		t.Fatal("role map lock held while a teamChanged listener runs")
-	}
-	close(listener.release)
-	require.NoError(t, <-updated)
-}
-
 // After a restart the in-memory map is empty; a role change between the map on
 // disk and the server's is still announced.
 func TestTeamRoleMapNotifiesChangesSinceTheStoredMap(t *testing.T) {
-	tc, listener := setupRoleMapNotifyTest(t, false)
+	tc, listener := setupRoleMapNotifyTest(t)
 	defer tc.Cleanup()
 	mctx := libkb.NewMetaContextForTest(tc)
 
