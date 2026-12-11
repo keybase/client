@@ -79,6 +79,7 @@ export const useFilesTabUploadIcon = () => {
     let current = true
     const subscriptionID = makeUUID()
     const f = async () => {
+      let failed: {error: unknown} | undefined
       try {
         await T.RPCGen.SimpleFSSimpleFSSubscribeNonPathRpcPromise({
           clientID: fsClientID,
@@ -88,13 +89,15 @@ export const useFilesTabUploadIcon = () => {
           topic: T.RPCGen.SubscriptionTopic.filesTabBadge,
         })
       } catch (error) {
-        onError(error)
-      } finally {
-        // Read once the service holds the subscription (or failed to): a change before then sent no
-        // notification
-        if (current) {
-          loadUploadIcon()
-        }
+        failed = {error}
+      }
+      // Read once the service holds the subscription (or failed to): a change before then sent no
+      // notification
+      if (current) {
+        loadUploadIcon()
+      }
+      if (failed) {
+        onError(failed.error)
       }
     }
     C.ignorePromise(f())
