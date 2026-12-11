@@ -655,9 +655,6 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
       break;
     }
     case "keybase.1.NotifyEmailAddress.emailAddressVerified":
-      useSettingsEmailState
-        .getState()
-        .dispatch.notifyEmailVerified(action.payload.params.emailAddress);
       clearSignupEmail();
       break;
     case "keybase.1.NotifyPhoneNumber.phoneNumbersChanged": {

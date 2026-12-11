@@ -357,11 +357,6 @@ describe('email notifications', () => {
     resetAllStores()
   })
 
-  test('a verified notice marks the address verified before the list arrives', () => {
-    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io'})
-    expect(isVerified('a@keybase.io')).toBe(true)
-  })
-
   test('a list for the current account replaces the emails', () => {
     notify('keybase.1.NotifyEmailAddress.emailsChanged', {
       category: 'email.verified',
