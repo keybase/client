@@ -113,33 +113,6 @@ func newTestGregorUIPrefsHandler(g *libkb.GlobalContext) (*gregorUIPrefsHandler,
 	return &gregorUIPrefsHandler{Contextified: libkb.NewContextified(g), cli: keybase1.GregorUIClient{Cli: cli}}, cli
 }
 
-func TestGregorUIPrefsHandlerSendsOnChange(t *testing.T) {
-	tc := libkb.SetupTest(t, "gregoruiprefs", 1)
-	defer tc.Cleanup()
-	h, cli := newTestGregorUIPrefsHandler(tc.G)
-	gh := &gregorHandler{}
-	var seq uint64
-	push := func(s gregor1.State, r keybase1.PushReason) {
-		seq++
-		h.pushStateRead(s, r, gregorStateRead{gh: gh, seq: seq})
-	}
-
-	push(gregorStateOf(gregorItem("chatPinnedConvs", `["c1"]`)), keybase1.PushReason_RECONNECTED)
-	require.Equal(t, [][]string{{"c1"}}, cli.pinned())
-
-	// an unrelated item changes the state but not the prefs
-	push(gregorStateOf(gregorItem("chatPinnedConvs", `["c1"]`), gregorItem("unrelated", "x")),
-		keybase1.PushReason_NEW_DATA)
-	require.Len(t, cli.pinned(), 1)
-
-	push(gregor1.State{}, keybase1.PushReason_NEW_DATA)
-	require.Equal(t, [][]string{{"c1"}, {}}, cli.pinned())
-
-	// the GUI cleared its copy on logout, so a reconnect resends even unchanged prefs
-	push(gregor1.State{}, keybase1.PushReason_RECONNECTED)
-	require.Len(t, cli.pinned(), 3)
-}
-
 // setupLocalGregor gives a gregor handler whose client state is changed directly, with no server.
 func setupLocalGregor(t *testing.T) (libkb.TestContext, *gregorHandler, gregor1.UID, func(cat, body string)) {
 	tc, g := setupGregorTest(t)
@@ -177,8 +150,8 @@ func TestGregorUIPrefsPushesKeepReadOrder(t *testing.T) {
 	newer, newerRead, err := gh.readStateForPush(context.TODO())
 	require.NoError(t, err)
 
-	h.pushStateRead(newer, keybase1.PushReason_NEW_DATA, newerRead)
-	h.pushStateRead(older, keybase1.PushReason_NEW_DATA, olderRead)
+	h.pushStateRead(newer, newerRead)
+	h.pushStateRead(older, olderRead)
 	require.Equal(t, [][]string{{"c2"}}, cli.pinned())
 	require.Equal(t, keybase1.UID(uid.String()), cli.sent[0].Uid)
 }
@@ -196,7 +169,7 @@ func TestGregorReadsFromEndedSessionAreDropped(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, gh.Reset())
 
-	h.pushStateRead(s, keybase1.PushReason_NEW_DATA, read)
+	h.pushStateRead(s, read)
 	gh.updateLayoutOnPinsChange(context.TODO(), s, read)
 	require.Empty(t, cli.pinned())
 	require.Equal(t, 0, layout.count())

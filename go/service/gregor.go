@@ -556,7 +556,7 @@ func (r gregorStateRead) sessionEnded() bool {
 // goroutines, so they can reach it out of read order.
 func pushToFirehoseHandler(h libkb.GregorFirehoseHandler, s gregor1.State, r keybase1.PushReason, read gregorStateRead) {
 	if ph, ok := h.(*gregorUIPrefsHandler); ok {
-		ph.pushStateRead(s, r, read)
+		ph.pushStateRead(s, read)
 		return
 	}
 	h.PushState(s, r)

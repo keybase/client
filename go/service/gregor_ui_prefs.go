@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -120,8 +119,7 @@ func buildGregorUIPrefs(ctx context.Context, log logger.Logger, s gregor1.State)
 }
 
 // gregorUIPrefsHandler is a firehose handler that sends the GUI GregorUIPrefs instead of the
-// raw state, and only when they changed. A RECONNECTED push (login, or this handler being
-// registered) always sends, since the GUI clears its copy on logout.
+// raw state.
 type gregorUIPrefsHandler struct {
 	libkb.Contextified
 	connID libkb.ConnectionID
@@ -131,9 +129,6 @@ type gregorUIPrefsHandler struct {
 	// is dropped
 	mu      sync.Mutex
 	lastSeq uint64
-	last    *keybase1.GregorUIPrefs
-	// the account last was sent for: another account's equal prefs are still sent
-	lastUID keybase1.UID
 }
 
 var _ libkb.GregorFirehoseHandler = (*gregorUIPrefsHandler)(nil)
@@ -153,7 +148,7 @@ func (h *gregorUIPrefsHandler) IsAlive() bool {
 // PushState is unused: the gregor handler pushes through pushStateRead, which knows the read order.
 func (h *gregorUIPrefsHandler) PushState(gregor1.State, keybase1.PushReason) {}
 
-func (h *gregorUIPrefsHandler) pushStateRead(s gregor1.State, r keybase1.PushReason, read gregorStateRead) {
+func (h *gregorUIPrefsHandler) pushStateRead(s gregor1.State, read gregorStateRead) {
 	ctx := context.Background()
 	prefs := buildGregorUIPrefs(ctx, h.G().Log, s)
 	h.mu.Lock()
@@ -162,12 +157,6 @@ func (h *gregorUIPrefsHandler) pushStateRead(s gregor1.State, r keybase1.PushRea
 		return
 	}
 	h.lastSeq = read.seq
-	if r != keybase1.PushReason_RECONNECTED && h.last != nil && h.lastUID.Equal(read.uid) &&
-		reflect.DeepEqual(*h.last, prefs) {
-		return
-	}
-	h.last = &prefs
-	h.lastUID = read.uid
 	if err := h.cli.PushUIPrefs(ctx, keybase1.PushUIPrefsArg{Prefs: prefs, Uid: read.uid}); err != nil {
 		h.G().Log.Errorf("Error in gregor UI prefs push: %s", err)
 	}
