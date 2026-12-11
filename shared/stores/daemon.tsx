@@ -33,10 +33,11 @@ const initialStore: Store = {
 
 export type State = Store & {
   dispatch: {
-    initBootstrapSteps: (steps: Array<BootstrapStep>, subscribe: BootstrapStep) => void
+    initBootstrapSteps: (steps: Array<BootstrapStep>) => void
     onSessionChanged: (status: T.RPCGen.BootstrapStatus) => void
     refreshSessionFromDaemon: (reason: string) => void
-    // refreshSessionFromDaemon for a caller that waits: settles once the read has applied, or failed
+    // refreshSessionFromDaemon for a caller that waits: settles when the reply arrives (applied, or
+    // dropped as stale) or the read fails
     readSessionFromDaemon: (reason: string) => Promise<void>
     resetState: () => void
     setError: (e?: Error) => void
@@ -47,10 +48,21 @@ export type State = Store & {
 
 const retryDelayMs = 1000
 
+const subscribeNotifications = async () =>
+  // prettier-ignore
+  T.RPCGen.notifyCtlSetNotificationsRpcPromise({
+    channels: {
+      allowChatNotifySkips: true, app: true, audit: true, badges: true, chat: true, chatarchive: true,
+      chatattachments: true, chatdev: false, chatemoji: false, chatemojicross: false, chatkbfsedits: false,
+      deviceclone: false, ephemeral: false, favorites: false, featuredBots: false, kbfs: true, kbfsdesktop: !isMobile,
+      devicehistory: true, kbfslegacy: false, kbfsrequest: false, kbfssubscription: true, keyfamily: false, notifysimplefs: true,
+      paperkeys: false, pgp: true, reachability: false, runtimestats: false, saltpack: true, service: true, session: true,
+      team: true, teambot: false, tracking: true, users: true, wallet: false,
+    },
+  })
+
 export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
   let bootstrapSteps: Array<BootstrapStep> = []
-  // Runs before anything is read: a change between a read and the subscription would never reach us
-  let subscribeStep: BootstrapStep | undefined
   // bumped on every startHandshake (engine reconnect, splash Reload) so a stale in-flight
   // run can't write results over a newer one
   let generation = 0
@@ -108,9 +120,8 @@ export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
   }
 
   const dispatch: State['dispatch'] = {
-    initBootstrapSteps: (steps, subscribe) => {
+    initBootstrapSteps: steps => {
       bootstrapSteps = steps
-      subscribeStep = subscribe
     },
     onSessionChanged: status => {
       logger.info(`[Bootstrap] session changed: loggedIn: ${status.loggedIn ? 1 : 0} seq: ${status.sessionSeq}`)
@@ -170,7 +181,9 @@ export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
       const run = async () => {
         while (gen === generation) {
           try {
-            await subscribeStep?.()
+            // A change between a read and the subscription would never reach us, so subscribe first.
+            // The service sends a notification only to a connection subscribed to its channel.
+            await subscribeNotifications()
             await readBootstrapStatus()
             await Promise.all(bootstrapSteps.map(async step => step()))
             if (gen !== generation) {
