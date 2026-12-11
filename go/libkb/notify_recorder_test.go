@@ -44,17 +44,10 @@ type NotifyRecorder struct {
 // RecordedNotify is one notification or call a NotifyRecorder saw.
 type RecordedNotify struct {
 	Method string
-	arg    []byte
 }
 
 func newRecorderHandle() *codec.MsgpackHandle {
 	return &codec.MsgpackHandle{WriteExt: true, RawToString: true}
-}
-
-// Decode decodes the message's single argument, e.g. into a
-// keybase1.LoggedInArg.
-func (r RecordedNotify) Decode(v any) error {
-	return codec.NewDecoderBytes(r.arg, newRecorderHandle()).Decode(v)
 }
 
 // NewNotifyRecorder adds a connection to g's router and registers it for the
@@ -124,22 +117,15 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 			frame = append(frame[:1], frame[2:]...)
 		}
 	}
-	if len(frame) < 3 {
+	var method string
+	if len(frame) >= 3 {
+		method, _ = frame[1].(string)
+	}
+	if method == "" {
 		return 0, errors.New("NotifyRecorder: not a call or a notification")
 	}
-	method, ok := frame[1].(string)
-	if !ok || method == "" {
-		return c.Conn.Write(b)
-	}
-	args, _ := frame[2].([]any)
-	var arg []byte
-	if len(args) > 0 {
-		if err := codec.NewEncoderBytes(&arg, newRecorderHandle()).Encode(args[0]); err != nil {
-			return 0, err
-		}
-	}
 	c.mu.Lock()
-	c.msgs = append(c.msgs, RecordedNotify{Method: method, arg: arg})
+	c.msgs = append(c.msgs, RecordedNotify{Method: method})
 	c.mu.Unlock()
 	return c.Conn.Write(b)
 }
