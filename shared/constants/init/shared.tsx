@@ -599,12 +599,10 @@ const onCurrentUIDChanged = (uid: string) => {
   }
   const f = async () => {
     try {
-      const prefs = await T.RPCGen.gregorGetUIPrefsRpcPromise();
-      if (useCurrentUserState.getState().uid !== uid) {
-        return;
-      }
+      // the answer carries the account the service read, so the push filter drops another's
+      const params = await T.RPCGen.gregorGetUIPrefsRpcPromise();
       _onEngineIncoming({
-        payload: { params: { prefs, uid } },
+        payload: { params },
         type: "keybase.1.gregorUI.pushUIPrefs",
       });
     } catch (error) {

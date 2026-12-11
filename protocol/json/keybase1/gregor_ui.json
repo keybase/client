@@ -71,6 +71,20 @@
           "name": "allowAnimatedEmojis"
         }
       ]
+    },
+    {
+      "type": "record",
+      "name": "GregorUIPrefsForUID",
+      "fields": [
+        {
+          "type": "GregorUIPrefs",
+          "name": "prefs"
+        },
+        {
+          "type": "UID",
+          "name": "uid"
+        }
+      ]
     }
   ],
   "messages": {

@@ -1981,13 +1981,17 @@ func (g *gregorRPCHandler) GetState(ctx context.Context) (res gregor1.State, err
 	return res, nil
 }
 
-func (g *gregorRPCHandler) GetUIPrefs(ctx context.Context) (res keybase1.GregorUIPrefs, err error) {
+func (g *gregorRPCHandler) GetUIPrefs(ctx context.Context) (res keybase1.GregorUIPrefsForUID, err error) {
 	defer g.G().CTrace(ctx, "gregorRPCHandler#GetUIPrefs", &err)()
-	s, err := g.gh.getState(ctx)
+	gcli, err := g.gh.getGregorCli()
 	if err != nil {
 		return res, err
 	}
-	return buildGregorUIPrefs(s), nil
+	s, err := exportGregorState(ctx, gcli)
+	if err != nil {
+		return res, err
+	}
+	return keybase1.GregorUIPrefsForUID{Prefs: buildGregorUIPrefs(s), Uid: keybase1.UID(gcli.User.String())}, nil
 }
 
 func (g *gregorRPCHandler) InjectItem(ctx context.Context, arg keybase1.InjectItemArg) (res gregor1.MsgID, err error) {

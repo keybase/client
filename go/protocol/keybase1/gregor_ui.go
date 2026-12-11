@@ -124,6 +124,18 @@ func (o GregorUIPrefs) DeepCopy() GregorUIPrefs {
 	}
 }
 
+type GregorUIPrefsForUID struct {
+	Prefs GregorUIPrefs `codec:"prefs" json:"prefs"`
+	Uid   UID           `codec:"uid" json:"uid"`
+}
+
+func (o GregorUIPrefsForUID) DeepCopy() GregorUIPrefsForUID {
+	return GregorUIPrefsForUID{
+		Prefs: o.Prefs.DeepCopy(),
+		Uid:   o.Uid.DeepCopy(),
+	}
+}
+
 type PushStateArg struct {
 	State  gregor1.State `codec:"state" json:"state"`
 	Reason PushReason    `codec:"reason" json:"reason"`

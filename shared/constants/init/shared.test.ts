@@ -179,7 +179,7 @@ describe('the session comes from the service', () => {
     current = loggedOut
     fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     // the app reads the gregor UI prefs once it knows the signed-in account
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}))
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}, uid: current.uid}))
     fake.answer('keybase.1.config.getBootstrapStatus', () => ({...current, sessionSeq: seq}))
     fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
     useConfigState.getState().dispatch.setUserSwitching(false)
@@ -207,19 +207,19 @@ describe('the session comes from the service', () => {
   })
 
   test('once the app knows the signed-in account it reads that account\'s gregor prefs', async () => {
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({
-      allowAnimatedEmojis: false,
-      blockButtonsAdders: {},
-      chosenChannelsTeamnames: [],
-      explodingModes: {},
-      pinnedConvs: [],
-      teamAccessRequests: {},
-    }))
     expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(true)
     await send(userA)
     await settle()
     expect(fake.calls.filter(c => c.method === 'keybase.1.gregor.getUIPrefs')).toHaveLength(1)
     expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(false)
+  })
+
+  test('gregor prefs the service read for another account are dropped', async () => {
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false}, uid: userB.uid}))
+    await send(userA)
+    await settle()
+    expect(fake.calls.filter(c => c.method === 'keybase.1.gregor.getUIPrefs')).toHaveLength(1)
+    expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(true)
   })
 
   test('a session sent applies without reading the service', async () => {
@@ -478,7 +478,7 @@ describe('a new connection subscribes before it reads', () => {
   test('a login between the read and the subscription still reaches the app', async () => {
     const fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     // the app reads the gregor UI prefs once it knows the signed-in account
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}))
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}, uid: session.uid}))
     let session = loggedOut
     const subscribes = fake.hold('keybase.1.notifyCtl.setNotifications')
     fake.answer('keybase.1.config.getBootstrapStatus', () => session)
