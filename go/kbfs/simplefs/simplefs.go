@@ -2569,10 +2569,7 @@ func (k *SimpleFS) SimpleFSSyncStatus(ctx context.Context, filter keybase1.ListF
 		return filter == keybase1.ListFilter_NO_FILTER ||
 			!isFiltered(filter, stdpath.Base(p))
 	}
-	var syncingPaths []string
-	// Never nil: the GUI reads a missing list as an older service that
-	// doesn't send one.
-	syncingFilePaths := []string{}
+	var syncingPaths, syncingFilePaths []string
 	for _, p := range status.UnflushedPaths {
 		if keep(p) {
 			syncingPaths = append(syncingPaths, p)

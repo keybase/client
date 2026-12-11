@@ -1878,7 +1878,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 		jManager.ResumeBackgroundWork(ctx, tlfID)
 		err := jManager.Wait(ctx, tlfID)
 		require.NoError(t, err)
-		checkStatus(nil, []string{})
+		checkStatus(nil, nil)
 	}
 
 	t.Log("A new file lists its parent folder, which the file list drops")
@@ -1913,7 +1913,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 	err = fs.Remove("a/new.txt")
 	require.NoError(t, err)
 	syncFS(ctx, t, sfs, "/private/jdoe")
-	checkStatus([]string{"/keybase/private/jdoe/a"}, []string{})
+	checkStatus([]string{"/keybase/private/jdoe/a"}, nil)
 	flush()
 
 	t.Log("An mtime change alone takes the type from the cached node, " +
