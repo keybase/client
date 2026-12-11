@@ -139,13 +139,14 @@ func (r *emailsGregorHandler) handleVerifiedMsg(ctx context.Context, cli gregor1
 	// later item's.
 	r.G().NotifyRouter.HandleEmailAddressVerified(ctx, msg.Email)
 	err := r.G().GregorState.DismissItem(ctx, cli, item.Metadata().MsgID())
-	r.notifyEmailList(m, r.G().ActiveDevice.UID(), "email.verified", msg.Email)
+	r.notifyEmailList(m, "email.verified", msg.Email)
 	return err
 }
 
-// notifyEmailList sends uid's current email list. It drops the list if the
-// active account is no longer uid once the fetch returns.
-func (r *emailsGregorHandler) notifyEmailList(mctx libkb.MetaContext, uid keybase1.UID, category string, email keybase1.EmailAddress) {
+// notifyEmailList sends the active account's current email list. It drops the
+// list if the active account has changed once the fetch returns.
+func (r *emailsGregorHandler) notifyEmailList(mctx libkb.MetaContext, category string, email keybase1.EmailAddress) {
+	uid := r.G().ActiveDevice.UID()
 	emailList, err := emails.GetEmails(mctx)
 	if err != nil {
 		mctx.Error("Could not get current email list during %s: %s", category, err)
@@ -168,7 +169,7 @@ func (r *emailsGregorHandler) handleEmailChangedMsg(ctx context.Context, cli gre
 	}
 	mctx.Debug("%s unmarshaled: %+v", category, msg)
 
-	r.notifyEmailList(mctx, r.G().ActiveDevice.UID(), category, msg.Email)
+	r.notifyEmailList(mctx, category, msg.Email)
 	// Do not dismiss these notifications so other devices can see it and
 	// update their state as well.
 	return nil
