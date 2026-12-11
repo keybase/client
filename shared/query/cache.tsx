@@ -1,7 +1,6 @@
 // One cache for what read rpcs return, keyed by method and params and shared by every screen.
 // Screens use it through useRpcData; this file holds the entries and the rules they all follow:
 // who starts a load, what a change notice costs, and what a lost link or an account change does.
-import {onNewAccountGeneration} from '@/engine/account-generation'
 import {useConfigState} from '@/stores/config'
 import {useDaemonState} from '@/stores/daemon'
 import {ensureError, isCancelled} from '@/util/errors'
@@ -461,15 +460,14 @@ const refreshEntry = (e: Entry) => {
  * answer, so it finishes and one more follows it: a burst of notices costs at most two loads.
  * Entries no screen is loading reload when one next mounts. `key` narrows it to one entry.
  * debounceMs is for notices that keep coming (one per message in a busy team): the first reloads
- * at once, and the rest reload once, debounceMs after the last of them, or maxWaitMs (never less
- * than debounceMs) after the reload before if they never stop. Two notice reloads are never closer
- * than debounceMs.
+ * at once, and the rest reload once, debounceMs after the last of them, or 5 * debounceMs after the
+ * reload before if they never stop. Two notice reloads are never closer than debounceMs.
  */
-export const refreshMethod = (method: string, key?: string, debounceMs = 0, maxWaitMs = 5 * debounceMs) => {
+export const refreshMethod = (method: string, key?: string, debounceMs = 0) => {
   const notice = currentNotice()
   const now = Date.now()
   const keyed = key === undefined ? undefined : entries.get(key)
-  const targets = key === undefined ? (entriesByMethod.get(method) ?? []) : keyed?.method === method ? [keyed] : []
+  const targets = key === undefined ? (entriesByMethod.get(method) ?? []) : keyed ? [keyed] : []
   for (const e of targets) {
     if (e.lastNotice === notice || e.snapshot.forgotten) continue
     e.lastNotice = notice
@@ -483,7 +481,7 @@ export const refreshMethod = (method: string, key?: string, debounceMs = 0, maxW
     clearTimeout(e.noticeTimer)
     e.noticeTimer = setTimeout(
       () => refreshEntry(e),
-      Math.max(0, Math.min(debounceMs, e.noticeLoadAt + Math.max(debounceMs, maxWaitMs) - now))
+      Math.max(0, Math.min(debounceMs, e.noticeLoadAt + 5 * debounceMs - now))
     )
   }
 }
@@ -514,8 +512,9 @@ export const selectFrom = <D,>(e: Entry, select: (data: never) => D, data: unkno
   return output
 }
 
-// The cache belongs to one account. Everything is cancelled and emptied the moment the account's
-// generation changes, so no screen that stays mounted shows the last account's data.
+// The cache belongs to one account. Everything is cancelled and emptied by the store reset that a
+// logout, an account switch and each test's cleanup all run, so no screen that stays mounted shows
+// the last account's data.
 const emptyCache = () => {
   for (const e of entries.values()) {
     clear(e)
@@ -530,8 +529,6 @@ declare global {
 // a hot reload of this file makes a new cache: the old one's subscriptions go with it
 const unsubs = (globalThis.__hmr_rpcDataCacheUnsubs ??= [])
 for (const unsub of unsubs.splice(0)) unsub()
-unsubs.push(onNewAccountGeneration(emptyCache))
-// the store reset that a logout, an account switch and each test's cleanup all run
 registerExternalResetter('rpc-data-cache', emptyCache)
 
 const loadWhere = (needs: (e: Entry) => boolean) => {
