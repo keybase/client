@@ -1848,8 +1848,8 @@ func newSyncStatusTestFS(ctx context.Context, t *testing.T) (
 	return sfs, config, jManager, remoteFS.(*libfs.FS)
 }
 
-// The sync status lists every unflushed path, folders included, in sorted
-// order; its file list keeps only the paths known to be files.
+// The sync status lists every unflushed path, folders included; its file
+// list keeps only the paths known to be files, in sorted order.
 func TestSyncStatusFilePaths(t *testing.T) {
 	ctx := context.Background()
 	sfs, config, jManager, fs := newSyncStatusTestFS(ctx, t)
@@ -1870,7 +1870,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 		t.Helper()
 		status, err := sfs.SimpleFSSyncStatus(ctx, keybase1.ListFilter_NO_FILTER)
 		require.NoError(t, err)
-		require.Equal(t, paths, status.SyncingPaths)
+		require.ElementsMatch(t, paths, status.SyncingPaths)
 		require.Equal(t, filePaths, status.SyncingFilePaths)
 	}
 	flush := func() {
@@ -1878,7 +1878,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 		jManager.ResumeBackgroundWork(ctx, tlfID)
 		err := jManager.Wait(ctx, tlfID)
 		require.NoError(t, err)
-		checkStatus(nil, []string{})
+		checkStatus(nil, nil)
 	}
 
 	t.Log("A new file lists its parent folder, which the file list drops")
@@ -1913,7 +1913,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 	err = fs.Remove("a/new.txt")
 	require.NoError(t, err)
 	syncFS(ctx, t, sfs, "/private/jdoe")
-	checkStatus([]string{"/keybase/private/jdoe/a"}, []string{})
+	checkStatus([]string{"/keybase/private/jdoe/a"}, nil)
 	flush()
 
 	t.Log("An mtime change alone takes the type from the cached node, " +
@@ -1930,7 +1930,7 @@ func TestSyncStatusFilePaths(t *testing.T) {
 		[]string{"/keybase/private/jdoe/a/renamed.txt"})
 	flush()
 
-	t.Log("Paths come back sorted")
+	t.Log("The file list comes back sorted")
 	jManager.PauseBackgroundWork(ctx, tlfID)
 	for _, name := range []string{"z.txt", "m.txt", "b.txt", "y.txt", "c.txt"} {
 		writeRemoteFile(ctx, t, sfs, pathAppend(pathPriv, name), []byte(name))
@@ -2192,47 +2192,6 @@ func TestReadListFreesHandle(t *testing.T) {
 			_, ok := sfs.handles[opid]
 			sfs.lock.RUnlock()
 			require.False(t, ok)
-
-			// The CLI checks and closes the op after reading it.
-			_, err = sfs.SimpleFSCheck(ctx, opid)
-			require.NoError(t, err)
-			require.NoError(t, sfs.SimpleFSClose(ctx, opid))
-			require.Equal(t, errNoSuchHandle, sfs.SimpleFSClose(ctx, opid))
 		})
 	}
-
-	unknown, err := sfs.SimpleFSMakeOpid(ctx)
-	require.NoError(t, err)
-	require.Equal(t, errNoSuchHandle, sfs.SimpleFSClose(ctx, unknown))
-}
-
-// Lists read but never closed are forgotten after a while.
-func TestReadListForgetsUnclosedLists(t *testing.T) {
-	ctx := context.Background()
-	config := libkbfs.MakeTestConfigOrBust(t, "jdoe")
-	clock := clocktest.NewTestClockNow()
-	config.SetClock(clock)
-	sfs := newSimpleFS(env.EmptyAppStateUpdater{}, config)
-	defer closeSimpleFS(ctx, t, sfs)
-
-	readList := func() keybase1.OpID {
-		opid, err := sfs.SimpleFSMakeOpid(ctx)
-		require.NoError(t, err)
-		require.NoError(t, sfs.SimpleFSList(ctx, keybase1.SimpleFSListArg{
-			OpID: opid, Path: keybase1.NewPathWithKbfsPath(`/private/jdoe`),
-		}))
-		require.NoError(t, sfs.SimpleFSWait(ctx, opid))
-		_, err = sfs.SimpleFSReadList(ctx, opid)
-		require.NoError(t, err)
-		return opid
-	}
-	old := readList()
-	clock.Add(2 * readListMemory)
-	recent := readList()
-
-	sfs.lock.RLock()
-	require.Len(t, sfs.readLists, 1)
-	sfs.lock.RUnlock()
-	require.Equal(t, errNoSuchHandle, sfs.SimpleFSClose(ctx, old))
-	require.NoError(t, sfs.SimpleFSClose(ctx, recent))
 }

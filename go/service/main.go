@@ -772,9 +772,6 @@ func (d *Service) StartLoopbackServer(loginMode libkb.LoginAttempt) error {
 	if l, err = d.G().MakeLoopbackServer(); err != nil {
 		return err
 	}
-	// This listens before SetupCriticalSubServices runs, and the login below announces the session
-	d.G().NotifyRouter.SetSessionStatusSource(d.sessionStatus)
-
 	// Make sure we have the same keys in memory in standalone mode as we do in
 	// regular service mode.
 	d.tryLogin(ctx, loginMode)

@@ -601,7 +601,7 @@ export type MessageTypes = {
   },
   'keybase.1.gregor.getUIPrefs': {
     inParam: undefined,
-    outParam: GregorUIPrefs,
+    outParam: GregorUIPrefsForUID,
   },
   'keybase.1.gregor.updateCategory': {
     inParam: {readonly category: string,readonly body: string,readonly dtime: Gregor1.TimeOrOffset},
@@ -2639,7 +2639,8 @@ export type GitRepoResult ={ state: GitRepoResultState.err, err: string } | { st
 export type GitServerMetadata = {readonly ctime: Time,readonly mtime: Time,readonly lastModifyingUsername: string,readonly lastModifyingDeviceID: DeviceID,readonly lastModifyingDeviceName: string,}
 export type GitStatus = {readonly log: string,readonly perfLog: string,}
 export type GitTeamRepoSettings = {readonly channelName?: string | null,readonly chatDisabled: boolean,}
-export type GregorUIPrefs = {readonly pinnedConvs?: ReadonlyArray<string> | null,readonly explodingModes?: {[key: string]: number} | null,readonly unreadableExplodingModes?: ReadonlyArray<string> | null,readonly chosenChannelsTeamnames?: ReadonlyArray<string> | null,readonly blockButtonsAdders?: {[key: string]: string} | null,readonly teamAccessRequests?: {[key: string]: ReadonlyArray<string> | null} | null,readonly allowAnimatedEmojis: boolean,}
+export type GregorUIPrefs = {readonly pinnedConvs?: ReadonlyArray<string> | null,readonly explodingModes?: {[key: string]: number} | null,readonly chosenChannelsTeamnames?: ReadonlyArray<string> | null,readonly blockButtonsAdders?: {[key: string]: string} | null,readonly teamAccessRequests?: {[key: string]: ReadonlyArray<string> | null} | null,readonly allowAnimatedEmojis: boolean,}
+export type GregorUIPrefsForUID = {readonly prefs: GregorUIPrefs,readonly uid: UID,}
 export type HasServerKeysRes = {readonly hasServerKeys: boolean,}
 export type HashMeta = Uint8Array
 export type Hello2Res = {readonly encryptionKey: KID,readonly sigPayload: HelloRes,readonly deviceEkKID: KID,}

@@ -118,36 +118,6 @@ type JournalUpdate = (
   endEstimate?: number
 ) => void
 
-const loadJournalStatusImpl = async (
-  isCurrentGeneration: () => boolean,
-  journalUpdate: JournalUpdate,
-  onError: () => void
-) => {
-  try {
-    const {syncingPaths, syncingFilePaths, totalSyncingBytes, endEstimate} =
-      await T.RPCGen.SimpleFSSimpleFSSyncStatusRpcPromise({
-        filter: T.RPCGen.ListFilter.filterSystemHidden,
-      })
-    if (!isCurrentGeneration()) {
-      return
-    }
-    journalUpdate(
-      (syncingPaths || []).map(T.FS.stringToPath),
-      // A service that predates syncingFilePaths leaves it out; it always sends a list otherwise
-      (syncingFilePaths ?? syncingPaths ?? []).map(T.FS.stringToPath),
-      totalSyncingBytes,
-      endEstimate ?? undefined
-    )
-    useNotifState.getState().dispatch.badgeApp('kbfsUploading', totalSyncingBytes > 0 || !!syncingPaths?.length)
-  } catch {
-    if (!isCurrentGeneration()) {
-      return
-    }
-    useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
-    onError()
-  }
-}
-
 type JournalStatusRequest = {dirty: boolean; generation: number}
 
 const runJournalStatusRequest = async (
@@ -160,7 +130,28 @@ const runJournalStatusRequest = async (
   try {
     while (request.dirty && isCurrentGeneration()) {
       request.dirty = false
-      await loadJournalStatusImpl(isCurrentGeneration, journalUpdate, onError)
+      try {
+        const {syncingPaths, syncingFilePaths, totalSyncingBytes, endEstimate} =
+          await T.RPCGen.SimpleFSSimpleFSSyncStatusRpcPromise({
+            filter: T.RPCGen.ListFilter.filterSystemHidden,
+          })
+        if (!isCurrentGeneration()) {
+          return
+        }
+        journalUpdate(
+          (syncingPaths || []).map(T.FS.stringToPath),
+          (syncingFilePaths ?? []).map(T.FS.stringToPath),
+          totalSyncingBytes,
+          endEstimate ?? undefined
+        )
+        useNotifState.getState().dispatch.badgeApp('kbfsUploading', totalSyncingBytes > 0 || !!syncingPaths?.length)
+      } catch {
+        if (!isCurrentGeneration()) {
+          return
+        }
+        useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
+        onError()
+      }
     }
   } finally {
     onDone()

@@ -686,8 +686,8 @@ const isUIPrefsForAnotherAccount = (
   action.type === "keybase.1.gregorUI.pushUIPrefs" &&
   (!currentUID || action.payload.params.uid !== currentUID);
 
-// Counts the prefs pushes applied, so a read that one overtook is not applied over it: the service
-// sends a push only when the prefs change, so it would not send the newer ones again.
+// Counts the prefs pushes applied. The login read can be overtaken by a newer push, so its answer
+// is dropped when a push was applied while it was in flight.
 let uiPrefsPushesApplied = 0;
 
 const onCurrentUIDChanged = (uid: string) => {
@@ -697,15 +697,13 @@ const onCurrentUIDChanged = (uid: string) => {
   const f = async () => {
     try {
       const pushesBefore = uiPrefsPushesApplied;
-      const prefs = await T.RPCGen.gregorGetUIPrefsRpcPromise();
-      if (
-        useCurrentUserState.getState().uid !== uid ||
-        uiPrefsPushesApplied !== pushesBefore
-      ) {
+      const params = await T.RPCGen.gregorGetUIPrefsRpcPromise();
+      if (uiPrefsPushesApplied !== pushesBefore) {
         return;
       }
+      // the answer carries the account the service read, so the push filter drops another's
       _onEngineIncoming({
-        payload: { params: { prefs, uid } },
+        payload: { params },
         type: "keybase.1.gregorUI.pushUIPrefs",
       });
     } catch (error) {
@@ -748,9 +746,6 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
       break;
     }
     case "keybase.1.NotifyEmailAddress.emailAddressVerified":
-      useSettingsEmailState
-        .getState()
-        .dispatch.notifyEmailVerified(action.payload.params.emailAddress);
       clearSignupEmail();
       break;
     case "keybase.1.NotifyPhoneNumber.phoneNumbersChanged": {

@@ -67,8 +67,8 @@ protocol NotifyTeam {
   // Sent when any information on the top-level teams tab changes
   void teamMetadataUpdate() oneway;
 
-  // What a teamChanged is about. roleMap and memberShowcase are about the
-  // current user rather than one team, and come with an empty teamID.
+  // What a teamChanged is about. roleMap, memberShowcase and memberCount are
+  // not about one team, and come with an empty teamID.
   record TeamChangedKinds {
     // members or their roles changed on the team's sigchain
     boolean membership;
@@ -82,7 +82,7 @@ protocol NotifyTeam {
     boolean settings;
     // this device created, deleted, renamed or re-described a chat channel
     boolean channels;
-    // the cached member count that the team list shows changed
+    // a cached member count that the team list shows changed
     boolean memberCount;
     // the current user left or was removed from the team
     boolean exited;

@@ -42,13 +42,12 @@ func (o PushReason) String() string {
 }
 
 type GregorUIPrefs struct {
-	PinnedConvs              []string            `codec:"pinnedConvs" json:"pinnedConvs"`
-	ExplodingModes           map[string]int      `codec:"explodingModes" json:"explodingModes"`
-	UnreadableExplodingModes []string            `codec:"unreadableExplodingModes" json:"unreadableExplodingModes"`
-	ChosenChannelsTeamnames  []string            `codec:"chosenChannelsTeamnames" json:"chosenChannelsTeamnames"`
-	BlockButtonsAdders       map[string]string   `codec:"blockButtonsAdders" json:"blockButtonsAdders"`
-	TeamAccessRequests       map[string][]string `codec:"teamAccessRequests" json:"teamAccessRequests"`
-	AllowAnimatedEmojis      bool                `codec:"allowAnimatedEmojis" json:"allowAnimatedEmojis"`
+	PinnedConvs             []string            `codec:"pinnedConvs" json:"pinnedConvs"`
+	ExplodingModes          map[string]int      `codec:"explodingModes" json:"explodingModes"`
+	ChosenChannelsTeamnames []string            `codec:"chosenChannelsTeamnames" json:"chosenChannelsTeamnames"`
+	BlockButtonsAdders      map[string]string   `codec:"blockButtonsAdders" json:"blockButtonsAdders"`
+	TeamAccessRequests      map[string][]string `codec:"teamAccessRequests" json:"teamAccessRequests"`
+	AllowAnimatedEmojis     bool                `codec:"allowAnimatedEmojis" json:"allowAnimatedEmojis"`
 }
 
 func (o GregorUIPrefs) DeepCopy() GregorUIPrefs {
@@ -76,17 +75,6 @@ func (o GregorUIPrefs) DeepCopy() GregorUIPrefs {
 			}
 			return ret
 		})(o.ExplodingModes),
-		UnreadableExplodingModes: (func(x []string) []string {
-			if x == nil {
-				return nil
-			}
-			ret := make([]string, len(x))
-			for i, v := range x {
-				vCopy := v
-				ret[i] = vCopy
-			}
-			return ret
-		})(o.UnreadableExplodingModes),
 		ChosenChannelsTeamnames: (func(x []string) []string {
 			if x == nil {
 				return nil
@@ -133,6 +121,18 @@ func (o GregorUIPrefs) DeepCopy() GregorUIPrefs {
 			return ret
 		})(o.TeamAccessRequests),
 		AllowAnimatedEmojis: o.AllowAnimatedEmojis,
+	}
+}
+
+type GregorUIPrefsForUID struct {
+	Prefs GregorUIPrefs `codec:"prefs" json:"prefs"`
+	Uid   UID           `codec:"uid" json:"uid"`
+}
+
+func (o GregorUIPrefsForUID) DeepCopy() GregorUIPrefsForUID {
+	return GregorUIPrefsForUID{
+		Prefs: o.Prefs.DeepCopy(),
+		Uid:   o.Uid.DeepCopy(),
 	}
 }
 

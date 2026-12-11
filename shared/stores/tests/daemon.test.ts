@@ -274,6 +274,25 @@ describe('the session the service sends and the session read from it', () => {
     expect(username()).toBe('')
   })
 
+  // The service leaves the HTTP server out of what it sends
+  test('a session sent keeps the HTTP server a read got', async () => {
+    const httpSrvInfo = {address: '127.0.0.1:1234', token: 'tok'}
+    await reply({...status('testuser', 0), httpSrvInfo})
+    await send(status('testuser2', 1))
+
+    expect(username()).toBe('testuser2')
+    expect(useDaemonState.getState().bootstrapStatus?.httpSrvInfo).toEqual(httpSrvInfo)
+  })
+
+  test('a session sent that differs only in its seq changes nothing', async () => {
+    await reply(status('testuser', 0))
+    const held = useDaemonState.getState().bootstrapStatus
+
+    await send(status('testuser', 1))
+
+    expect(useDaemonState.getState().bootstrapStatus).toBe(held)
+  })
+
   test('a store reset keeps the session: it is the service’s, not the account’s', async () => {
     await reply(status('testuser', 0))
 

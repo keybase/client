@@ -140,17 +140,6 @@ test('the upload footer counts the files the service reports, not the folders', 
   screen.getByText('Encrypting and updating 2 items...')
 })
 
-test('a service that sends no file list counts every syncing path', async () => {
-  journal = {
-    endEstimate: Date.now() + 5000,
-    syncingPaths: ['/keybase/private/testuser/dir', '/keybase/private/testuser/dir/a.pdf'],
-    totalSyncingBytes: 585,
-  }
-  await renderUploadFooter()
-
-  screen.getByText('Encrypting and updating 2 items...')
-})
-
 test('an empty file list counts no files even while folders sync', async () => {
   journal = {
     endEstimate: Date.now() + 5000,
