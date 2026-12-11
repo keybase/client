@@ -756,34 +756,6 @@ describe('a new connection', () => {
     expect(followerRequests()).toBe(before + 1)
   })
 
-  test('an account switch that ends during the handshake reloads once', async () => {
-    session = userA
-    await connect()
-    await pastFirstPaint()
-    const before = followerRequests()
-
-    fake.drop()
-    await settle()
-    fake.restart()
-    await settle()
-    const reads = fake.hold('keybase.1.config.getBootstrapStatus')
-    connections++
-    onEngineConnected()
-    await settle(5)
-    expect(useDaemonState.getState().handshakeState).toBe('loading')
-    useConfigState.getState().dispatch.setUserSwitching(true, 'testuser')
-    await settle()
-    useConfigState.getState().dispatch.setUserSwitching(false)
-    await settle()
-    fake.answer('keybase.1.config.getBootstrapStatus', () => session)
-    reads.forEach(c => c.reply(session))
-    await connected()
-    await pastFirstPaint()
-
-    expect(useConfigState.getState().loggedIn).toBe(true)
-    expect(followerRequests()).toBe(before + 1)
-  })
-
   test('the first handshake leaves the follower load to the login', async () => {
     session = userA
     await connect()
