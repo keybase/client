@@ -153,10 +153,6 @@ export const useSettingsContactsState = Z.createZustand<State>('settings-contact
           }
           return
         }
-        if (useCurrentUserState.getState().username !== username) {
-          return
-        }
-
         set(s => {
           s.importEnabled = enabled
         })

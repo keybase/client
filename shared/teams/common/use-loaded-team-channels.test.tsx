@@ -9,6 +9,7 @@ import {useCurrentUserState} from '@/stores/current-user'
 import {resetAllStores} from '@/util/zustand'
 import {installFakeEngine, type FakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
+import {teamNoticeDebounceMs} from '@/query'
 import {invalidateTeamChannels, useLoadedTeamChannels} from './use-loaded-team-channels'
 
 const teamID = 'tid1' as T.Teams.TeamID
@@ -145,7 +146,7 @@ test('a burst of changes to a team costs a load at its start and one after it', 
   expect(channelsCalls()).toBe(calls + 1)
 
   await act(async () => {
-    jest.advanceTimersByTime(1000)
+    jest.advanceTimersByTime(teamNoticeDebounceMs)
     await flush()
   })
   expect(channelsCalls()).toBe(calls + 2)
