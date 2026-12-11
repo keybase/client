@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/keybase/client/go/kbfs/data"
-	"github.com/keybase/client/go/kbfs/tlf"
 	"github.com/keybase/client/go/kbfs/tlfhandle"
 	"github.com/keybase/client/go/logger"
 	"github.com/keybase/client/go/protocol/keybase1"
@@ -165,12 +164,6 @@ type subscriptionManager struct {
 	// set by Shutdown; a later subscribe would count a subscriber that
 	// nothing ever removes from watches
 	shutDown bool
-
-	// One overall sync status pass at a time, off the publisher's path;
-	// a publish during a pass reruns it once.
-	overallSyncStatusLock    sync.Mutex
-	overallSyncStatusRunning bool
-	overallSyncStatusAgain   bool
 }
 
 func (sm *subscriptionManager) notifyOnlineStatus() {
@@ -667,12 +660,6 @@ func (sm *subscriptionManager) notifyRefLocked(
 	if !ok {
 		return
 	}
-	if len(topics) == 0 {
-		topics = []keybase1.PathSubscriptionTopic{
-			keybase1.PathSubscriptionTopic_STAT,
-			keybase1.PathSubscriptionTopic_CHILDREN,
-		}
-	}
 	ps.pendingLock.Lock()
 	for _, topic := range topics {
 		ps.pendingTopics[topic] = true
@@ -709,78 +696,21 @@ func (sm *subscriptionManager) nodeChangeLocked(
 	}
 }
 
-// publishOverallSyncStatus reloads paths whose prefetch status may have
-// moved, since it isn't tracked per path. Every path reloads its own stat
-// (the GUI checks any path's prefetch status for offline use, and a TLF
-// that just stopped syncing reads as not syncing here). Only TLFs that
-// sync (fully or partly) also reload their children: sync prefetching is
-// what drives this topic. It runs in a goroutine, one pass at a time: the
-// prefetcher publishes while holding its own lock, and the sync states are
-// read under the config's lock, which a sync setting change holds across
-// disk work.
-func (sm *subscriptionManager) publishOverallSyncStatus() {
-	sm.overallSyncStatusLock.Lock()
-	defer sm.overallSyncStatusLock.Unlock()
-	if sm.overallSyncStatusRunning {
-		sm.overallSyncStatusAgain = true
-		return
-	}
-	sm.overallSyncStatusRunning = true
-	go func() {
-		for {
-			sm.publishOverallSyncStatusOnce()
-			sm.overallSyncStatusLock.Lock()
-			if !sm.overallSyncStatusAgain {
-				sm.overallSyncStatusRunning = false
-				sm.overallSyncStatusLock.Unlock()
-				return
-			}
-			sm.overallSyncStatusAgain = false
-			sm.overallSyncStatusLock.Unlock()
-		}
-	}()
-}
-
-func (sm *subscriptionManager) publishOverallSyncStatusOnce() {
-	sm.lock.RLock()
-	tlfs := make(map[tlf.ID]bool)
-	for ref := range sm.pathSubscriptions {
-		tlfs[ref.folderBranch.Tlf] = true
-	}
-	sm.lock.RUnlock()
-	synced := make(map[tlf.ID]bool, len(tlfs))
-	for tlfID := range tlfs {
-		synced[tlfID] = sm.config.GetTlfSyncState(tlfID).Mode !=
-			keybase1.FolderSyncMode_DISABLED
-	}
-
-	sm.lock.RLock()
-	defer sm.lock.RUnlock()
-	for ref := range sm.pathSubscriptions {
-		topics := []keybase1.PathSubscriptionTopic{
-			keybase1.PathSubscriptionTopic_STAT,
-		}
-		// a TLF first subscribed after its sync state was read above
-		// reloads its children too, to be safe
-		if isSynced, read := synced[ref.folderBranch.Tlf]; isSynced || !read {
-			topics = append(topics, keybase1.PathSubscriptionTopic_CHILDREN)
-		}
-		sm.notifyRefLocked(ref, topics...)
-	}
-	if nps, ok := sm.nonPathSubscriptions[keybase1.SubscriptionTopic_OVERALL_SYNC_STATUS]; ok {
-		nps.debouncedNotify.notify()
-	}
-}
-
 // PublishChange notifies this client's subscriptions to topic.
 func (sm *subscriptionManager) PublishChange(topic keybase1.SubscriptionTopic) {
-	if topic == keybase1.SubscriptionTopic_OVERALL_SYNC_STATUS {
-		sm.publishOverallSyncStatus()
-		return
-	}
-
 	sm.lock.RLock()
 	defer sm.lock.RUnlock()
+
+	// Prefetch status isn't tracked per path, so a sync status change
+	// reloads every path.
+	if topic == keybase1.SubscriptionTopic_OVERALL_SYNC_STATUS {
+		for ref := range sm.pathSubscriptions {
+			sm.notifyRefLocked(ref,
+				keybase1.PathSubscriptionTopic_STAT,
+				keybase1.PathSubscriptionTopic_CHILDREN)
+		}
+	}
+
 	if nps, ok := sm.nonPathSubscriptions[topic]; ok {
 		nps.debouncedNotify.notify()
 	}
