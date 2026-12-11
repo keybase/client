@@ -226,36 +226,40 @@ func patchParticipants(uids, joined, removed []gregor1.UID) (res []gregor1.UID, 
 // membership push and notifies the new list. A conversation with no cached list is
 // left alone: whoever shows it loads the list then. The patched entry drops its hash
 // so the next remote load always replaces it. Names come from the local cache, and
-// from the server only for members with no cached name. The list is notified only if
-// it is still the stored one: a load that replaced it while names were looked up
-// notified its own.
+// from the server only for members with no cached name. The whole change runs under
+// the conversation lock, so no load can replace the list before it is notified.
 func (s *CachingParticipantSource) ApplyMembershipChange(ctx context.Context, uid gregor1.UID,
 	convID chat1.ConversationID, joined, removed []gregor1.UID,
 ) {
 	defer s.Trace(ctx, nil, "ApplyMembershipChange")()
-	uids, ok := s.patchStoredParticipants(ctx, uid, convID, joined, removed)
-	if !ok {
-		return
-	}
-	participants, err := s.participantsPreferOffline(ctx, uids)
-	if err != nil {
-		s.Debug(ctx, "ApplyMembershipChange: failed to map uids: %s", err)
-		return
-	}
+	// GetNonblock holds this lock across a server call, so the wait is bounded by ctx
 	lock, err := s.locktab.AcquireOnNameWithContext(ctx, s.G(), convID.String())
 	if err != nil {
 		s.Debug(ctx, "ApplyMembershipChange: gave up waiting for the conversation: %s", err)
 		return
 	}
 	defer lock.Release(ctx)
-	var local partDiskStorage
-	found, err := s.encryptedDB.GetOrDropUnusable(ctx, s.dbKey(uid, convID), &local)
-	if err != nil || !found || !slices.EqualFunc(local.Uids, uids, gregor1.UID.Eq) {
-		s.Debug(ctx, "ApplyMembershipChange: the stored list changed while naming members")
-		return
-	}
+
 	if !s.G().Env.GetUID().Equal(keybase1.UID(uid.String())) {
 		s.Debug(ctx, "ApplyMembershipChange: the push was for a user no longer logged in")
+		return
+	}
+	var local partDiskStorage
+	found, err := s.encryptedDB.GetOrDropUnusable(ctx, s.dbKey(uid, convID), &local)
+	if err != nil || !found {
+		return
+	}
+	uids, changed := patchParticipants(local.Uids, joined, removed)
+	if !changed {
+		return
+	}
+	if err := s.encryptedDB.Put(ctx, s.dbKey(uid, convID), partDiskStorage{Uids: uids}); err != nil {
+		s.Debug(ctx, "ApplyMembershipChange: failed to store participants: %s", err)
+		return
+	}
+	participants, err := s.participantsPreferOffline(ctx, uids)
+	if err != nil {
+		s.Debug(ctx, "ApplyMembershipChange: failed to map uids: %s", err)
 		return
 	}
 	s.notify(participantNotify{
@@ -264,39 +268,6 @@ func (s *CachingParticipantSource) ApplyMembershipChange(ctx context.Context, ui
 			convID.ConvIDStr(): utils.PresentConversationParticipantsLocal(ctx, participants),
 		},
 	})
-}
-
-// patchStoredParticipants applies a membership change to the cached list, if there is
-// one and uid is still the logged-in user, and returns the patched list.
-func (s *CachingParticipantSource) patchStoredParticipants(ctx context.Context, uid gregor1.UID,
-	convID chat1.ConversationID, joined, removed []gregor1.UID,
-) (uids []gregor1.UID, ok bool) {
-	// GetNonblock holds this lock across a server call, so the wait is bounded by ctx
-	lock, err := s.locktab.AcquireOnNameWithContext(ctx, s.G(), convID.String())
-	if err != nil {
-		s.Debug(ctx, "ApplyMembershipChange: gave up waiting for the conversation: %s", err)
-		return nil, false
-	}
-	defer lock.Release(ctx)
-
-	if !s.G().Env.GetUID().Equal(keybase1.UID(uid.String())) {
-		s.Debug(ctx, "ApplyMembershipChange: the push was for a user no longer logged in")
-		return nil, false
-	}
-	var local partDiskStorage
-	found, err := s.encryptedDB.GetOrDropUnusable(ctx, s.dbKey(uid, convID), &local)
-	if err != nil || !found {
-		return nil, false
-	}
-	uids, changed := patchParticipants(local.Uids, joined, removed)
-	if !changed {
-		return nil, false
-	}
-	if err := s.encryptedDB.Put(ctx, s.dbKey(uid, convID), partDiskStorage{Uids: uids}); err != nil {
-		s.Debug(ctx, "ApplyMembershipChange: failed to store participants: %s", err)
-		return nil, false
-	}
-	return uids, true
 }
 
 func toKeybaseUIDs(uids []gregor1.UID) []keybase1.UID {
