@@ -461,15 +461,14 @@ const refreshEntry = (e: Entry) => {
  * answer, so it finishes and one more follows it: a burst of notices costs at most two loads.
  * Entries no screen is loading reload when one next mounts. `key` narrows it to one entry.
  * debounceMs is for notices that keep coming (one per message in a busy team): the first reloads
- * at once, and the rest reload once, debounceMs after the last of them, or maxWaitMs (never less
- * than debounceMs) after the reload before if they never stop. Two notice reloads are never closer
- * than debounceMs.
+ * at once, and the rest reload once, debounceMs after the last of them, or 5 * debounceMs after the
+ * reload before if they never stop. Two notice reloads are never closer than debounceMs.
  */
-export const refreshMethod = (method: string, key?: string, debounceMs = 0, maxWaitMs = 5 * debounceMs) => {
+export const refreshMethod = (method: string, key?: string, debounceMs = 0) => {
   const notice = currentNotice()
   const now = Date.now()
   const keyed = key === undefined ? undefined : entries.get(key)
-  const targets = key === undefined ? (entriesByMethod.get(method) ?? []) : keyed?.method === method ? [keyed] : []
+  const targets = key === undefined ? (entriesByMethod.get(method) ?? []) : keyed ? [keyed] : []
   for (const e of targets) {
     if (e.lastNotice === notice || e.snapshot.forgotten) continue
     e.lastNotice = notice
@@ -483,7 +482,7 @@ export const refreshMethod = (method: string, key?: string, debounceMs = 0, maxW
     clearTimeout(e.noticeTimer)
     e.noticeTimer = setTimeout(
       () => refreshEntry(e),
-      Math.max(0, Math.min(debounceMs, e.noticeLoadAt + Math.max(debounceMs, maxWaitMs) - now))
+      Math.max(0, Math.min(debounceMs, e.noticeLoadAt + 5 * debounceMs - now))
     )
   }
 }
