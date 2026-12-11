@@ -269,6 +269,30 @@ describe('after the paper key', () => {
     expect(nav.visibleScreen()?.params).toEqual({error: 'too short'})
   })
 
+  // A back press while Go checks the paper key declines whichever prompt comes next, once.
+  test('a back press after the paper key declines the pgp warning, and only that prompt', async () => {
+    const {first} = await pastPaperKey()
+    cancelRecoverPassword()
+    const pgp = askPgp(first)
+
+    expect(pgp.result).toHaveBeenCalledWith(false)
+    expect(loggedOutStack()).not.toContain('recoverPasswordPgpWarning')
+
+    const password = askNewPassword(first)
+    expect(password.error).not.toHaveBeenCalled()
+    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordSetPassword'])
+  })
+
+  test('a back press after the paper key declines a paper key retry, which restarts recovery', async () => {
+    const {attempts, first} = await pastPaperKey()
+    cancelRecoverPassword()
+    const retry = askPaperKey(first)
+    await flush()
+
+    expect(retry.error).toHaveBeenCalledWith(inputCanceled)
+    expect(attempts.length).toBe(2)
+  })
+
   test('a pgp prompt that reaches the flow after its run ended shows nothing', async () => {
     const {first} = await pastPaperKey()
     first.reject(new RPCError('Canceling RPC', T.RPCGen.StatusCode.sccanceled))
@@ -329,20 +353,20 @@ describe('completion', () => {
     expect(loggedOutStack()).toEqual(['login', openScreen])
   })
 
-  // Its prompts are only in the logged-out screens, and Go would refuse it anyway.
-  test('a start while logged in shows the error as a modal and runs nothing', async () => {
+  // Go refuses a logged-in run; the app stays up, so its error shows as a modal over it.
+  test('a start while logged in takes no hold, and Go refusing it shows a modal', async () => {
     useConfigState.getState().dispatch.setLoggedIn(true)
     nav = installNavigation({rootState: makeRootState()})
     const attempts = mockRecoverAttempts()
-    startRecoverPassword({abortProvisioning: true, username: 'testuser'})
+    startRecoverPassword({username: 'testuser'})
     await flush()
 
-    expect(attempts).toEqual([])
     expect(useConfigState.getState().recoverPasswordHold).toBe(0)
+    attempts[0]!.reject(new RPCError('Already logged in as a different user', T.RPCGen.StatusCode.scalreadyloggedin))
+    await flush()
+
     expect(rootRouteNames()).toEqual(['loggedIn', 'recoverPasswordErrorModal'])
-    expect(nav.visibleScreen()?.params).toEqual({
-      error: 'You are already logged in as a different user; try logout first',
-    })
+    expect(nav.visibleScreen()?.params).toEqual({error: expect.stringContaining('Already logged in')})
   })
 
   test('handlers stop responding once the run is over', async () => {

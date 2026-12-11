@@ -19,9 +19,6 @@ type UntrackEngine struct {
 	signingKeyPub         libkb.GenericKey
 	untrackStatementBytes []byte
 	untrackStatement      *libkb.ProofMetadataRes
-	// set once a local follow is removed or the unfollow link is sent to the server
-	// whether the link may be stored, locally or on the server
-	stored bool
 	libkb.Contextified
 }
 
@@ -73,8 +70,10 @@ func (e *UntrackEngine) Run(m libkb.MetaContext) (err error) {
 	// errors. The unfollow itself is announced only once it is known to have
 	// happened (the self load that finds a link signed by this device does not
 	// announce it).
+	// whether the link may be stored, locally or on the server
+	stored := false
 	defer func() {
-		if !e.stored {
+		if !stored {
 			return
 		}
 		e.G().UserChanged(m.Ctx(), e.arg.Me.GetUID())
@@ -109,12 +108,12 @@ func (e *UntrackEngine) Run(m libkb.MetaContext) (err error) {
 		if err != nil {
 			return
 		}
-		e.stored = true
+		stored = true
 		didUntrack = true
 	}
 
 	if remoteLink != nil && !remoteLink.IsRevoked() {
-		e.stored = true
+		stored = true
 		err = e.storeRemoteUntrack(m, them)
 		if err != nil {
 			return

@@ -15,8 +15,8 @@ type Props = {
   teamID: T.Teams.TeamID
 }
 
-// Removing from a channel changes its participants, and nothing recomputes them on its
-// own - see refreshConversationParticipants.
+// Removing from a channel changes its participants, so it refreshes them - see
+// refreshConversationParticipants.
 export const removeMembersFromChannel = async (
   conversationIDKey: T.Chat.ConversationIDKey,
   usernames: ReadonlyArray<string>

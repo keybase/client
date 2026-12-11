@@ -56,7 +56,7 @@ func newRecorderHandle() *codec.MsgpackHandle {
 }
 
 // Decode decodes the message's single argument, e.g. into a
-// keybase1.LoggedInArg.
+// keybase1.SessionChangedArg.
 func (r RecordedNotify) Decode(v any) error {
 	return codec.NewDecoderBytes(r.arg, newRecorderHandle()).Decode(v)
 }
@@ -128,12 +128,12 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 			frame = append(frame[:1], frame[2:]...)
 		}
 	}
-	if len(frame) < 3 {
-		return 0, errors.New("NotifyRecorder: not a call or a notification")
+	var method string
+	if len(frame) >= 3 {
+		method, _ = frame[1].(string)
 	}
-	method, ok := frame[1].(string)
-	if !ok || method == "" {
-		return c.Conn.Write(b)
+	if method == "" {
+		return 0, errors.New("NotifyRecorder: not a call or a notification")
 	}
 	args, _ := frame[2].([]any)
 	var arg []byte

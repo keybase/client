@@ -83,9 +83,9 @@ const DeviceRevoke = (ownProps: DeviceRevokeProps) => {
     enabled: byID,
     waitingKey: C.waitingKeyDevices,
   })
-  // The cached list may predate the device (one added elsewhere sends no notice), and so may a
-  // load already on the wire: this screen's own load, which drops that one, is the only one whose
-  // answer says the device is not there.
+  // The cached list may predate the device (one added elsewhere is known only once its userChanged
+  // arrives, which can be after this opens), and so may a load already on the wire: this screen's
+  // own load, which drops that one, is the only one whose answer says the device is not there.
   const [atOpen] = React.useState({error: loadError, loadCount})
   React.useEffect(() => {
     if (byID) {
