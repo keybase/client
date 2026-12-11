@@ -278,22 +278,18 @@ const onLoggedInChanged = (loggedIn: ConfigState["loggedIn"]) => {
 };
 
 // A new connection may have missed notifications. A login reloads what they keep current, so a
-// handshake that leaves the same user logged in, with no account switch in between, reloads it here.
+// handshake that leaves the same user logged in reloads it here.
 let uidAtHandshakeStart = "";
-let switchedDuringHandshake = false;
 const onHandshakeStateChanged = (
   state: DaemonState["handshakeState"],
 ) => {
-  const { loggedIn, userSwitching } = useConfigState.getState();
+  const { loggedIn } = useConfigState.getState();
   const { uid } = useCurrentUserState.getState();
   if (state === "loading") {
     uidAtHandshakeStart = loggedIn ? uid : "";
-    switchedDuringHandshake = userSwitching;
   } else if (
     state === "done" &&
     loggedIn &&
-    !userSwitching &&
-    !switchedDuringHandshake &&
     uid &&
     uid === uidAtHandshakeStart
   ) {
@@ -391,9 +387,7 @@ const onBootstrapStatusChanged = (
 const onUserSwitchingChanged = (
   userSwitching: ConfigState["userSwitching"],
 ) => {
-  if (userSwitching) {
-    switchedDuringHandshake = true;
-  } else {
+  if (!userSwitching) {
     onBootstrapStatusChanged(useDaemonState.getState().bootstrapStatus);
   }
 };
