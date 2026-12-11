@@ -1,7 +1,6 @@
 // One cache for what read rpcs return, keyed by method and params and shared by every screen.
 // Screens use it through useRpcData; this file holds the entries and the rules they all follow:
 // who starts a load, what a change notice costs, and what a lost link or an account change does.
-import {onNewAccountGeneration} from '@/engine/account-generation'
 import {useConfigState} from '@/stores/config'
 import {useDaemonState} from '@/stores/daemon'
 import {ensureError, isCancelled} from '@/util/errors'
@@ -513,8 +512,9 @@ export const selectFrom = <D,>(e: Entry, select: (data: never) => D, data: unkno
   return output
 }
 
-// The cache belongs to one account. Everything is cancelled and emptied the moment the account's
-// generation changes, so no screen that stays mounted shows the last account's data.
+// The cache belongs to one account. Everything is cancelled and emptied by the store reset that a
+// logout, an account switch and each test's cleanup all run, so no screen that stays mounted shows
+// the last account's data.
 const emptyCache = () => {
   for (const e of entries.values()) {
     clear(e)
@@ -529,8 +529,6 @@ declare global {
 // a hot reload of this file makes a new cache: the old one's subscriptions go with it
 const unsubs = (globalThis.__hmr_rpcDataCacheUnsubs ??= [])
 for (const unsub of unsubs.splice(0)) unsub()
-unsubs.push(onNewAccountGeneration(emptyCache))
-// the store reset that a logout, an account switch and each test's cleanup all run
 registerExternalResetter('rpc-data-cache', emptyCache)
 
 const loadWhere = (needs: (e: Entry) => boolean) => {
