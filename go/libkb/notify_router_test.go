@@ -537,7 +537,11 @@ func TestTeamChangedSkipsEmptyKinds(t *testing.T) {
 	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{}, 0)
 	n.HandleTeamChangedByID(ctx, teamID, 4, false, keybase1.TeamChangeSet{Renamed: true}, 0, 0, keybase1.TeamChangedSource_SERVER)
 
-	// each send waits for delivery, and the recorder records before the send returns
+	// teamChanged is queued without waiting, in order: any sent for the empty
+	// change sets would arrive before the renamed one
+	require.Eventually(t, func() bool {
+		return len(app.Messages()) >= 1
+	}, 10*time.Second, 10*time.Millisecond)
 	var got []keybase1.TeamChangedKinds
 	for _, m := range app.Messages() {
 		require.Equal(t, "keybase.1.NotifyTeam.teamChanged", m.Method)
