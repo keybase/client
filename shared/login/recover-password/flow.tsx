@@ -47,7 +47,6 @@ export const submitRecoverPasswordReset = (action: T.RPCGen.ResetPromptResponse)
   callNamed(owner, slots.submitResetPassword, action)
 
 let lastRun = 0
-const loggedInError = 'You are already logged in as a different user; try logout first'
 
 export const startRecoverPassword = ({
   abortProvisioning,
@@ -55,12 +54,10 @@ export const startRecoverPassword = ({
   replaceRoute,
   username,
 }: StartRecoverPasswordParams) => {
-  // Its prompts are only in the logged-out screens, and Go refuses a logged-in run anyway. A held
-  // run's login (a session read after its paper key) is not a logged-in start.
-  if (loggedInPastRecovery(useConfigState.getState())) {
-    navigateAppend({name: 'recoverPasswordErrorModal', params: {error: loggedInError}})
-    return
-  }
+  // Its prompts are only in the logged-out screens, so a run holds them. Logged in, Go refuses the
+  // run, and its error shows over the app. A held run's login (a session read after its paper key)
+  // is not a logged-in start.
+  const hold = !loggedInPastRecovery(useConfigState.getState())
   clearOwner(owner)
   const run = ++lastRun
   const f = async () => {
@@ -68,7 +65,9 @@ export const startRecoverPassword = ({
       cancelProvision()
     }
     const configDispatch = useConfigState.getState().dispatch
-    configDispatch.holdForRecoverPassword(run, true)
+    if (hold) {
+      configDispatch.holdForRecoverPassword(run, true)
+    }
     let active = true
     let hadError = false
     // Go asks these only once the paper key has logged it in. The prompt callbacks set it, which
