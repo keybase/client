@@ -69,6 +69,7 @@ const switchAccount = async () => {
   act(() => {
     useConfigState.setState({loggedIn: false, userSwitching: true})
     startNewAccountGeneration()
+    resetAllStores()
     fake.engine.cancelOutstandingSessions()
     useCurrentUserState.setState({username: 'testuser2'})
   })
