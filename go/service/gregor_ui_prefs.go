@@ -10,7 +10,6 @@ import (
 
 	"github.com/keybase/client/go/chat/utils"
 	"github.com/keybase/client/go/libkb"
-	"github.com/keybase/client/go/logger"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/keybase/client/go/protocol/keybase1"
@@ -34,15 +33,14 @@ func pinnedConvsFromState(s gregor1.State) []chat1.ConvIDStr {
 	return nil
 }
 
-func buildGregorUIPrefs(ctx context.Context, log logger.Logger, s gregor1.State) keybase1.GregorUIPrefs {
+func buildGregorUIPrefs(s gregor1.State) keybase1.GregorUIPrefs {
 	res := keybase1.GregorUIPrefs{
-		PinnedConvs:              []string{},
-		ExplodingModes:           map[string]int{},
-		UnreadableExplodingModes: []string{},
-		ChosenChannelsTeamnames:  []string{},
-		BlockButtonsAdders:       map[string]string{},
-		TeamAccessRequests:       map[string][]string{},
-		AllowAnimatedEmojis:      true,
+		PinnedConvs:             []string{},
+		ExplodingModes:          map[string]int{},
+		ChosenChannelsTeamnames: []string{},
+		BlockButtonsAdders:      map[string]string{},
+		TeamAccessRequests:      map[string][]string{},
+		AllowAnimatedEmojis:     true,
 	}
 	for _, id := range pinnedConvsFromState(s) {
 		res.PinnedConvs = append(res.PinnedConvs, id.String())
@@ -69,9 +67,6 @@ func buildGregorUIPrefs(ctx context.Context, log logger.Logger, s gregor1.State)
 			convID := strings.TrimPrefix(category, explodingModeGregorPrefix)
 			if secs, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil {
 				res.ExplodingModes[convID] = secs
-			} else {
-				log.CWarningf(ctx, "buildGregorUIPrefs: unreadable exploding mode %q for %s", body, convID)
-				res.UnreadableExplodingModes = append(res.UnreadableExplodingModes, convID)
 			}
 		case strings.HasPrefix(category, blockButtonsGregorPrefix):
 			var b struct {
@@ -130,7 +125,7 @@ func (h *gregorUIPrefsHandler) PushState(gregor1.State, keybase1.PushReason) {}
 
 func (h *gregorUIPrefsHandler) pushStateRead(s gregor1.State, read gregorStateRead) {
 	ctx := context.Background()
-	prefs := buildGregorUIPrefs(ctx, h.G().Log, s)
+	prefs := buildGregorUIPrefs(s)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if read.seq <= h.lastSeq || read.sessionEnded() {

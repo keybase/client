@@ -1987,7 +1987,7 @@ func (g *gregorRPCHandler) GetUIPrefs(ctx context.Context) (res keybase1.GregorU
 	if err != nil {
 		return res, err
 	}
-	return buildGregorUIPrefs(ctx, g.G().Log, s), nil
+	return buildGregorUIPrefs(s), nil
 }
 
 func (g *gregorRPCHandler) InjectItem(ctx context.Context, arg keybase1.InjectItemArg) (res gregor1.MsgID, err error) {

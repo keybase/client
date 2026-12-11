@@ -16,8 +16,6 @@ protocol gregorUI {
     array<string> pinnedConvs;
     // ConvIDStr -> seconds
     map<string, int> explodingModes;
-    // ConvIDStrs whose exploding mode item could not be read; the GUI keeps its current mode
-    array<string> unreadableExplodingModes;
     array<string> chosenChannelsTeamnames;
     // team ID -> username of whoever added us
     map<string, string> blockButtonsAdders;

@@ -8,7 +8,6 @@ import (
 
 	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/libkb"
-	"github.com/keybase/client/go/logger"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/keybase/client/go/protocol/keybase1"
@@ -29,12 +28,11 @@ func gregorItem(category, body string) gregor1.Item {
 }
 
 func TestBuildGregorUIPrefs(t *testing.T) {
-	log := logger.NewTestLogger(t)
-	empty := buildGregorUIPrefs(context.TODO(), log, gregor1.State{})
+	empty := buildGregorUIPrefs(gregor1.State{})
 	require.True(t, empty.AllowAnimatedEmojis)
 	require.Empty(t, empty.PinnedConvs)
 
-	prefs := buildGregorUIPrefs(context.TODO(), log, gregorStateOf(
+	prefs := buildGregorUIPrefs(gregorStateOf(
 		gregorItem("chatPinnedConvs", `["c1",7,"","c2","c1"]`),
 		gregorItem("chatPinnedConvsOther", `["nope"]`),
 		gregorItem("exploding:c1", "300"),
@@ -52,13 +50,12 @@ func TestBuildGregorUIPrefs(t *testing.T) {
 		gregorItem("unrelated", "x"),
 	))
 	require.Equal(t, keybase1.GregorUIPrefs{
-		PinnedConvs:              []string{"c1", "c2"},
-		ExplodingModes:           map[string]int{"c1": 300, "c3": 60},
-		UnreadableExplodingModes: []string{"c2"},
-		ChosenChannelsTeamnames:  []string{"team1", "team2"},
-		BlockButtonsAdders:       map[string]string{"t1": "testuser"},
-		TeamAccessRequests:       map[string][]string{"t1": {"testuser", "testuser-mac"}},
-		AllowAnimatedEmojis:      false,
+		PinnedConvs:             []string{"c1", "c2"},
+		ExplodingModes:          map[string]int{"c1": 300, "c3": 60},
+		ChosenChannelsTeamnames: []string{"team1", "team2"},
+		BlockButtonsAdders:      map[string]string{"t1": "testuser"},
+		TeamAccessRequests:      map[string][]string{"t1": {"testuser", "testuser-mac"}},
+		AllowAnimatedEmojis:     false,
 	}, prefs)
 }
 
