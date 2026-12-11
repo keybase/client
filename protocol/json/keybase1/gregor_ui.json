@@ -45,13 +45,6 @@
             "type": "array",
             "items": "string"
           },
-          "name": "unreadableExplodingModes"
-        },
-        {
-          "type": {
-            "type": "array",
-            "items": "string"
-          },
           "name": "chosenChannelsTeamnames"
         },
         {

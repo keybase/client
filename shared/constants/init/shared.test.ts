@@ -179,7 +179,7 @@ describe('the session comes from the service', () => {
     current = loggedOut
     fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     // the app reads the gregor UI prefs once it knows the signed-in account
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}, unreadableExplodingModes: []}))
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}))
     fake.answer('keybase.1.config.getBootstrapStatus', () => ({...current, sessionSeq: seq}))
     fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
     useConfigState.getState().dispatch.setUserSwitching(false)
@@ -214,7 +214,6 @@ describe('the session comes from the service', () => {
       explodingModes: {},
       pinnedConvs: [],
       teamAccessRequests: {},
-      unreadableExplodingModes: [],
     }))
     expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(true)
     await send(userA)
@@ -479,7 +478,7 @@ describe('a new connection subscribes before it reads', () => {
   test('a login between the read and the subscription still reaches the app', async () => {
     const fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     // the app reads the gregor UI prefs once it knows the signed-in account
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}, unreadableExplodingModes: []}))
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}))
     let session = loggedOut
     const subscribes = fake.hold('keybase.1.notifyCtl.setNotifications')
     fake.answer('keybase.1.config.getBootstrapStatus', () => session)

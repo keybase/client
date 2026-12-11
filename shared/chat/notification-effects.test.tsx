@@ -37,7 +37,6 @@ import {
   useConversationThreadStore,
   type ConversationThreadActions,
 } from './conversation/thread-context'
-import {getExplodingModeFromConfig} from './conversation/thread-load'
 import {ConversationThreadLoadStatusProvider} from './conversation/thread-load-status-context'
 import {ConversationInputProvider, useConversationInput} from './conversation/input-area/input-state'
 import {useBotCommandsUpdateState} from './conversation/input-area/suggestors/commands'
@@ -1232,21 +1231,6 @@ describe('gregor prefs pushes', () => {
       ...(uid === undefined ? {} : {uid}),
     })
   const modeOfA = () => mounted.get('A')?.store.getState().explodingMode
-
-  test("a mode the service couldn't read leaves the open thread's mode alone", async () => {
-    await mountScreens([convA])
-    await notify(explodingModeIn(convA, 300))
-    expect(modeOfA()).toBe(300)
-
-    await notify(prefsPush({unreadableExplodingModes: [convA]}))
-    expect(modeOfA()).toBe(300)
-    // a new thread starts with the mode off, as it did before the service parsed the prefs
-    expect(getExplodingModeFromConfig(convA)).toBe(0)
-
-    // dismissed: the mode is off
-    await notify(prefsPush({}))
-    expect(modeOfA()).toBe(0)
-  })
 
   test("another account's prefs are dropped, and so are prefs while no account is known", async () => {
     await mountScreens([convA])
