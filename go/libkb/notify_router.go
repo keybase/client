@@ -495,7 +495,7 @@ func (n *NotifyRouter) AddConnection(xp rpc.Transporter, ch chan error) Connecti
 
 	if ch != nil {
 		go func() {
-			<-ch
+			<-ch //nolint:errcheck // the close reason is not needed
 			n.removeConnectionState(id)
 			n.cm.removeConnection(id)
 		}()
