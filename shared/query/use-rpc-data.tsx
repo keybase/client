@@ -168,7 +168,7 @@ export const reviveLoad = (name: string, key: unknown, debounceMs?: number) => {
 
 /**
  * a useLoadData's data is out of date, but loading it now would load the wrong thing (its screens
- * still pass the old params): their next load-if-stale (a refreshKey change, a focus) reloads it
+ * still pass the old params): its next mount or focus reloads it
  */
 export const markLoadStale = (name: string, key: unknown) => markKeyStale(stableKey(name, key))
 
