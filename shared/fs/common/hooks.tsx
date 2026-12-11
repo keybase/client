@@ -69,16 +69,12 @@ const useSafeIsFocused = () => {
 
 type FsSubscription = {
   count: number
-  // the handshake generation of the connection it was made on
-  generation: number
   subscribed: boolean
   subscriptionID: string
   unsubscribeTimer?: ReturnType<typeof setTimeout>
 }
 
 type FsSubscriptionManager = {
-  // the newest handshake generation a subscription was wanted on
-  generation?: number
   subscriptions: Map<string, FsSubscription>
 }
 
@@ -777,21 +773,6 @@ const releaseFsSubscription = (
   scheduleFsSubscriptionUnsubscribeIfUnused(manager, subscriptionKey, subscription)
 }
 
-// A subscribe that never settles (the engine reset under it) would keep its entry forever, under a
-// key no later connection uses. If it does settle, its handler finds the entry gone and
-// unsubscribes. Older entries that did subscribe are let go by their own unsubscribe timers.
-const dropOlderUnsubscribedFsSubscriptions = (manager: FsSubscriptionManager, generation: number) => {
-  if (manager.generation === generation) {
-    return
-  }
-  manager.generation = generation
-  for (const [key, subscription] of manager.subscriptions) {
-    if (subscription.generation < generation && !subscription.subscribed) {
-      manager.subscriptions.delete(key)
-    }
-  }
-}
-
 const useFsSubscriptionEffect = ({
   enabled = true,
   errorPath,
@@ -829,7 +810,6 @@ const useFsSubscriptionEffect = ({
 
     const manager = subscriptionManager
     if (manager) {
-      dropOlderUnsubscribedFsSubscriptions(manager, handshakeGeneration)
       const existingSubscription = manager.subscriptions.get(subscriptionKey)
       if (existingSubscription) {
         cancelScheduledSubscriptionUnsubscribe(existingSubscription)
@@ -845,7 +825,7 @@ const useFsSubscriptionEffect = ({
     }
 
     const subscriptionID = makeUUID()
-    const subscription = {count: 1, generation: handshakeGeneration, subscribed: false, subscriptionID}
+    const subscription = {count: 1, subscribed: false, subscriptionID}
     manager?.subscriptions.set(subscriptionKey, subscription)
     const removeSubscription = () => {
       if (manager?.subscriptions.get(subscriptionKey) === subscription) {
@@ -896,7 +876,7 @@ const useFsSubscriptionEffect = ({
       }
       releaseFsSubscription(manager, subscriptionKey, currentSubscription)
     }
-  }, [connected, enabled, errorPath, handshakeGeneration, subscriptionKey, subscriptionManager, username])
+  }, [connected, enabled, errorPath, subscriptionKey, subscriptionManager, username])
 }
 
 const useFsPathSubscriptionEffect = (
