@@ -4,7 +4,7 @@ import logger from '@/logger'
 import * as Teams from '@/constants/teams'
 import * as React from 'react'
 import {useTeamsListMap, useTeamsRoleMap} from '../use-teams-list'
-import {forgetLoad, refreshLoad, reviveLoad, teamNoticeDebounceMs, useLoadData} from '@/query'
+import {refreshLoad, teamNoticeDebounceMs, useLoadData, useTeamLoadNotices} from '@/query'
 
 type LoadedTeam = {
   loaded: boolean
@@ -140,22 +140,7 @@ const useLoadedTeamRaw = (
   }
   useEngineActionListener('keybase.1.NotifyTeam.teamMetadataUpdate', onTeamChange, enabled)
   useEngineActionListener('keybase.1.NotifyTeam.teamRoleMapChanged', onTeamChange, enabled)
-  // the one notice that names this team, so it also brings back a team left and rejoined
-  useEngineActionListener('keybase.1.NotifyTeam.teamChangedByID', action => {
-    if (enabled && action.payload.params.teamID === validTeamID) {
-      reviveLoad(loadedTeamLoad, teamIDToLoad, teamNoticeDebounceMs)
-    }
-  }, enabled)
-  useEngineActionListener('keybase.1.NotifyTeam.teamDeleted', action => {
-    if (enabled && action.payload.params.teamID === validTeamID) {
-      forgetLoad(loadedTeamLoad, teamIDToLoad)
-    }
-  }, enabled)
-  useEngineActionListener('keybase.1.NotifyTeam.teamExit', action => {
-    if (enabled && action.payload.params.teamID === validTeamID) {
-      forgetLoad(loadedTeamLoad, teamIDToLoad)
-    }
-  }, enabled)
+  useTeamLoadNotices(loadedTeamLoad, teamIDToLoad, enabled && !!validTeamID)
 
   const teamDetails = data.teamDetails
   return React.useMemo(
