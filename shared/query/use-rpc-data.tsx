@@ -91,13 +91,6 @@ const useEntry = <RAW, DATA>(entry: Entry, load: Entry['load'], options: Options
   }
 }
 
-const rpcLoad =
-  <F extends AnyRpc>(rpc: F, params: ParamsOf<F>, waitingKey?: WaitingKeys): Entry['load'] =>
-  async signal => {
-    const call = rpc as unknown as (p: unknown, w?: WaitingKeys, s?: AbortSignal) => Promise<unknown>
-    return call(params, waitingKey, signal)
-  }
-
 const rpcEntry = <F extends AnyRpc>(rpc: F, params: ParamsOf<F>) => getEntry(stableKey(rpc.method, params), rpc.method)
 
 /**
@@ -120,7 +113,9 @@ export const useRpcData = <F extends AnyRpc, DATA = DataOf<F>>(
   params: ParamsOf<F>,
   options: Options<DataOf<F>, DATA> & {waitingKey?: WaitingKeys} = {}
 ) => {
-  const load = rpcLoad(rpc, params, options.waitingKey)
+  const {waitingKey} = options
+  const call = rpc as unknown as (p: unknown, w?: WaitingKeys, s?: AbortSignal) => Promise<unknown>
+  const load: Entry['load'] = async signal => call(params, waitingKey, signal)
   return useEntry(rpcEntry(rpc, params), load, options)
 }
 

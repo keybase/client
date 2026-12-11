@@ -7,8 +7,8 @@ import {useConversationParticipants} from '../data-hooks'
 import {refreshConversationParticipants} from '@/chat/inbox/refresh-participants'
 import {getChatRpc, type ChatThreadRpc} from '../chat-rpc'
 
-// Letting a reset user back in puts them back in the conversation, and nothing
-// recomputes its participants on its own - see refreshConversationParticipants.
+// Letting a reset user back in puts them back in the conversation, so it refreshes
+// its participants - see refreshConversationParticipants.
 // rpc: a thread screen's own (useThreadRpc)
 export const addTeamMemberAfterReset = async (
   conversationIDKey: T.Chat.ConversationIDKey,

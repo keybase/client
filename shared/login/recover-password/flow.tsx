@@ -47,7 +47,6 @@ export const submitRecoverPasswordReset = (action: T.RPCGen.ResetPromptResponse)
   callNamed(owner, slots.submitResetPassword, action)
 
 let lastRun = 0
-const loggedInError = 'You are already logged in as a different user; try logout first'
 
 export const startRecoverPassword = ({
   abortProvisioning,
@@ -55,12 +54,10 @@ export const startRecoverPassword = ({
   replaceRoute,
   username,
 }: StartRecoverPasswordParams) => {
-  // Its prompts are only in the logged-out screens, and Go refuses a logged-in run anyway. A held
-  // run's login (a session read after its paper key) is not a logged-in start.
-  if (loggedInPastRecovery(useConfigState.getState())) {
-    navigateAppend({name: 'recoverPasswordErrorModal', params: {error: loggedInError}})
-    return
-  }
+  // Its prompts are only in the logged-out screens, so a run holds them. Logged in, Go refuses the
+  // run, and its error shows over the app. A held run's login (a session read after its paper key)
+  // is not a logged-in start.
+  const hold = !loggedInPastRecovery(useConfigState.getState())
   clearOwner(owner)
   const run = ++lastRun
   const f = async () => {
@@ -68,7 +65,9 @@ export const startRecoverPassword = ({
       cancelProvision()
     }
     const configDispatch = useConfigState.getState().dispatch
-    configDispatch.holdForRecoverPassword(run, true)
+    if (hold) {
+      configDispatch.holdForRecoverPassword(run, true)
+    }
     let active = true
     let hadError = false
     // Go asks these only once the paper key has logged it in. The prompt callbacks set it, which
@@ -98,13 +97,20 @@ export const startRecoverPassword = ({
       handles.set(slot, scoped)
     }
     // An answered screen stays up until Go's next prompt replaces it, and a back press meanwhile
-    // finds no prompt to cancel. It declines that next prompt instead, which ends the run.
+    // finds no prompt to cancel. It declines that next prompt instead: each prompt handler calls
+    // declinedEarly once its cancel is set, which answers with that cancel and skips the screen.
     let declineNextPrompt = false
     const cancelNextPrompt = () =>
       setHandle(slots.cancel, () => {
         clearSlots(slots.cancel)
         declineNextPrompt = true
       })
+    const declinedEarly = () => {
+      if (!declineNextPrompt) return false
+      declineNextPrompt = false
+      cancelRecoverPassword()
+      return true
+    }
     try {
       await T.RPCGen.loginRecoverPassphraseRpcListener({
         customResponseIncomingCallMap: {
@@ -158,6 +164,7 @@ export const startRecoverPassword = ({
                 cancelNextPrompt()
               })
             )
+            if (declinedEarly()) return
             navigateAppend({name: 'recoverPasswordPgpWarning', params: {}}, true)
           },
           'keybase.1.loginUi.promptResetAccount': (params, response) => {
@@ -205,6 +212,7 @@ export const startRecoverPassword = ({
                   cancelNextPrompt()
                 })
               )
+              if (declinedEarly()) return
               navigateAppend(
                 {
                   name: 'recoverPasswordPaperKey',
@@ -214,11 +222,6 @@ export const startRecoverPassword = ({
               )
             } else {
               askedAfterPaperKey = true
-              if (declineNextPrompt) {
-                declineNextPrompt = false
-                response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
-                return
-              }
               const clear = () => clearSlots(slots.cancel, slots.submitPassword)
               setHandle(
                 slots.cancel,
@@ -235,6 +238,7 @@ export const startRecoverPassword = ({
                   cancelNextPrompt()
                 })
               )
+              if (declinedEarly()) return
               navigateAppend(
                 {name: 'recoverPasswordSetPassword', params: {error: params.pinentry.retryLabel || undefined}},
                 true
