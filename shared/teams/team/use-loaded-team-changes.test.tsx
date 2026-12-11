@@ -180,16 +180,13 @@ test('the teams list reloads for list changes in any team, not for channel chang
   await pushTeamChanged(fake, teamB, {channels: true, keyRotated: true})
   expect(callsOf(teamListUnverified).length).toBe(lists)
 
-  await pushTeamChanged(fake, teamB, {memberCount: true})
+  await pushTeamChanged(fake, '', {memberCount: true})
   expect(callsOf(teamListUnverified).length).toBe(lists + 1)
 })
 
-test('the role map reloads only for a version newer than the one it has', async () => {
+test('a role map notice reloads the role map', async () => {
   await mountTwoTeams()
   const loads = callsOf(getTeamRoleMap).length
-
-  await pushTeamChanged(fake, '', {roleMap: true}, 1)
-  expect(callsOf(getTeamRoleMap).length).toBe(loads)
 
   roleMapVersion = 2
   await pushTeamChanged(fake, '', {roleMap: true}, 2)

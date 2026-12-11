@@ -2,7 +2,7 @@ import * as T from '@/constants/types'
 import type * as EngineGen from '@/constants/rpc'
 import {subscribeToEngineAction} from '@/engine/action-listener'
 import {useCurrentUserState} from '@/stores/current-user'
-import {peekData, refreshMethod, stableKey} from './cache'
+import {refreshMethod} from './cache'
 
 type Rpc = {readonly method: string}
 type Stale = {
@@ -15,14 +15,14 @@ type Stale = {
 
 const devices: Stale = {rpc: T.RPCGen.deviceDeviceHistoryListRpcPromise}
 
-const teamChangedKinds = (action: EngineGen.Actions) =>
+const teamChangedParams = (action: EngineGen.Actions) =>
   action.type === 'keybase.1.NotifyTeam.teamChanged' ? action.payload.params : undefined
 
 // the teams list shows each team's name, your role, its member count, settings
 // and your showcase of it. roleMap is in as well as roles: the service has no
 // per-team roles to send when it had no role map to compare a new one against.
 const changesTeamsList = (action: EngineGen.Actions) => {
-  const kinds = teamChangedKinds(action)?.kinds
+  const kinds = teamChangedParams(action)?.kinds
   return (
     !!kinds &&
     (kinds.membership ||
@@ -35,14 +35,6 @@ const changesTeamsList = (action: EngineGen.Actions) => {
       kinds.deleted ||
       kinds.memberShowcase)
   )
-}
-
-// one per role map version, and an older or equal version is already loaded
-const newerRoleMap = (action: EngineGen.Actions) => {
-  const params = teamChangedKinds(action)
-  const rpc = T.RPCGen.teamsGetTeamRoleMapRpcPromise
-  const loaded = peekData(stableKey(rpc.method, undefined)) as T.RPCGen.TeamRoleMapAndVersion | undefined
-  return !!params?.kinds.roleMap && params.roleMapVersion > (loaded?.version ?? -1)
 }
 
 const isOurUser = (action: EngineGen.Actions) =>
@@ -60,7 +52,11 @@ const staleOn: Partial<Record<EngineGen.ActionType, ReadonlyArray<Stale>>> = {
     // carries a row per team, a new role map sends one per team whose role changed, and a local
     // change is echoed back by the server.
     {debounceMs: 2_000, rpc: T.RPCGen.teamsTeamListUnverifiedRpcPromise, when: changesTeamsList},
-    {rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise, when: newerRoleMap},
+    {
+      debounceMs: 2_000,
+      rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise,
+      when: a => !!teamChangedParams(a)?.kinds.roleMap,
+    },
   ],
   'keybase.1.NotifyUsers.userChanged': [{rpc: T.RPCGen.userProofSuggestionsRpcPromise, when: isOurUser}],
 }
