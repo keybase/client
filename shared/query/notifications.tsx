@@ -1,8 +1,9 @@
 import * as T from '@/constants/types'
 import type * as EngineGen from '@/constants/rpc'
-import {subscribeToEngineAction} from '@/engine/action-listener'
+import {subscribeToEngineAction, useEngineActionListener} from '@/engine/action-listener'
 import {useCurrentUserState} from '@/stores/current-user'
 import {refreshMethod} from './cache'
+import {forgetLoad, reviveLoad} from './use-rpc-data'
 
 type Rpc = {readonly method: string}
 type Stale = {
@@ -16,6 +17,29 @@ type Stale = {
 /** team notices come one per message in a busy team */
 export const teamNoticeDebounceMs = 2_000
 const teamNotice = {debounceMs: teamNoticeDebounceMs}
+
+/**
+ * Keep a useLoadData keyed by a team ID in step with that team's notices: a change reloads it (and
+ * brings back a team left and rejoined), and a deleted or left team drops it.
+ */
+export const useTeamLoadNotices = (name: string, teamID: T.Teams.TeamID, enabled: boolean) => {
+  useEngineActionListener(
+    'keybase.1.NotifyTeam.teamChangedByID',
+    action => {
+      if (action.payload.params.teamID === teamID) {
+        reviveLoad(name, teamID, teamNoticeDebounceMs)
+      }
+    },
+    enabled
+  )
+  const onGone = (action: {payload: {params: {teamID: T.Teams.TeamID}}}) => {
+    if (action.payload.params.teamID === teamID) {
+      forgetLoad(name, teamID)
+    }
+  }
+  useEngineActionListener('keybase.1.NotifyTeam.teamDeleted', onGone, enabled)
+  useEngineActionListener('keybase.1.NotifyTeam.teamExit', onGone, enabled)
+}
 const teamsList: Stale = {rpc: T.RPCGen.teamsTeamListUnverifiedRpcPromise, ...teamNotice}
 const teamsRoleMap: Stale = {rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise, ...teamNotice}
 const devices: Stale = {rpc: T.RPCGen.deviceDeviceHistoryListRpcPromise}
