@@ -53,8 +53,8 @@ export const metaReceivedError = (
   conversationIDKey: T.Chat.ConversationIDKey,
   error: T.RPCChat.InboxUIItemError
 ) => {
-  // only an answer to our own request is remembered: a failure from the inbox load was never asked
-  // for, and a later request should still go
+  // only an answer to our own request is remembered: a failure while our request is pending is taken
+  // as its answer, and any other leaves a later request free to go
   if (pendingUnboxRows.delete(conversationIDKey)) {
     failedUnboxRows.set(conversationIDKey, unboxGeneration())
   }
@@ -411,18 +411,6 @@ const conversationMetaIncomplete = (id: T.Chat.ConversationIDKey) => {
   return !meta.teamname && !s.participants.get(id)?.name.length
 }
 
-// Raced against a timeout so an engine reset (which orphans in-flight promises) can't wedge a
-// caller; the timer goes when the race settles.
-const fetchConversationDataWithin = async (id: T.Chat.ConversationIDKey, ms: number) => {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const fetched = fetchConversationData(id)
-    await Promise.race([fetched, new Promise<void>(resolve => (timer = setTimeout(resolve, ms)))])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 const fetchConversationData = async (id: T.Chat.ConversationIDKey) => {
   const res = await T.RPCChat.localGetInboxAndUnboxUILocalRpcPromise({
     identifyBehavior: T.RPCGen.TLFIdentifyBehavior.chatGui,
@@ -446,10 +434,17 @@ export const loadConversationMeta = async (id: T.Chat.ConversationIDKey) => {
     return meta?.conversationIDKey === id && meta.trustedState === 'trusted' ? meta : undefined
   }
   if (trusted()) return trusted()
+  // raced against a timeout so an engine reset (which orphans in-flight promises) can't wedge the caller
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    await fetchConversationDataWithin(id, 10000)
+    await Promise.race([
+      fetchConversationData(id),
+      new Promise<void>(resolve => (timer = setTimeout(resolve, 10000))),
+    ])
   } catch (error) {
     logger.info(`loadConversationMeta: load failed for ${id}`, error)
+  } finally {
+    clearTimeout(timer)
   }
   return trusted()
 }
