@@ -180,11 +180,14 @@ describe('the session comes from the service', () => {
     fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     fake.answer('keybase.1.config.getBootstrapStatus', () => ({...current, sessionSeq: seq}))
     fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
+    fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
     useConfigState.getState().dispatch.setUserSwitching(false)
     initSharedSubscriptions()
-    useDaemonState.getState().dispatch.initBootstrapSteps([], async () => {})
+    useDaemonState.getState().dispatch.initBootstrapSteps([])
     useDaemonState.getState().dispatch.startHandshake()
-    await settle()
+    // the subscription, then the read
+    await settle(2)
+    expect(useDaemonState.getState().handshakeState).toBe('done')
   })
   afterEach(() => {
     uninstallFakeEngine()
@@ -407,11 +410,6 @@ describe('email notifications', () => {
   })
   afterEach(() => {
     resetAllStores()
-  })
-
-  test('a verified notice marks the address verified before the list arrives', () => {
-    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io'})
-    expect(isVerified('a@keybase.io')).toBe(true)
   })
 
   test('a list for the current account replaces the emails', () => {

@@ -625,7 +625,7 @@ func (b *CachingBotCommandManager) commandUpdate(ctx context.Context, job *comma
 			return err
 		}
 		for uv, settings := range rawSettings {
-			if !CommandsBlocked(settings, job.convID) {
+			if settings.Cmds && settings.ConvIDAllowed(job.convID.String()) {
 				continue
 			}
 			username, err := b.G().GetUPAKLoader().LookupUsername(ctx, uv.Uid)

@@ -288,6 +288,10 @@ func (n *NoopNotifyListener) TeamTreeMembershipsDone(keybase1.TeamTreeMembership
 
 type NotifyListenerID string
 
+// notifyCallTimeout bounds notifications that wait for the client's reply,
+// so a client that never answers cannot stall its connection's send queue.
+const notifyCallTimeout = 10 * time.Second
+
 // connJob is one unit of work on a connection's serial send queue.
 // If the sender is stopped before run executes, drop is called instead
 // (so WaitGroup waiters are not left hanging).
@@ -496,15 +500,13 @@ func (n *NotifyRouter) runListeners(f func(listener NotifyListener)) {
 // AddConnection should be called every time there's a new RPC connection
 // established for this server.  The caller should pass in the Transporter
 // and also the channel that will get messages when the channel closes.
+// With a nil ch the connection is never removed from the router or the
+// ConnectionManager.
 func (n *NotifyRouter) AddConnection(xp rpc.Transporter, ch chan error) ConnectionID {
 	if n == nil {
 		return 0
 	}
-	var cmCh chan error
-	if ch != nil {
-		cmCh = make(chan error, 1)
-	}
-	id := n.cm.AddConnection(xp, cmCh)
+	id := n.cm.AddConnection(xp, nil)
 
 	n.Lock()
 	if !n.shuttingDown {
@@ -515,9 +517,9 @@ func (n *NotifyRouter) AddConnection(xp rpc.Transporter, ch chan error) Connecti
 
 	if ch != nil {
 		go func() {
-			err := <-ch
+			<-ch //nolint:errcheck // the close reason is not needed
 			n.removeConnectionState(id)
-			cmCh <- err
+			n.cm.removeConnection(id)
 		}()
 	}
 	return id
@@ -584,16 +586,14 @@ func (n *NotifyRouter) SendSessionChanged(ctx context.Context) {
 	}
 	ctx = CopyTagsToBackground(ctx)
 	go func() {
-		var targets []ConnectionID
 		xps := make(map[ConnectionID]rpc.Transporter)
 		n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 			if n.getNotificationChannels(id).Session {
-				targets = append(targets, id)
 				xps[id] = xp
 			}
 			return true
 		})
-		if len(targets) == 0 {
+		if len(xps) == 0 {
 			return
 		}
 		var read int
@@ -640,10 +640,9 @@ func (n *NotifyRouter) SendSessionChanged(ctx context.Context) {
 		n.sessionSeq++
 		status.SessionSeq = n.sessionSeq
 		n.G().Log.CDebugf(ctx, "| NotifyRouter: sessionChanged seq %d loggedIn %t to %d connections",
-			status.SessionSeq, status.LoggedIn, len(targets))
+			status.SessionSeq, status.LoggedIn, len(xps))
 		// Queued under sessionMu, so each connection gets them in seq order
-		for _, id := range targets {
-			xp := xps[id]
+		for id, xp := range xps {
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifySessionClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
@@ -722,6 +721,8 @@ func (n *NotifyRouter) SendLogin(ctx context.Context, u string, signedUp bool) {
 		if n.getNotificationChannels(id).Session {
 			// In the background do...
 			n.enqueue(id, func() {
+				ctx, cancel := context.WithTimeout(ctx, notifyCallTimeout)
+				defer cancel()
 				// A send of a `LoggedIn` RPC
 				_ = (keybase1.NotifySessionClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
@@ -755,10 +756,12 @@ func (n *NotifyRouter) HandleClientOutOfDate(upgradeTo, upgradeURI, upgradeMsg s
 		if n.getNotificationChannels(id).Session {
 			// In the background do...
 			n.enqueue(id, func() {
+				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
+				defer cancel()
 				// A send of a `ClientOutOfDate` RPC
 				_ = (keybase1.NotifySessionClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).ClientOutOfDate(context.Background(), keybase1.ClientOutOfDateArg{
+				}).ClientOutOfDate(ctx, keybase1.ClientOutOfDateArg{
 					UpgradeTo:  upgradeTo,
 					UpgradeURI: upgradeURI,
 					UpgradeMsg: upgradeMsg,
@@ -1933,7 +1936,7 @@ func (n *NotifyRouter) HandleChatWelcomeMessageLoaded(ctx context.Context, uid k
 			n.enqueue(id, func() {
 				_ = (chat1.NotifyChatClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).ChatWelcomeMessageLoaded(ctx, chat1.ChatWelcomeMessageLoadedArg{
+				}).ChatWelcomeMessageLoaded(context.WithoutCancel(ctx), chat1.ChatWelcomeMessageLoadedArg{
 					Uid:     uid,
 					TeamID:  teamID,
 					Message: message,
@@ -1959,7 +1962,7 @@ func (n *NotifyRouter) HandleChatParticipantsInfo(ctx context.Context, uid keyba
 			n.enqueue(id, func() {
 				_ = (chat1.NotifyChatClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).ChatParticipantsInfo(ctx, chat1.ChatParticipantsInfoArg{
+				}).ChatParticipantsInfo(context.WithoutCancel(ctx), chat1.ChatParticipantsInfoArg{
 					Uid:          uid,
 					Participants: participants,
 				})
@@ -2108,9 +2111,11 @@ func (n *NotifyRouter) HandleServiceShutdown() {
 		if n.getNotificationChannels(id).Service {
 			// In the background do...
 			n.enqueueWG(&wg, id, func() {
+				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
+				defer cancel()
 				_ = (keybase1.NotifyServiceClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).Shutdown(context.Background(), int(n.G().ExitCode))
+				}).Shutdown(ctx, int(n.G().ExitCode))
 			})
 		}
 		return true
@@ -2589,9 +2594,11 @@ func (n *NotifyRouter) HandleNewTeambotEK(ctx context.Context, teamID keybase1.T
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Ephemeral {
 			n.enqueueWG(&wg, id, func() {
+				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
+				defer cancel()
 				_ = (keybase1.NotifyEphemeralClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).NewTeambotEk(context.Background(), arg)
+				}).NewTeambotEk(ctx, arg)
 			})
 		}
 		return true
@@ -2623,9 +2630,11 @@ func (n *NotifyRouter) HandleTeambotEKNeeded(ctx context.Context, teamID keybase
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Ephemeral {
 			n.enqueueWG(&wg, id, func() {
+				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
+				defer cancel()
 				_ = (keybase1.NotifyEphemeralClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeambotEkNeeded(context.Background(), arg)
+				}).TeambotEkNeeded(ctx, arg)
 			})
 		}
 		return true
@@ -2690,9 +2699,11 @@ func (n *NotifyRouter) HandleTeambotKeyNeeded(ctx context.Context, teamID keybas
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Teambot {
 			n.enqueueWG(&wg, id, func() {
+				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
+				defer cancel()
 				_ = (keybase1.NotifyTeambotClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeambotKeyNeeded(context.Background(), arg)
+				}).TeambotKeyNeeded(ctx, arg)
 			})
 		}
 		return true
@@ -2882,7 +2893,7 @@ func (n *NotifyRouter) HandleRuntimeStatsUpdate(ctx context.Context, stats *keyb
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifyRuntimeStatsClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).RuntimeStatsUpdate(ctx, stats)
+				}).RuntimeStatsUpdate(context.WithoutCancel(ctx), stats)
 			})
 		}
 		return true
@@ -2901,7 +2912,7 @@ func (n *NotifyRouter) HandleHTTPSrvInfoUpdate(ctx context.Context, info keybase
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifyServiceClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).HTTPSrvInfoUpdate(ctx, info)
+				}).HTTPSrvInfoUpdate(context.WithoutCancel(ctx), info)
 			})
 		}
 		return true
@@ -2920,7 +2931,7 @@ func (n *NotifyRouter) HandleHandleKeybaseLink(ctx context.Context, link string,
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifyServiceClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).HandleKeybaseLink(ctx, keybase1.HandleKeybaseLinkArg{
+				}).HandleKeybaseLink(context.WithoutCancel(ctx), keybase1.HandleKeybaseLinkArg{
 					Link:     link,
 					Deferred: deferred,
 				})
@@ -2942,7 +2953,7 @@ func (n *NotifyRouter) HandleIdentifyUpdate(ctx context.Context, okUsernames []s
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifyUsersClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).IdentifyUpdate(ctx, keybase1.IdentifyUpdateArg{
+				}).IdentifyUpdate(context.WithoutCancel(ctx), keybase1.IdentifyUpdateArg{
 					OkUsernames:     okUsernames,
 					BrokenUsernames: brokenUsernames,
 				})
@@ -2964,7 +2975,7 @@ func (n *NotifyRouter) HandleFeaturedBots(ctx context.Context, bots []keybase1.F
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifyFeaturedBotsClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).FeaturedBotsUpdate(ctx, keybase1.FeaturedBotsUpdateArg{
+				}).FeaturedBotsUpdate(context.WithoutCancel(ctx), keybase1.FeaturedBotsUpdateArg{
 					Bots:   bots,
 					Limit:  limit,
 					Offset: offset,

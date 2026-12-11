@@ -924,12 +924,7 @@ func notifyTeamChannelsChanged(ctx context.Context, g *globals.Context,
 		g.GetLog().CDebugf(ctx, "notifyTeamChannelsChanged: bad team ID %s: %v", tlfID, err)
 		return
 	}
-	uid := g.ActiveDevice.UID()
 	go func() {
-		// the account signed in when the change was made, not whoever is now
-		if !g.ActiveDevice.UID().Equal(uid) {
-			return
-		}
 		g.NotifyRouter.HandleTeamChanged(context.WithoutCancel(ctx), teamID,
 			keybase1.TeamChangedKinds{Channels: true}, 0)
 	}()
