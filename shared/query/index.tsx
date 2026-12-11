@@ -1,4 +1,4 @@
-export {teamNoticeDebounceMs} from './notifications'
+export {teamNoticeDebounceMs, useTeamLoadNotices} from './notifications'
 export {
   forgetLoad,
   loadRpcIfStale,

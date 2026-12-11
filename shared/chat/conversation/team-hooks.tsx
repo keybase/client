@@ -1,13 +1,12 @@
 import * as C from '@/constants'
 import * as T from '@/constants/types'
-import {useEngineActionListener} from '@/engine/action-listener'
 import {useCurrentUserState} from '@/stores/current-user'
 import {useUsersState} from '@/stores/users'
 import * as Teams from '@/constants/teams'
 import logger from '@/logger'
 import * as React from 'react'
 import {useTeamsListMap, useTeamsRoleMap} from '@/teams/use-teams-list'
-import {forgetLoad, reviveLoad, useLoadData} from '@/query'
+import {useLoadData, useTeamLoadNotices} from '@/query'
 import {updateChosenChannelsTeamnames, useChosenChannelsTeamnames} from './manage-channels-badge'
 import {useThreadMeta} from './thread-context'
 
@@ -114,33 +113,7 @@ const useChatTeamMembersRaw = (
       staleMs: chatTeamReloadStaleMs,
     }
   )
-  useEngineActionListener(
-    'keybase.1.NotifyTeam.teamChangedByID',
-    action => {
-      if (action.payload.params.teamID === validTeamID) {
-        reviveLoad(chatTeamMembersLoad, teamIDToLoad)
-      }
-    },
-    enabled
-  )
-  useEngineActionListener(
-    'keybase.1.NotifyTeam.teamDeleted',
-    action => {
-      if (action.payload.params.teamID === validTeamID) {
-        forgetLoad(chatTeamMembersLoad, teamIDToLoad)
-      }
-    },
-    enabled
-  )
-  useEngineActionListener(
-    'keybase.1.NotifyTeam.teamExit',
-    action => {
-      if (action.payload.params.teamID === validTeamID) {
-        forgetLoad(chatTeamMembersLoad, teamIDToLoad)
-      }
-    },
-    enabled
-  )
+  useTeamLoadNotices(chatTeamMembersLoad, teamIDToLoad, enabled && !!validTeamID)
 
   // `loading` means "nothing to show yet" - a background revalidation of cached
   // data must not flip callers back to their empty/spinner state.
