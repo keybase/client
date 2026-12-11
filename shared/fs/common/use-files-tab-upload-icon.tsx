@@ -1,4 +1,3 @@
-import logger from '@/logger'
 import * as C from '@/constants'
 import * as React from 'react'
 import * as T from '@/constants/types'
@@ -89,16 +88,13 @@ export const useFilesTabUploadIcon = () => {
           topic: T.RPCGen.SubscriptionTopic.filesTabBadge,
         })
       } catch (error) {
-        try {
-          onError(error)
-        } catch (thrown) {
-          logger.warn('files tab badge subscribe failed:', thrown)
+        onError(error)
+      } finally {
+        // Read once the service holds the subscription (or failed to): a change before then sent no
+        // notification
+        if (current) {
+          loadUploadIcon()
         }
-      }
-      // Read once the service holds the subscription (or failed to): a change before then sent no
-      // notification
-      if (current) {
-        loadUploadIcon()
       }
     }
     C.ignorePromise(f())
