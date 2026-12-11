@@ -19,7 +19,7 @@
     },
     "getUIPrefs": {
       "request": [],
-      "response": "GregorUIPrefs"
+      "response": "GregorUIPrefsForUID"
     },
     "injectItem": {
       "request": [

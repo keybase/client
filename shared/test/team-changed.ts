@@ -20,7 +20,7 @@ const noTeamChanges: T.RPCGen.TeamChangedKinds = {
 
 export const pushTeamChanged = async (
   fake: FakeEngine,
-  // empty for the kinds about the current user (roleMap, memberShowcase)
+  // empty for the kinds not about one team (roleMap, memberShowcase, memberCount)
   teamID: T.Teams.TeamID,
   kinds: Partial<T.RPCGen.TeamChangedKinds>,
   roleMapVersion = 0

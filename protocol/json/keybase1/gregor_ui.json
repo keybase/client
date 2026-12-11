@@ -45,13 +45,6 @@
             "type": "array",
             "items": "string"
           },
-          "name": "unreadableExplodingModes"
-        },
-        {
-          "type": {
-            "type": "array",
-            "items": "string"
-          },
           "name": "chosenChannelsTeamnames"
         },
         {
@@ -76,6 +69,20 @@
         {
           "type": "boolean",
           "name": "allowAnimatedEmojis"
+        }
+      ]
+    },
+    {
+      "type": "record",
+      "name": "GregorUIPrefsForUID",
+      "fields": [
+        {
+          "type": "GregorUIPrefs",
+          "name": "prefs"
+        },
+        {
+          "type": "UID",
+          "name": "uid"
         }
       ]
     }

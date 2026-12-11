@@ -38,7 +38,7 @@ const doSetConversationPinned = async (id: T.Chat.ConversationIDKey, pinned: boo
     // Read from the service instead of the pushed prefs: the service applies its local outbox
     // before answering, so a write from the previous link in this chain is visible here right
     // away, where the pushed copy lags behind by the debounce.
-    current = (await T.RPCGen.gregorGetUIPrefsRpcPromise()).pinnedConvs ?? []
+    current = (await T.RPCGen.gregorGetUIPrefsRpcPromise()).prefs.pinnedConvs ?? []
   } catch (error) {
     logger.warn(`setConversationPinned: fetching pinned convs failed: ${String(error)}`)
     return

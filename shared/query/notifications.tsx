@@ -2,7 +2,7 @@ import * as T from '@/constants/types'
 import type * as EngineGen from '@/constants/rpc'
 import {subscribeToEngineAction} from '@/engine/action-listener'
 import {useCurrentUserState} from '@/stores/current-user'
-import {peekData, refreshMethod, stableKey} from './cache'
+import {refreshMethod} from './cache'
 
 type Rpc = {readonly method: string}
 type Stale = {
@@ -15,14 +15,14 @@ type Stale = {
 
 const devices: Stale = {rpc: T.RPCGen.deviceDeviceHistoryListRpcPromise}
 
-const teamChangedKinds = (action: EngineGen.Actions) =>
+const teamChangedParams = (action: EngineGen.Actions) =>
   action.type === 'keybase.1.NotifyTeam.teamChanged' ? action.payload.params : undefined
 
 // the teams list shows each team's name, your role, its member count, settings
 // and your showcase of it. roleMap is in as well as roles: the service has no
 // per-team roles to send when it had no role map to compare a new one against.
 const changesTeamsList = (action: EngineGen.Actions) => {
-  const kinds = teamChangedKinds(action)?.kinds
+  const kinds = teamChangedParams(action)?.kinds
   return (
     !!kinds &&
     (kinds.membership ||
@@ -37,14 +37,6 @@ const changesTeamsList = (action: EngineGen.Actions) => {
   )
 }
 
-// one per role map version, and an older or equal version is already loaded
-const newerRoleMap = (action: EngineGen.Actions) => {
-  const params = teamChangedKinds(action)
-  const rpc = T.RPCGen.teamsGetTeamRoleMapRpcPromise
-  const loaded = peekData(stableKey(rpc.method, undefined)) as T.RPCGen.TeamRoleMapAndVersion | undefined
-  return !!params?.kinds.roleMap && params.roleMapVersion > (loaded?.version ?? -1)
-}
-
 const isOurUser = (action: EngineGen.Actions) =>
   action.type === 'keybase.1.NotifyUsers.userChanged' &&
   action.payload.params.uid === useCurrentUserState.getState().uid
@@ -52,15 +44,19 @@ const isOurUser = (action: EngineGen.Actions) =>
 // Which reads each service notification makes stale
 const staleOn: Partial<Record<EngineGen.ActionType, ReadonlyArray<Stale>>> = {
   // The service sends this whenever our devices may have changed (a key change, a change to our user
-  // here, or a refresh that finds new links on our sigchain), once its own copy of us is fresh, so a
-  // reload sees the change.
+  // here, or a refresh that finds new links on our sigchain), once its cached copy of us is dropped, so
+  // a reload sees the change.
   'keybase.1.NotifyDeviceHistory.deviceHistoryChanged': [devices],
   'keybase.1.NotifyTeam.teamChanged': [
     // The list spans every team, so its changes come in bursts across teams: one gregor team.change
-    // carries a row per team, the member count loop flushes every team it counted, and a local
+    // carries a row per team, a new role map sends one per team whose role changed, and a local
     // change is echoed back by the server.
     {debounceMs: 2_000, rpc: T.RPCGen.teamsTeamListUnverifiedRpcPromise, when: changesTeamsList},
-    {rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise, when: newerRoleMap},
+    {
+      debounceMs: 2_000,
+      rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise,
+      when: a => !!teamChangedParams(a)?.kinds.roleMap,
+    },
   ],
   'keybase.1.NotifyUsers.userChanged': [{rpc: T.RPCGen.userProofSuggestionsRpcPromise, when: isOurUser}],
 }

@@ -15,14 +15,11 @@ type TeamMemberCountCache struct {
 
 	lock  sync.RWMutex
 	cache map[keybase1.TeamID]int
-	// teams whose count changed since the notify loop last sent
-	pending map[keybase1.TeamID]struct{}
 }
 
 func newTeamMemberCountCache(g *GlobalContext) *TeamMemberCountCache {
 	cache := &TeamMemberCountCache{
 		cache:    make(map[keybase1.TeamID]int),
-		pending:  make(map[keybase1.TeamID]struct{}),
 		g:        g,
 		notifyCh: make(chan struct{}, 1),
 	}
@@ -36,7 +33,6 @@ func (c *TeamMemberCountCache) OnLogout(mctx MetaContext) error {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	c.cache = make(map[keybase1.TeamID]int)
-	c.pending = make(map[keybase1.TeamID]struct{})
 	return nil
 }
 
@@ -50,19 +46,6 @@ func (c *TeamMemberCountCache) startNotifyLoop() {
 	go c.notifyLoop(ctx)
 }
 
-// popPending takes one team off pending. The notify loop sends one team at a
-// time so a logout (which clears pending) drops the sends still queued for the
-// old user.
-func (c *TeamMemberCountCache) popPending() (keybase1.TeamID, bool) {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	for teamID := range c.pending {
-		delete(c.pending, teamID)
-		return teamID, true
-	}
-	return "", false
-}
-
 func (c *TeamMemberCountCache) notifyLoop(ctx context.Context) {
 	const notifyInterval = 5 * time.Second
 	const notifyTimeout = 10 * time.Second
@@ -74,9 +57,7 @@ func (c *TeamMemberCountCache) notifyLoop(ctx context.Context) {
 		select {
 		case <-c.notifyCh:
 			ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
-			for teamID, ok := c.popPending(); ok; teamID, ok = c.popPending() {
-				c.g.NotifyRouter.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{MemberCount: true}, 0)
-			}
+			c.g.NotifyRouter.HandleTeamChanged(ctx, "", keybase1.TeamChangedKinds{MemberCount: true}, 0)
 			c.g.NotifyRouter.HandleTeamMetadataUpdate(ctx)
 			cancel()
 		case <-ctx.Done():
@@ -99,7 +80,6 @@ func (c *TeamMemberCountCache) Set(teamID keybase1.TeamID, count int, notify boo
 	if !notify {
 		return
 	}
-	c.pending[teamID] = struct{}{}
 	select {
 	case c.notifyCh <- struct{}{}:
 	default:
