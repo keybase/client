@@ -46,7 +46,7 @@ type UpdateCategoryArg struct {
 
 type GregorInterface interface {
 	GetState(context.Context) (gregor1.State, error)
-	GetUIPrefs(context.Context) (GregorUIPrefs, error)
+	GetUIPrefs(context.Context) (GregorUIPrefsForUID, error)
 	InjectItem(context.Context, InjectItemArg) (gregor1.MsgID, error)
 	DismissCategory(context.Context, gregor1.Category) error
 	DismissItem(context.Context, gregor1.MsgID) error
@@ -166,7 +166,7 @@ func (c GregorClient) GetState(ctx context.Context) (res gregor1.State, err erro
 	return
 }
 
-func (c GregorClient) GetUIPrefs(ctx context.Context) (res GregorUIPrefs, err error) {
+func (c GregorClient) GetUIPrefs(ctx context.Context) (res GregorUIPrefsForUID, err error) {
 	err = c.Cli.Call(ctx, "keybase.1.gregor.getUIPrefs", []any{GetUIPrefsArg{}}, &res, 0*time.Millisecond)
 	return
 }

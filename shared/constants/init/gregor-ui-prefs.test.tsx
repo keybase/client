@@ -73,7 +73,7 @@ test('a prefs push from the service reaches every store that reads gregor', asyn
 })
 
 test('pinning reads the current list from the service and writes it back with the new pin on top', async () => {
-  fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: true, pinnedConvs: ['a', 'b']}))
+  fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: true, pinnedConvs: ['a', 'b']}, uid: 'u1'}))
   fake.answer('keybase.1.gregor.updateCategory', () => null)
   fake.answer('chat.1.local.requestInboxLayout', () => null)
   useConfigState.setState({loggedIn: true})
