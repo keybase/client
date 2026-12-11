@@ -264,8 +264,7 @@ describe('useTeamTreeMemberships', () => {
 
       const held = fake.hold(loadTree)
       act(() => result.current.reload())
-      // the engine throttles waiting increments
-      await advance(500)
+      await advance(0)
       expect(result.current.loading).toBe(true)
       expect(result.current.nodesIn).toHaveLength(2)
 
@@ -294,7 +293,6 @@ describe('useTeamTreeMemberships', () => {
       expect(result.current.nodesIn).toEqual([])
       expect(result.current.nodesNotIn).toEqual([])
       expect(result.current.errors).toEqual([])
-      await advance(500)
       expect(result.current.loading).toBe(true)
 
       held[0]?.reply(fakeError(2614, 'team not found'))
