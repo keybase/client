@@ -1408,16 +1408,14 @@ func (g *GlobalContext) notifyDeviceHistoryIfSelf(u keybase1.UID) {
 }
 
 // notifyDeviceHistoryAfterSelfLoad tells device lists that a refresh of our
-// own user found new links, which may add or revoke a device, once the full
-// self cache the device list reads holds that user. It runs in a goroutine:
-// LoadUser can run under the full self cache's lock (CachedFullSelf.WithUser).
-func (g *GlobalContext) notifyDeviceHistoryAfterSelfLoad(ctx context.Context, u *User) {
-	ctx = CopyTagsToBackground(ctx)
+// own user found new links, which may add or revoke a device. It first drops
+// the full self cache's copy of that user, so the device list reloads it. It
+// runs in a goroutine: LoadUser can run under the full self cache's lock
+// (CachedFullSelf.WithUser).
+func (g *GlobalContext) notifyDeviceHistoryAfterSelfLoad(u keybase1.UID) {
 	go func() {
-		if err := g.GetFullSelfer().Update(ctx, u); err != nil {
-			g.Log.CDebugf(ctx, "notifyDeviceHistoryAfterSelfLoad: updating the full self cache: %v", err)
-		}
-		g.NotifyRouter.HandleDeviceHistoryChanged()
+		_ = g.GetFullSelfer().HandleUserChanged(u)
+		g.notifyDeviceHistoryIfSelf(u)
 	}()
 }
 
