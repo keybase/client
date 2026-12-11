@@ -47,6 +47,9 @@ func GetPlatformSpecificMountOptionsForTest() []fuse.MountOption {
 	return []fuse.MountOption{
 		fuse.OSXFUSELocations(fuse.OSXFUSELocationV4),
 		fuse.ExclCreate(),
+		// macOS otherwise writes ._ AppleDouble files beside test files,
+		// which the tests count as unexpected entries and dirty bytes.
+		fuse.NoAppleDouble(),
 
 		// We are diabling the 'local' mount option in tests for now since it
 		// causes out tests to leave a bunch of entries behind in Finder's sidebar.
