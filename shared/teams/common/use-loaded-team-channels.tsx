@@ -1,12 +1,11 @@
 import * as C from '@/constants'
 import * as Chat from '@/constants/chat'
 import * as T from '@/constants/types'
-import {useEngineActionListener} from '@/engine/action-listener'
 import logger from '@/logger'
 import * as React from 'react'
 import {registerTeamChannelsInvalidator} from './team-channels-invalidation'
 import {useLoadedTeam} from '../team/use-loaded-team'
-import {forgetLoad, refreshLoad, reviveLoad, useLoadData} from '@/query'
+import {refreshLoad, useLoadData, useTeamLoadNotices} from '@/query'
 
 type LoadedTeamChannels = {
   channels: ReadonlyMap<T.Chat.ConversationIDKey, T.Teams.TeamChannelInfo>
@@ -49,7 +48,7 @@ const emptyLoadedTeamChannelsData: LoadedTeamChannelsData = {
 // One cache entry per team for every consumer: each load is a getTLFConversationsLocal,
 // which localizes every channel in the team.
 //
-// teamChangedByID fires for every incoming message in a team and reloads this, and
+// teamChangedByID fires for every incoming message in a team and reloads this (debounced), and
 // the result is nearly always identical to what is already cached: the cache keeps
 // the previous Maps when nothing changed, and the previous entries when only some
 // did, so downstream memos can bail.
@@ -66,26 +65,6 @@ const teamChannelsRPCParams = (teamname: string) => ({
   tlfName: teamname,
   topicType: T.RPCChat.TopicType.chat,
 })
-
-// keep a team's channel list fresh: reload on team changes, drop it when the
-// team is deleted or left
-const useReloadOnTeamChannelChanges = (teamID: T.Teams.TeamID, enabled: boolean) => {
-  useEngineActionListener('keybase.1.NotifyTeam.teamChangedByID', action => {
-    if (enabled && action.payload.params.teamID === teamID) {
-      reviveLoad(loadedTeamChannelsLoad, teamID)
-    }
-  })
-  useEngineActionListener('keybase.1.NotifyTeam.teamDeleted', action => {
-    if (enabled && action.payload.params.teamID === teamID) {
-      forgetLoad(loadedTeamChannelsLoad, teamID)
-    }
-  })
-  useEngineActionListener('keybase.1.NotifyTeam.teamExit', action => {
-    if (enabled && action.payload.params.teamID === teamID) {
-      forgetLoad(loadedTeamChannelsLoad, teamID)
-    }
-  })
-}
 
 const useLoadedTeamChannelsRaw = (
   teamID: T.Teams.TeamID,
@@ -140,7 +119,7 @@ const useLoadedTeamChannelsRaw = (
       staleMs: loadedTeamChannelsReloadStaleMs,
     }
   )
-  useReloadOnTeamChannelChanges(teamIDToLoad, enabled && !!validTeamID)
+  useTeamLoadNotices(loadedTeamChannelsLoad, teamIDToLoad, enabled && !!validTeamID)
 
   const {channelMetas, channelParticipants, channels} = data
   return React.useMemo(
