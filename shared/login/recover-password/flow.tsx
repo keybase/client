@@ -98,13 +98,20 @@ export const startRecoverPassword = ({
       handles.set(slot, scoped)
     }
     // An answered screen stays up until Go's next prompt replaces it, and a back press meanwhile
-    // finds no prompt to cancel. It declines that next prompt instead, which ends the run.
+    // finds no prompt to cancel. It declines that next prompt instead: each prompt handler calls
+    // declinedEarly once its cancel is set, which answers with that cancel and skips the screen.
     let declineNextPrompt = false
     const cancelNextPrompt = () =>
       setHandle(slots.cancel, () => {
         clearSlots(slots.cancel)
         declineNextPrompt = true
       })
+    const declinedEarly = () => {
+      if (!declineNextPrompt) return false
+      declineNextPrompt = false
+      cancelRecoverPassword()
+      return true
+    }
     try {
       await T.RPCGen.loginRecoverPassphraseRpcListener({
         customResponseIncomingCallMap: {
@@ -158,6 +165,7 @@ export const startRecoverPassword = ({
                 cancelNextPrompt()
               })
             )
+            if (declinedEarly()) return
             navigateAppend({name: 'recoverPasswordPgpWarning', params: {}}, true)
           },
           'keybase.1.loginUi.promptResetAccount': (params, response) => {
@@ -205,6 +213,7 @@ export const startRecoverPassword = ({
                   cancelNextPrompt()
                 })
               )
+              if (declinedEarly()) return
               navigateAppend(
                 {
                   name: 'recoverPasswordPaperKey',
@@ -214,11 +223,6 @@ export const startRecoverPassword = ({
               )
             } else {
               askedAfterPaperKey = true
-              if (declineNextPrompt) {
-                declineNextPrompt = false
-                response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
-                return
-              }
               const clear = () => clearSlots(slots.cancel, slots.submitPassword)
               setHandle(
                 slots.cancel,
@@ -235,6 +239,7 @@ export const startRecoverPassword = ({
                   cancelNextPrompt()
                 })
               )
+              if (declinedEarly()) return
               navigateAppend(
                 {name: 'recoverPasswordSetPassword', params: {error: params.pinentry.retryLabel || undefined}},
                 true

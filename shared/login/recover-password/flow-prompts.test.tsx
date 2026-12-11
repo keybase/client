@@ -269,6 +269,30 @@ describe('after the paper key', () => {
     expect(nav.visibleScreen()?.params).toEqual({error: 'too short'})
   })
 
+  // A back press while Go checks the paper key declines whichever prompt comes next, once.
+  test('a back press after the paper key declines the pgp warning, and only that prompt', async () => {
+    const {first} = await pastPaperKey()
+    cancelRecoverPassword()
+    const pgp = askPgp(first)
+
+    expect(pgp.result).toHaveBeenCalledWith(false)
+    expect(loggedOutStack()).not.toContain('recoverPasswordPgpWarning')
+
+    const password = askNewPassword(first)
+    expect(password.error).not.toHaveBeenCalled()
+    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordSetPassword'])
+  })
+
+  test('a back press after the paper key declines a paper key retry, which restarts recovery', async () => {
+    const {attempts, first} = await pastPaperKey()
+    cancelRecoverPassword()
+    const retry = askPaperKey(first)
+    await flush()
+
+    expect(retry.error).toHaveBeenCalledWith(inputCanceled)
+    expect(attempts.length).toBe(2)
+  })
+
   test('a pgp prompt that reaches the flow after its run ended shows nothing', async () => {
     const {first} = await pastPaperKey()
     first.reject(new RPCError('Canceling RPC', T.RPCGen.StatusCode.sccanceled))
