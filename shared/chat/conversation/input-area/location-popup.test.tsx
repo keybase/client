@@ -65,6 +65,7 @@ const makeLocation = (coords: Partial<ExpoLocation.LocationObjectCoords>): ExpoL
     heading: null,
     latitude: 0,
     longitude: 0,
+    mslAltitude: null,
     speed: null,
     ...coords,
   },

@@ -89,5 +89,7 @@
 
         <!-- For expo image picker  -->
         <activity android:name="com.theartofdev.edmodo.cropper.CropImageActivity" android:theme="@style/Base.Theme.AppCompat"></activity>
+        <!-- expo-location's motion activity updates, which the app doesn't use; its "health" foreground service type needs a Play declaration -->
+        <service android:name="expo.modules.location.services.MotionActivityTaskService" tools:node="remove" />
     </application>
 </manifest>

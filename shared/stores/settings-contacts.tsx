@@ -178,7 +178,7 @@ export const useSettingsContactsState = Z.createZustand<State>('settings-contact
     },
     loadContactPermissions: () => {
       const f = async () => {
-        const {status} = await Contacts.getPermissionsAsync()
+        const {status} = await Contacts.Contacts.getPermissions()
         logger.info(`OS status: ${status}`)
 
         set(s => {
@@ -205,7 +205,7 @@ export const useSettingsContactsState = Z.createZustand<State>('settings-contact
 
         let {permissionStatus} = get()
         if (permissionStatus === 'unknown') {
-          permissionStatus = (await Contacts.getPermissionsAsync()).status
+          permissionStatus = (await Contacts.Contacts.getPermissions()).status
         }
         const perm = permissionStatus === 'granted'
 
@@ -295,7 +295,7 @@ export const useSettingsContactsState = Z.createZustand<State>('settings-contact
     requestPermissions: (thenToggleImportOn?: boolean, fromSettings?: boolean) => {
       const f = async () =>
         withWaiting(importContactsWaitingKey, async () => {
-          const {status} = await Contacts.requestPermissionsAsync()
+          const {status} = await Contacts.Contacts.requestPermissions()
 
           if (status === Contacts.PermissionStatus.GRANTED && thenToggleImportOn) {
             get().dispatch.editContactImportEnabled(true, fromSettings)
