@@ -478,15 +478,13 @@ func (n *NotifyRouter) runListeners(f func(listener NotifyListener)) {
 // AddConnection should be called every time there's a new RPC connection
 // established for this server.  The caller should pass in the Transporter
 // and also the channel that will get messages when the channel closes.
+// With a nil ch the connection is never removed from the router or the
+// ConnectionManager.
 func (n *NotifyRouter) AddConnection(xp rpc.Transporter, ch chan error) ConnectionID {
 	if n == nil {
 		return 0
 	}
-	var cmCh chan error
-	if ch != nil {
-		cmCh = make(chan error, 1)
-	}
-	id := n.cm.AddConnection(xp, cmCh)
+	id := n.cm.AddConnection(xp, nil)
 
 	n.Lock()
 	if !n.shuttingDown {
@@ -497,9 +495,9 @@ func (n *NotifyRouter) AddConnection(xp rpc.Transporter, ch chan error) Connecti
 
 	if ch != nil {
 		go func() {
-			err := <-ch
+			<-ch
 			n.removeConnectionState(id)
-			cmCh <- err
+			n.cm.removeConnection(id)
 		}()
 	}
 	return id
