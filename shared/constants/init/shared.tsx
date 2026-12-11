@@ -168,6 +168,8 @@ let connectionSubscription = newConnectionSubscription();
 
 const subscribeNotificationsStep = async () => {
   const sub = connectionSubscription;
+  // An attempt in flight or one that succeeded is reused: later handshake retries on this
+  // connection, the splash's Reload included, don't subscribe again once a subscribe succeeded
   sub.attempt ??= subscribeNotifications().then(
     sub.onSubscribed,
     (error: unknown) => {
