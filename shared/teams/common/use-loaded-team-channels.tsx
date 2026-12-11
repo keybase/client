@@ -5,7 +5,7 @@ import {subscribeToEngineAction} from '@/engine/action-listener'
 import logger from '@/logger'
 import * as React from 'react'
 import {useLoadedTeam} from '../team/use-loaded-team'
-import {reviveLoad, useLoadData, useTeamLoadNotices} from '@/query'
+import {reviveLoad, teamNoticeDebounceMs, useLoadData, useTeamLoadNotices} from '@/query'
 
 type LoadedTeamChannels = {
   channels: ReadonlyMap<T.Chat.ConversationIDKey, T.Teams.TeamChannelInfo>
@@ -63,7 +63,7 @@ const loadedTeamChannelsLoad = 'teams.loadedTeamChannels'
 export const invalidateTeamChannels = (teamID: T.Teams.TeamID) => {
   const key = loadableTeamID(teamID)
   if (key) {
-    reviveLoad(loadedTeamChannelsLoad, key, 1000)
+    reviveLoad(loadedTeamChannelsLoad, key, teamNoticeDebounceMs)
   }
 }
 
