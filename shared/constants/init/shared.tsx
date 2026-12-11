@@ -593,14 +593,22 @@ const isUIPrefsForAnotherAccount = (
   action.type === "keybase.1.gregorUI.pushUIPrefs" &&
   (!currentUID || action.payload.params.uid !== currentUID);
 
+// Counts the prefs pushes applied. The login read can be overtaken by a newer push, so its answer
+// is dropped when a push was applied while it was in flight.
+let uiPrefsPushesApplied = 0;
+
 const onCurrentUIDChanged = (uid: string) => {
   if (!uid) {
     return;
   }
   const f = async () => {
     try {
-      // the answer carries the account the service read, so the push filter drops another's
+      const pushesBefore = uiPrefsPushesApplied;
       const params = await T.RPCGen.gregorGetUIPrefsRpcPromise();
+      if (uiPrefsPushesApplied !== pushesBefore) {
+        return;
+      }
+      // the answer carries the account the service read, so the push filter drops another's
       _onEngineIncoming({
         payload: { params },
         type: "keybase.1.gregorUI.pushUIPrefs",
@@ -638,6 +646,7 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
       }
       break;
     case "keybase.1.gregorUI.pushUIPrefs": {
+      uiPrefsPushesApplied++;
       const { prefs } = action.payload.params;
       useBlockButtonsState.getState().dispatch.updateFromPrefs(prefs);
       useNotifState.getState().dispatch.onEngineIncomingImpl(action);

@@ -222,6 +222,23 @@ describe('the session comes from the service', () => {
     expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(true)
   })
 
+  test('a push that lands while the login read is in flight is not overwritten by its answer', async () => {
+    const reads = fake.hold('keybase.1.gregor.getUIPrefs')
+    await send(userA)
+    await fake.push(
+      'keybase.1.gregorUI.pushUIPrefs',
+      {prefs: {allowAnimatedEmojis: false}, uid: userA.uid},
+      {oneway: true}
+    )
+    await settle()
+    expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(false)
+
+    reads.forEach(c => c.reply({prefs: {allowAnimatedEmojis: true}, uid: userA.uid}))
+    await settle()
+    expect(reads).toHaveLength(1)
+    expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(false)
+  })
+
   test('a session sent applies without reading the service', async () => {
     await send(userA)
 
