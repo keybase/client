@@ -199,7 +199,9 @@ describe('the session the service sends and the session read from it', () => {
     fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
     useDaemonState.getState().dispatch.initBootstrapSteps([])
     useDaemonState.getState().dispatch.startHandshake()
-    await settle()
+    // the subscription, then the read
+    await settle(2)
+    expect(reads).toHaveLength(1)
   })
   afterEach(() => {
     uninstallFakeEngine()
@@ -239,7 +241,8 @@ describe('the session the service sends and the session read from it', () => {
   test("a session the previous connection sent, handled after a new handshake began, does not block the new connection's", async () => {
     await reply(status('testuser', 0))
     useDaemonState.getState().dispatch.startHandshake()
-    await settle()
+    await settle(2)
+    expect(reads).toHaveLength(2)
     await send(status('testuser', 6))
 
     await reply(status('testuser2', 0))
@@ -289,7 +292,8 @@ describe('the session the service sends and the session read from it', () => {
     await reply(status('testuser', 0))
     await send(status('testuser', 5))
     useDaemonState.getState().dispatch.startHandshake()
-    await settle()
+    await settle(2)
+    expect(reads).toHaveLength(2)
 
     await reply(status('testuser2', 0))
     expect(username()).toBe('testuser2')
