@@ -39,7 +39,7 @@ func TestBuildGregorUIPrefs(t *testing.T) {
 		gregorItem("chatPinnedConvsOther", `["nope"]`),
 		gregorItem("exploding:c1", "300"),
 		gregorItem("exploding:c2", "garbage"),
-		gregorItem("exploding:c3", " 60s"),
+		gregorItem("exploding:c3", " 60\n"),
 		gregorItem("chosenChannelsForTeam", `["team1",2,"team2","team1"]`),
 		gregorItem("blockButtons.t1", `{"adder":"testuser"}`),
 		gregorItem("blockButtons.t2", `{"adder":3}`),
@@ -60,21 +60,6 @@ func TestBuildGregorUIPrefs(t *testing.T) {
 		TeamAccessRequests:       map[string][]string{"t1": {"testuser", "testuser-mac"}},
 		AllowAnimatedEmojis:      false,
 	}, prefs)
-}
-
-func TestParseLeadingInt(t *testing.T) {
-	for _, c := range []struct {
-		in   string
-		want int
-	}{{"300", 300}, {" 300", 300}, {"300s", 300}, {"30.5", 30}, {"+5", 5}, {"-5", -5}, {"0", 0}} {
-		got, ok := parseLeadingInt(c.in)
-		require.True(t, ok, c.in)
-		require.Equal(t, c.want, got, c.in)
-	}
-	for _, in := range []string{"", "garbage", "-", "s300", "99999999999999999999"} {
-		_, ok := parseLeadingInt(in)
-		require.False(t, ok, in)
-	}
 }
 
 // recordingCli is the transport edge to the GUI: it records each notification sent on it.

@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode"
 
 	"github.com/keybase/client/go/chat/utils"
 	"github.com/keybase/client/go/libkb"
@@ -33,26 +32,6 @@ func pinnedConvsFromState(s gregor1.State) []chat1.ConvIDStr {
 		}
 	}
 	return nil
-}
-
-// parseLeadingInt reads an integer the way JS parseInt(s, 10) does: optional leading whitespace
-// and sign, then digits, ignoring anything after them. The GUI wrote these values and read them
-// back with parseInt, so it accepted those forms.
-func parseLeadingInt(s string) (int, bool) {
-	s = strings.TrimLeftFunc(s, unicode.IsSpace)
-	end := 0
-	if end < len(s) && (s[end] == '+' || s[end] == '-') {
-		end++
-	}
-	digits := end
-	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
-		end++
-	}
-	if end == digits {
-		return 0, false
-	}
-	n, err := strconv.Atoi(s[:end])
-	return n, err == nil
 }
 
 func buildGregorUIPrefs(ctx context.Context, log logger.Logger, s gregor1.State) keybase1.GregorUIPrefs {
@@ -88,7 +67,7 @@ func buildGregorUIPrefs(ctx context.Context, log logger.Logger, s gregor1.State)
 			}
 		case strings.HasPrefix(category, explodingModeGregorPrefix):
 			convID := strings.TrimPrefix(category, explodingModeGregorPrefix)
-			if secs, ok := parseLeadingInt(string(body)); ok {
+			if secs, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil {
 				res.ExplodingModes[convID] = secs
 			} else {
 				log.CWarningf(ctx, "buildGregorUIPrefs: unreadable exploding mode %q for %s", body, convID)
