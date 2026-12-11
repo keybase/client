@@ -25,7 +25,7 @@ func TestInboxLoaderRejectsUntilReady(t *testing.T) {
 	// Unstamped ctx: stale iff ChatSessionReady is false, independent of setup stamps.
 	ctx := context.Background()
 	h.G().BeginChatLogout()
-	err := loader.UpdateConvs(ctx, []chat1.ConversationID{{0x01}})
+	err := loader.UnboxConvs(ctx, []chat1.ConversationID{{0x01}}, false)
 	require.Error(t, err)
 	require.ErrorAs(t, err, new(storage.AbortedError))
 
