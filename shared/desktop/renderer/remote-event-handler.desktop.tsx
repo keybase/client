@@ -11,6 +11,7 @@ import {isPathSaltpackEncrypted, isPathSaltpackSigned} from '@/util/path'
 import type HiddenString from '@/util/hidden-string'
 import {useInboxLayoutState} from '@/chat/inbox/layout-state'
 import {useConfigState} from '@/stores/config'
+import {loggedInPastRecovery} from '@/router-v2/account-switch'
 import {useShellState} from '@/stores/shell'
 import {useUnlockFoldersState} from '@/unlock-folders/store'
 import logger from '@/logger'
@@ -55,7 +56,7 @@ export const registerRemoteActionHandler = <K extends RemoteActionOwner>(
 const handleSaltPackOpen = (_path: string | HiddenString) => {
   const path = typeof _path === 'string' ? _path : _path.stringValue()
 
-  if (!useConfigState.getState().loggedIn) {
+  if (!loggedInPastRecovery(useConfigState.getState())) {
     console.warn('Tried to open a saltpack file before being logged in')
     return
   }
