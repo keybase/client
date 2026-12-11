@@ -124,7 +124,8 @@ func (h *gregorUIPrefsHandler) IsAlive() bool {
 	return h.G().ConnectionManager.LookupConnection(h.connID) != nil
 }
 
-// PushState is unused: the gregor handler pushes through pushStateRead, which knows the read order.
+// PushState is never called: pushToFirehoseHandler type-checks for this handler and calls
+// pushStateRead, which knows the read order.
 func (h *gregorUIPrefsHandler) PushState(gregor1.State, keybase1.PushReason) {}
 
 func (h *gregorUIPrefsHandler) pushStateRead(s gregor1.State, read gregorStateRead) {
