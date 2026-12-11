@@ -2281,8 +2281,8 @@ func (n *NotifyRouter) enqueueTeamChanged(wg *sync.WaitGroup, id ConnectionID, x
 }
 
 // HandleTeamChanged sends teamChanged, unless no kind is set. An empty teamID
-// goes with the kinds that are about the current user (roleMap,
-// memberShowcase).
+// goes with the kinds that are not about one team (roleMap, memberShowcase,
+// memberCount).
 func (n *NotifyRouter) HandleTeamChanged(ctx context.Context, teamID keybase1.TeamID,
 	kinds keybase1.TeamChangedKinds, roleMapVersion keybase1.UserTeamVersion,
 ) {
@@ -2292,8 +2292,8 @@ func (n *NotifyRouter) HandleTeamChanged(ctx context.Context, teamID keybase1.Te
 
 	arg := keybase1.TeamChangedArg{TeamID: teamID, Kinds: kinds, RoleMapVersion: roleMapVersion}
 	n.G().Log.CDebugf(ctx, "+ Sending TeamChanged notification (team:%v, kinds:%+v)", teamID, kinds)
-	// Queued without waiting: each connection's queue keeps them in order, and callers send one
-	// per team in loops (member counts, role changes) that would otherwise wait on every client.
+	// Queued without waiting: each connection's queue keeps them in order, and the role map sends
+	// one per changed team, which would otherwise wait on every client.
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).TeamChanged {
 			n.enqueueTeamChanged(nil, id, xp, arg)
