@@ -5,6 +5,7 @@ import type * as Config from '../config'
 import type * as CurrentUser from '../current-user'
 import type * as FakeEngineModule from '@/test/fake-engine'
 import type * as Flush from '@/test/flush'
+import type * as AccountGeneration from '@/engine/account-generation'
 import type {FakeNativeKbModule} from '@/test/fake-native-kb'
 
 jest.mock('expo-contacts', () => ({
@@ -24,6 +25,7 @@ const config = require('../config') as typeof Config
 const currentUser = require('../current-user') as typeof CurrentUser
 const {fakeError, installFakeEngine} = require('@/test/fake-engine') as typeof FakeEngineModule
 const {tick} = require('@/test/flush') as typeof Flush
+const {startNewAccountGeneration} = require('@/engine/account-generation') as typeof AccountGeneration
 
 afterAll(() => {
   g.isMobile = false
@@ -93,6 +95,7 @@ test('a setting read for the previous account is dropped', async () => {
   store.useSettingsContactsState.getState().dispatch.loadContactImportEnabled()
   await settle()
   expect(held[0]?.params).toEqual(expect.objectContaining({username: 'testuser'}))
+  startNewAccountGeneration()
   setUser('testuser2')
   held[0]?.reply(true)
   await settle()
