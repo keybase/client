@@ -2,49 +2,37 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/storage"
 	"github.com/keybase/client/go/chat/types"
-	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/keybase/clockwork"
 )
 
-const (
-	inboxUnboxAttempts     = 2
-	inboxUnboxRetryBackoff = time.Second
-	// how long a pass waits on the localizer, which a suspend holds for as long as it lasts
-	inboxUnboxLocalizeTimeout = 30 * time.Second
-)
+// how long a pass waits on the localizer, which a suspend holds for as long as it lasts
+const inboxUnboxLocalizeTimeout = 30 * time.Second
 
-// inboxUnboxPass reads and localizes convIDs and sends the UI a final result for each one, except the
-// convs it returns: those failed transiently and want another attempt. On the final attempt it
-// returns nothing, sending those failures as they are.
-type inboxUnboxPass func(ctx context.Context, convIDs []chat1.ConversationID, final bool) (retry []chat1.ConversationID)
+// inboxUnboxPass reads and localizes convIDs and sends the UI a final result for each one.
+type inboxUnboxPass func(ctx context.Context, convIDs []chat1.ConversationID)
 
 // inboxUnboxer runs the UI's unbox requests for one session. A conv is unboxed by one pass at a time;
 // a request for a conv already being unboxed joins that pass, and a forced one gets one more pass
 // after it.
 type inboxUnboxer struct {
 	sync.Mutex
-	clock    clockwork.Clock
-	pass     inboxUnboxPass
-	canRetry func(ctx context.Context) bool
+	pass inboxUnboxPass
 	// convs with a pass running; true when a forced request came in meanwhile
 	running map[chat1.ConvIDStr]bool
 }
 
-func newInboxUnboxer(clock clockwork.Clock, pass inboxUnboxPass, canRetry func(context.Context) bool) *inboxUnboxer {
+func newInboxUnboxer(pass inboxUnboxPass) *inboxUnboxer {
 	return &inboxUnboxer{
-		clock:    clock,
-		pass:     pass,
-		canRetry: canRetry,
-		running:  make(map[chat1.ConvIDStr]bool),
+		pass:    pass,
+		running: make(map[chat1.ConvIDStr]bool),
 	}
 }
 
@@ -91,28 +79,11 @@ func (u *inboxUnboxer) finish(convIDs []chat1.ConversationID) (again []chat1.Con
 // without finishing them when ctx ends: the session that owns this unboxer is over.
 func (u *inboxUnboxer) run(ctx context.Context, convIDs []chat1.ConversationID) {
 	for len(convIDs) > 0 {
-		u.attempt(ctx, convIDs)
+		u.pass(ctx, convIDs)
 		if ctx.Err() != nil {
 			return
 		}
 		convIDs = u.finish(convIDs)
-	}
-}
-
-func (u *inboxUnboxer) attempt(ctx context.Context, convIDs []chat1.ConversationID) {
-	backoff := inboxUnboxRetryBackoff
-	for attempt := 1; len(convIDs) > 0; attempt++ {
-		final := attempt == inboxUnboxAttempts || !u.canRetry(ctx)
-		convIDs = u.pass(ctx, convIDs, final)
-		if len(convIDs) == 0 {
-			return
-		}
-		select {
-		case <-u.clock.After(backoff):
-		case <-ctx.Done():
-			return
-		}
-		backoff *= 2
 	}
 }
 
@@ -156,9 +127,7 @@ func (h *UIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.Conversa
 	return nil
 }
 
-func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, convIDs []chat1.ConversationID,
-	final bool,
-) (retry []chat1.ConversationID) {
+func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, convIDs []chat1.ConversationID) {
 	transmit := func(msg any) {
 		select {
 		case transmitCh <- msg:
@@ -167,7 +136,7 @@ func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, conv
 	}
 	uid, err := h.sessionUID(ctx)
 	if err != nil {
-		return nil
+		return
 	}
 	query := chat1.GetInboxLocalQuery{
 		ComputeActiveList: true,
@@ -176,17 +145,14 @@ func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, conv
 	inbox, localizeCb, err := h.G().InboxSource.Read(ctx, uid, types.ConversationLocalizerNonblocking,
 		types.InboxSourceDataSourceAll, nil, &query)
 	if err != nil {
-		h.Debug(ctx, "unboxPass: read failed: final: %v err: %s", final, err)
-		if _, sessErr := h.sessionUID(ctx); sessErr != nil {
-			return nil
-		}
-		if !final && retryableReadError(err) {
-			return convIDs
+		h.Debug(ctx, "unboxPass: read failed: %s", err)
+		if _, ok := err.(storage.AbortedError); ok {
+			return
 		}
 		for _, convID := range convIDs {
 			transmit(unboxMissedResponse{ConvID: convID, Message: err.Error(), Retry: true})
 		}
-		return nil
+		return
 	}
 	// the localizer answers every conv the read returned except self-finalized ones, which it drops
 	username := h.G().Env.GetUsername().String()
@@ -206,23 +172,16 @@ func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, conv
 	}
 	undelivered, err := collectLocalized(ctx, h.clock, inboxUnboxLocalizeTimeout, localizeCb, want,
 		func(conv chat1.ConversationLocal) {
-			switch {
-			case conv.Error == nil:
+			if conv.Error == nil {
 				transmit(conversationResponse{Conv: conv})
-			case conv.Error.Typ == chat1.ConversationErrorType_TRANSIENT && !final:
-				retry = append(retry, conv.GetConvID())
-			default:
+			} else {
 				transmit(failedResponse{Conv: conv})
 			}
 		})
 	if err != nil {
-		return nil
+		return
 	}
-	if _, err := h.sessionUID(ctx); err != nil {
-		return nil
-	}
-	// the localizer is stopped, held by a suspend past the timeout, or dropped the job: retrying in
-	// the pass would wait on it again
+	// the localizer is stopped, held by a suspend past the timeout, or dropped the job
 	for _, convID := range undelivered {
 		transmit(unboxMissedResponse{ConvID: convID, Message: "conversation not unboxed", Retry: true})
 	}
@@ -230,22 +189,6 @@ func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, conv
 	for _, convID := range notFound {
 		transmit(unboxMissedResponse{ConvID: convID, Message: "conversation not found"})
 	}
-	return retry
-}
-
-// retryableReadError reports whether an inbox read that failed with err is worth another attempt in
-// the pass. One that failed offline or under a rate limit fails the same way right after, so it goes
-// to the FetchRetrier instead.
-func retryableReadError(err error) bool {
-	if IsOfflineError(err) != OfflineErrorKindOnline {
-		return false
-	}
-	var chatRateLimit libkb.ChatRateLimitError
-	if errors.As(err, &chatRateLimit) {
-		return false
-	}
-	var status libkb.AppStatusError
-	return !errors.As(err, &status) || (status.Code != libkb.SCRateLimit && status.Code != libkb.SCChatRateLimit)
 }
 
 // collectLocalized hands each conv of want to onLocalized as the localizer delivers it, until all are
