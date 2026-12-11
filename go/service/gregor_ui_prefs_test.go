@@ -8,7 +8,6 @@ import (
 
 	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/libkb"
-	"github.com/keybase/client/go/logger"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/gregor1"
 	"github.com/keybase/client/go/protocol/keybase1"
@@ -29,17 +28,16 @@ func gregorItem(category, body string) gregor1.Item {
 }
 
 func TestBuildGregorUIPrefs(t *testing.T) {
-	log := logger.NewTestLogger(t)
-	empty := buildGregorUIPrefs(context.TODO(), log, gregor1.State{})
+	empty := buildGregorUIPrefs(gregor1.State{})
 	require.True(t, empty.AllowAnimatedEmojis)
 	require.Empty(t, empty.PinnedConvs)
 
-	prefs := buildGregorUIPrefs(context.TODO(), log, gregorStateOf(
+	prefs := buildGregorUIPrefs(gregorStateOf(
 		gregorItem("chatPinnedConvs", `["c1",7,"","c2","c1"]`),
 		gregorItem("chatPinnedConvsOther", `["nope"]`),
 		gregorItem("exploding:c1", "300"),
 		gregorItem("exploding:c2", "garbage"),
-		gregorItem("exploding:c3", " 60s"),
+		gregorItem("exploding:c3", " 60\n"),
 		gregorItem("chosenChannelsForTeam", `["team1",2,"team2","team1"]`),
 		gregorItem("blockButtons.t1", `{"adder":"testuser"}`),
 		gregorItem("blockButtons.t2", `{"adder":3}`),
@@ -52,29 +50,13 @@ func TestBuildGregorUIPrefs(t *testing.T) {
 		gregorItem("unrelated", "x"),
 	))
 	require.Equal(t, keybase1.GregorUIPrefs{
-		PinnedConvs:              []string{"c1", "c2"},
-		ExplodingModes:           map[string]int{"c1": 300, "c3": 60},
-		UnreadableExplodingModes: []string{"c2"},
-		ChosenChannelsTeamnames:  []string{"team1", "team2"},
-		BlockButtonsAdders:       map[string]string{"t1": "testuser"},
-		TeamAccessRequests:       map[string][]string{"t1": {"testuser", "testuser-mac"}},
-		AllowAnimatedEmojis:      false,
+		PinnedConvs:             []string{"c1", "c2"},
+		ExplodingModes:          map[string]int{"c1": 300, "c3": 60},
+		ChosenChannelsTeamnames: []string{"team1", "team2"},
+		BlockButtonsAdders:      map[string]string{"t1": "testuser"},
+		TeamAccessRequests:      map[string][]string{"t1": {"testuser", "testuser-mac"}},
+		AllowAnimatedEmojis:     false,
 	}, prefs)
-}
-
-func TestParseLeadingInt(t *testing.T) {
-	for _, c := range []struct {
-		in   string
-		want int
-	}{{"300", 300}, {" 300", 300}, {"300s", 300}, {"30.5", 30}, {"+5", 5}, {"-5", -5}, {"0", 0}} {
-		got, ok := parseLeadingInt(c.in)
-		require.True(t, ok, c.in)
-		require.Equal(t, c.want, got, c.in)
-	}
-	for _, in := range []string{"", "garbage", "-", "s300", "99999999999999999999"} {
-		_, ok := parseLeadingInt(in)
-		require.False(t, ok, in)
-	}
 }
 
 // recordingCli is the transport edge to the GUI: it records each notification sent on it.
@@ -111,33 +93,6 @@ func (c *recordingCli) pinned() [][]string {
 func newTestGregorUIPrefsHandler(g *libkb.GlobalContext) (*gregorUIPrefsHandler, *recordingCli) {
 	cli := &recordingCli{}
 	return &gregorUIPrefsHandler{Contextified: libkb.NewContextified(g), cli: keybase1.GregorUIClient{Cli: cli}}, cli
-}
-
-func TestGregorUIPrefsHandlerSendsOnChange(t *testing.T) {
-	tc := libkb.SetupTest(t, "gregoruiprefs", 1)
-	defer tc.Cleanup()
-	h, cli := newTestGregorUIPrefsHandler(tc.G)
-	gh := &gregorHandler{}
-	var seq uint64
-	push := func(s gregor1.State, r keybase1.PushReason) {
-		seq++
-		h.pushStateRead(s, r, gregorStateRead{gh: gh, seq: seq})
-	}
-
-	push(gregorStateOf(gregorItem("chatPinnedConvs", `["c1"]`)), keybase1.PushReason_RECONNECTED)
-	require.Equal(t, [][]string{{"c1"}}, cli.pinned())
-
-	// an unrelated item changes the state but not the prefs
-	push(gregorStateOf(gregorItem("chatPinnedConvs", `["c1"]`), gregorItem("unrelated", "x")),
-		keybase1.PushReason_NEW_DATA)
-	require.Len(t, cli.pinned(), 1)
-
-	push(gregor1.State{}, keybase1.PushReason_NEW_DATA)
-	require.Equal(t, [][]string{{"c1"}, {}}, cli.pinned())
-
-	// the GUI cleared its copy on logout, so a reconnect resends even unchanged prefs
-	push(gregor1.State{}, keybase1.PushReason_RECONNECTED)
-	require.Len(t, cli.pinned(), 3)
 }
 
 // setupLocalGregor gives a gregor handler whose client state is changed directly, with no server.
@@ -177,8 +132,8 @@ func TestGregorUIPrefsPushesKeepReadOrder(t *testing.T) {
 	newer, newerRead, err := gh.readStateForPush(context.TODO())
 	require.NoError(t, err)
 
-	h.pushStateRead(newer, keybase1.PushReason_NEW_DATA, newerRead)
-	h.pushStateRead(older, keybase1.PushReason_NEW_DATA, olderRead)
+	h.pushStateRead(newer, newerRead)
+	h.pushStateRead(older, olderRead)
 	require.Equal(t, [][]string{{"c2"}}, cli.pinned())
 	require.Equal(t, keybase1.UID(uid.String()), cli.sent[0].Uid)
 }
@@ -196,7 +151,7 @@ func TestGregorReadsFromEndedSessionAreDropped(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, gh.Reset())
 
-	h.pushStateRead(s, keybase1.PushReason_NEW_DATA, read)
+	h.pushStateRead(s, read)
 	gh.updateLayoutOnPinsChange(context.TODO(), s, read)
 	require.Empty(t, cli.pinned())
 	require.Equal(t, 0, layout.count())

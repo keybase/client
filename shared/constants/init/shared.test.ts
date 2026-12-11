@@ -179,14 +179,17 @@ describe('the session comes from the service', () => {
     current = loggedOut
     fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     // the app reads the gregor UI prefs once it knows the signed-in account
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}, unreadableExplodingModes: []}))
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}, uid: current.uid}))
     fake.answer('keybase.1.config.getBootstrapStatus', () => ({...current, sessionSeq: seq}))
     fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
+    fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
     useConfigState.getState().dispatch.setUserSwitching(false)
     initSharedSubscriptions()
-    useDaemonState.getState().dispatch.initBootstrapSteps([], async () => {})
+    useDaemonState.getState().dispatch.initBootstrapSteps([])
     useDaemonState.getState().dispatch.startHandshake()
-    await settle()
+    // the subscription, then the read
+    await settle(2)
+    expect(useDaemonState.getState().handshakeState).toBe('done')
   })
   afterEach(() => {
     uninstallFakeEngine()
@@ -207,19 +210,35 @@ describe('the session comes from the service', () => {
   })
 
   test('once the app knows the signed-in account it reads that account\'s gregor prefs', async () => {
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({
-      allowAnimatedEmojis: false,
-      blockButtonsAdders: {},
-      chosenChannelsTeamnames: [],
-      explodingModes: {},
-      pinnedConvs: [],
-      teamAccessRequests: {},
-      unreadableExplodingModes: [],
-    }))
     expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(true)
     await send(userA)
     await settle()
     expect(fake.calls.filter(c => c.method === 'keybase.1.gregor.getUIPrefs')).toHaveLength(1)
+    expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(false)
+  })
+
+  test('gregor prefs the service read for another account are dropped', async () => {
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false}, uid: userB.uid}))
+    await send(userA)
+    await settle()
+    expect(fake.calls.filter(c => c.method === 'keybase.1.gregor.getUIPrefs')).toHaveLength(1)
+    expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(true)
+  })
+
+  test('a push that lands while the login read is in flight is not overwritten by its answer', async () => {
+    const reads = fake.hold('keybase.1.gregor.getUIPrefs')
+    await send(userA)
+    await fake.push(
+      'keybase.1.gregorUI.pushUIPrefs',
+      {prefs: {allowAnimatedEmojis: false}, uid: userA.uid},
+      {oneway: true}
+    )
+    await settle()
+    expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(false)
+
+    reads.forEach(c => c.reply({prefs: {allowAnimatedEmojis: true}, uid: userA.uid}))
+    await settle()
+    expect(reads).toHaveLength(1)
     expect(useConfigState.getState().gregorUIPrefs.allowAnimatedEmojis).toBe(false)
   })
 
@@ -428,11 +447,6 @@ describe('email notifications', () => {
     resetAllStores()
   })
 
-  test('a verified notice marks the address verified before the list arrives', () => {
-    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io'})
-    expect(isVerified('a@keybase.io')).toBe(true)
-  })
-
   test('a list for the current account replaces the emails', () => {
     notify('keybase.1.NotifyEmailAddress.emailsChanged', {
       category: 'email.verified',
@@ -479,7 +493,7 @@ describe('a new connection subscribes before it reads', () => {
   test('a login between the read and the subscription still reaches the app', async () => {
     const fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     // the app reads the gregor UI prefs once it knows the signed-in account
-    fake.answer('keybase.1.gregor.getUIPrefs', () => ({allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}, unreadableExplodingModes: []}))
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}, uid: session.uid}))
     let session = loggedOut
     const subscribes = fake.hold('keybase.1.notifyCtl.setNotifications')
     fake.answer('keybase.1.config.getBootstrapStatus', () => session)

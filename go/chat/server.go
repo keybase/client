@@ -507,10 +507,7 @@ func (h *Server) NewConversationLocal(ctx context.Context, arg chat1.NewConversa
 		if err != nil {
 			h.Debug(ctx, "NewConversationLocal: unable to post new channel system message: %v", err)
 		}
-	}
-
-	// the channel exists from here, whether or not the unhide below works
-	if created {
+		// the channel exists from here, whether or not the unhide below works
 		notifyTeamChannelsChanged(ctx, h.G(), conv.GetMembersType(), conv.GetTopicType(), conv.Info.Triple.Tlfid)
 	}
 
@@ -523,6 +520,7 @@ func (h *Server) NewConversationLocal(ctx context.Context, arg chat1.NewConversa
 			return res, err
 		}
 	}
+
 	return res, nil
 }
 
@@ -2471,27 +2469,23 @@ func (h *Server) SearchInbox(ctx context.Context, arg chat1.SearchInboxArg) (res
 		for searchHit := range hitUICh {
 			if opts.ConvID == nil {
 				numHits += len(searchHit.Hits)
-				select {
-				case <-ctx.Done():
+				if ctx.Err() != nil {
 					return nil
-				default:
-					_ = chatUI.ChatSearchInboxHit(ctx, chat1.ChatSearchInboxHitArg{
-						SearchHit: searchHit,
-					})
 				}
+				_ = chatUI.ChatSearchInboxHit(ctx, chat1.ChatSearchInboxHitArg{
+					SearchHit: searchHit,
+				})
 				continue
 			}
 			fresh := unsentSearchHits(sent, searchHit.Hits)
 			numHits += len(fresh)
 			for _, hit := range fresh {
-				select {
-				case <-ctx.Done():
+				if ctx.Err() != nil {
 					return nil
-				default:
-					_ = chatUI.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
-						SearchHit: hit,
-					})
 				}
+				_ = chatUI.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
+					SearchHit: hit,
+				})
 			}
 		}
 		return nil
