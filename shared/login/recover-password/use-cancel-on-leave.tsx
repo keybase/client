@@ -5,34 +5,28 @@ import {cancelRecoverPassword, hasRecoverPasswordCancel} from './flow'
 // Go waits on the prompt a screen shows, so the user taking it away must answer it. Only a back press,
 // Android back or a native dismissal (DISMISS, from native-stack's onDismissed) is the user's: the
 // flow's next screen replacing this one, or the logged-in root taking over, is not an answer.
-export const useCancelRecoverPasswordOnLeave = () => {
+//
+// With block (the paper key and device screens, whose answer is the flow's own navigation: back to
+// the device choice, or up), a back press is blocked and turned into that answer instead. Swipe-back
+// is off on those screens, since a native swipe cannot be blocked.
+export const useCancelRecoverPasswordOnLeave = ({block = false} = {}) => {
   // Absent outside a navigator (storybook).
   const navigation = React.useContext(NavigationContext)
   React.useEffect(() => {
     if (!navigation) return
     return navigation.addListener('beforeRemove', e => {
       const {type} = e.data.action
-      if (type === 'POP' || type === 'GO_BACK' || type === 'DISMISS') {
-        cancelRecoverPassword()
-      }
-    })
-  }, [navigation])
-}
-
-// The paper key and device screens answer their prompt with the flow's own navigation (back to the
-// device choice, or up), so a back press (Android back included) is turned into that answer: the
-// removal is blocked, and the answer, run once it settles, navigates. Swipe-back is off on these
-// screens, since a native swipe cannot be blocked.
-export const useAnswerRecoverPasswordOnBack = () => {
-  const navigation = React.useContext(NavigationContext)
-  React.useEffect(() => {
-    if (!navigation) return
-    return navigation.addListener('beforeRemove', e => {
-      const {type} = e.data.action
-      if ((type === 'POP' || type === 'GO_BACK') && hasRecoverPasswordCancel()) {
+      const back = type === 'POP' || type === 'GO_BACK'
+      if (!block) {
+        if (back || type === 'DISMISS') {
+          cancelRecoverPassword()
+        }
+      } else if (back && hasRecoverPasswordCancel()) {
         e.preventDefault()
+        // Runs whichever cancel is current one tick later, once the blocked removal has settled;
+        // if a new prompt replaced the handle meanwhile, that prompt is the one declined, as intended.
         setTimeout(cancelRecoverPassword, 0)
       }
     })
-  }, [navigation])
+  }, [navigation, block])
 }

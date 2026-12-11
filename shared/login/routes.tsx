@@ -125,7 +125,7 @@ export const newRoutes = defineRouteMap({
   },
   recoverPasswordDeviceSelector: {
     getOptions: {
-      // a native swipe cannot be turned into the flow's answer (useAnswerRecoverPasswordOnBack)
+      // a native swipe cannot be turned into the flow's answer (useCancelRecoverPasswordOnLeave)
       gestureEnabled: false,
       ...(isIOS ? recoverBackItems(cancelRecoverPassword) : {headerLeft: () => <RecoverCancelLeft />}),
       title: 'Recover password',
@@ -155,7 +155,7 @@ export const newRoutes = defineRouteMap({
   recoverPasswordPaperKey: {
     getOptions: {
       ...recoverPasswordGetOptions,
-      // a native swipe cannot be turned into the flow's answer (useAnswerRecoverPasswordOnBack)
+      // a native swipe cannot be turned into the flow's answer (useCancelRecoverPasswordOnLeave)
       gestureEnabled: false,
       ...(isIOS ? recoverBackItems(cancelRecoverPassword) : {headerLeft: () => <RecoverCancelLeft />}),
     },
