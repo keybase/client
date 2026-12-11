@@ -1058,13 +1058,12 @@ func removeMemberFromSubtree(mctx libkb.MetaContext, targetTeamID keybase1.TeamI
 		if err != nil {
 			return fmt.Errorf("could not load subteam %s: %w", membership.TeamName, err)
 		}
-		if status == keybase1.TeamTreeMembershipStatus_ERROR {
-			return fmt.Errorf("could not load subteam %s: %s", membership.TeamName,
-				membership.Result.Error().Message)
-		}
 		if status != keybase1.TeamTreeMembershipStatus_OK {
-			return fmt.Errorf("removeMemberFromSubtree: unexpectedly got a non-OK status for %s: %v",
-				membership.TeamName, status)
+			reason := status.String()
+			if status == keybase1.TeamTreeMembershipStatus_ERROR {
+				reason = membership.Result.Error().Message
+			}
+			return fmt.Errorf("could not load subteam %s: %s", membership.TeamName, reason)
 		}
 	}
 	var errs []error
