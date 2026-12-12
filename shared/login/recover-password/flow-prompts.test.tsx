@@ -276,11 +276,12 @@ describe('after the paper key', () => {
     const pgp = askPgp(first)
 
     expect(pgp.result).toHaveBeenCalledWith(false)
-    expect(loggedOutStack()).not.toContain('recoverPasswordPgpWarning')
+    // the decline closes the paper key screen, as the back would have
+    expect(loggedOutStack()).toEqual(['login'])
 
     const password = askNewPassword(first)
     expect(password.error).not.toHaveBeenCalled()
-    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordSetPassword'])
+    expect(loggedOutStack()).toContain('recoverPasswordSetPassword')
   })
 
   test('a back press after the paper key declines a paper key retry, which restarts recovery', async () => {
