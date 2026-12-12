@@ -18,8 +18,8 @@ type Props = {
   usernames?: Array<string> // undefined means the user themself
 }
 
-// bulkAddToManyConvs changes who is in each of these channels, and nothing recomputes
-// their participants on its own - see refreshConversationParticipants.
+// bulkAddToManyConvs changes who is in each of these channels, so it refreshes
+// their participants - see refreshConversationParticipants.
 export const addMembersToChannels = async (
   conversationIDKeys: ReadonlyArray<T.Chat.ConversationIDKey>,
   usernames: ReadonlyArray<string>
