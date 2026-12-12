@@ -57,6 +57,7 @@ func (c *TeamMemberCountCache) notifyLoop(ctx context.Context) {
 		select {
 		case <-c.notifyCh:
 			ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+			c.g.NotifyRouter.HandleTeamChanged(ctx, "", keybase1.TeamChangedKinds{MemberCount: true}, 0)
 			c.g.NotifyRouter.HandleTeamMetadataUpdate(ctx)
 			cancel()
 		case <-ctx.Done():
@@ -66,9 +67,9 @@ func (c *TeamMemberCountCache) notifyLoop(ctx context.Context) {
 }
 
 // Set caches a team's member count. With notify, a new or changed count
-// schedules a teamMetadataUpdate, because the teams list shows the cached count
-// in place of the server's. A first insert counts as a change: the server's
-// count can differ from the locally computed one.
+// schedules a teamChanged (and a teamMetadataUpdate), because the teams list
+// shows the cached count in place of the server's. A first insert counts as a
+// change: the server's count can differ from the locally computed one.
 func (c *TeamMemberCountCache) Set(teamID keybase1.TeamID, count int, notify bool) {
 	c.lock.Lock()
 	defer c.lock.Unlock()

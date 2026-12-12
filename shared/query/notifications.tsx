@@ -1,9 +1,8 @@
 import * as T from '@/constants/types'
 import type * as EngineGen from '@/constants/rpc'
-import {subscribeToEngineAction, useEngineActionListener} from '@/engine/action-listener'
+import {subscribeToEngineAction} from '@/engine/action-listener'
 import {useCurrentUserState} from '@/stores/current-user'
 import {refreshMethod} from './cache'
-import {forgetLoad, reviveLoad} from './use-rpc-data'
 
 type Rpc = {readonly method: string}
 type Stale = {
@@ -14,35 +13,29 @@ type Stale = {
   readonly debounceMs?: number
 }
 
-/** team notices come one per message in a busy team */
-export const teamNoticeDebounceMs = 2_000
-const teamNotice = {debounceMs: teamNoticeDebounceMs}
-
-/**
- * Keep a useLoadData keyed by a team ID in step with that team's notices: a change reloads it (and
- * brings back a team left and rejoined), and a deleted or left team drops it.
- */
-export const useTeamLoadNotices = (name: string, teamID: T.Teams.TeamID, enabled: boolean) => {
-  useEngineActionListener(
-    'keybase.1.NotifyTeam.teamChangedByID',
-    action => {
-      if (action.payload.params.teamID === teamID) {
-        reviveLoad(name, teamID, teamNoticeDebounceMs)
-      }
-    },
-    enabled
-  )
-  const onGone = (action: {payload: {params: {teamID: T.Teams.TeamID}}}) => {
-    if (action.payload.params.teamID === teamID) {
-      forgetLoad(name, teamID)
-    }
-  }
-  useEngineActionListener('keybase.1.NotifyTeam.teamDeleted', onGone, enabled)
-  useEngineActionListener('keybase.1.NotifyTeam.teamExit', onGone, enabled)
-}
-const teamsList: Stale = {rpc: T.RPCGen.teamsTeamListUnverifiedRpcPromise, ...teamNotice}
-const teamsRoleMap: Stale = {rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise, ...teamNotice}
 const devices: Stale = {rpc: T.RPCGen.deviceDeviceHistoryListRpcPromise}
+
+const teamChangedParams = (action: EngineGen.Actions) =>
+  action.type === 'keybase.1.NotifyTeam.teamChanged' ? action.payload.params : undefined
+
+// the teams list shows each team's name, your role, its member count, settings
+// and your showcase of it. roleMap is in as well as roles: the service has no
+// per-team roles to send when it had no role map to compare a new one against.
+const changesTeamsList = (action: EngineGen.Actions) => {
+  const kinds = teamChangedParams(action)?.kinds
+  return (
+    !!kinds &&
+    (kinds.membership ||
+      kinds.roles ||
+      kinds.roleMap ||
+      kinds.renamed ||
+      kinds.settings ||
+      kinds.memberCount ||
+      kinds.exited ||
+      kinds.deleted ||
+      kinds.memberShowcase)
+  )
+}
 
 const isOurUser = (action: EngineGen.Actions) =>
   action.type === 'keybase.1.NotifyUsers.userChanged' &&
@@ -54,11 +47,17 @@ const staleOn: Partial<Record<EngineGen.ActionType, ReadonlyArray<Stale>>> = {
   // here, or a refresh that finds new links on our sigchain), once its cached copy of us is dropped, so
   // a reload sees the change.
   'keybase.1.NotifyDeviceHistory.deviceHistoryChanged': [devices],
-  'keybase.1.NotifyTeam.teamChangedByID': [teamsList, teamsRoleMap],
-  'keybase.1.NotifyTeam.teamDeleted': [teamsList, teamsRoleMap],
-  'keybase.1.NotifyTeam.teamExit': [teamsList, teamsRoleMap],
-  'keybase.1.NotifyTeam.teamMetadataUpdate': [teamsList],
-  'keybase.1.NotifyTeam.teamRoleMapChanged': [teamsList, teamsRoleMap],
+  'keybase.1.NotifyTeam.teamChanged': [
+    // The list spans every team, so its changes come in bursts across teams: one gregor team.change
+    // carries a row per team, a new role map sends one per team whose role changed, and a local
+    // change is echoed back by the server.
+    {debounceMs: 2_000, rpc: T.RPCGen.teamsTeamListUnverifiedRpcPromise, when: changesTeamsList},
+    {
+      debounceMs: 2_000,
+      rpc: T.RPCGen.teamsGetTeamRoleMapRpcPromise,
+      when: a => !!teamChangedParams(a)?.kinds.roleMap,
+    },
+  ],
   'keybase.1.NotifyUsers.userChanged': [{rpc: T.RPCGen.userProofSuggestionsRpcPromise, when: isOurUser}],
 }
 
