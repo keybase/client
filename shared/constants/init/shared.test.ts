@@ -191,11 +191,14 @@ describe('the session comes from the service', () => {
     fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}, uid: current.uid}))
     fake.answer('keybase.1.config.getBootstrapStatus', () => ({...current, sessionSeq: seq}))
     fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
+    fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
     useConfigState.getState().dispatch.setUserSwitching(false)
     initSharedSubscriptions()
-    useDaemonState.getState().dispatch.initBootstrapSteps([], async () => {})
+    useDaemonState.getState().dispatch.initBootstrapSteps([])
     useDaemonState.getState().dispatch.startHandshake()
-    await settle()
+    // the subscription, then the read
+    await settle(2)
+    expect(useDaemonState.getState().handshakeState).toBe('done')
   })
   afterEach(() => {
     uninstallFakeEngine()
@@ -600,8 +603,6 @@ describe('a new connection', () => {
     expect(useConfigState.getState().loggedIn).toBe(true)
   })
 
-  const subscribeCalls = () => fake.calls.filter(c => c.method === 'keybase.1.notifyCtl.setNotifications').length
-
   // A connection left unsubscribed would run with no notifications at all
   test('a failed subscription fails the attempt and the retry subscribes again', async () => {
     let attempts = 0
@@ -645,24 +646,6 @@ describe('a new connection', () => {
         await tick()
       }
     }
-
-    test('a subscription that never settles fails the attempt so the retry subscribes again', async () => {
-      fake.hold('keybase.1.notifyCtl.setNotifications')
-      onEngineConnected()
-      await advance(0)
-      expect(subscribeCalls()).toBe(1)
-
-      fake.answer('keybase.1.notifyCtl.setNotifications', () => {
-        subscribed = true
-        return null
-      })
-      for (let i = 0; i < 120 && useDaemonState.getState().handshakeState !== 'done'; i++) {
-        await advance(1000)
-      }
-
-      expect(useDaemonState.getState().handshakeState).toBe('done')
-      expect(subscribeCalls()).toBe(2)
-    })
 
     // Both connections' subscriptions land on the live link; only the newer one's UIs register
     test('a connection superseded before its subscription lands registers no UIs', async () => {

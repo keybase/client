@@ -117,69 +117,6 @@ const loadChatStaticConfigStep = async () => {
   useConfigState.getState().dispatch.setChatStaticConfig(staticConfig);
 };
 
-// The subscription gates the handshake, so one that never settles would hold the splash forever
-const subscribeTimeoutMs = 10000;
-
-// The service sends a notification only to a connection subscribed to its channel, so nothing is
-// read on a connection before it subscribes.
-const subscribeNotifications = async () => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error("Subscribing to notifications timed out")),
-      subscribeTimeoutMs,
-    );
-  });
-  try {
-    await Promise.race([
-      // prettier-ignore
-      T.RPCGen.notifyCtlSetNotificationsRpcPromise({
-        channels: {
-          allowChatNotifySkips: true, app: true, audit: true, badges: true, chat: true, chatarchive: true,
-          chatattachments: true, chatdev: false, chatemoji: false, chatemojicross: false, chatkbfsedits: false,
-          deviceclone: false, ephemeral: false, favorites: false, featuredBots: false, kbfs: true, kbfsdesktop: !isMobile,
-          devicehistory: true, kbfslegacy: false, kbfsrequest: false, kbfssubscription: true, keyfamily: false, notifysimplefs: true,
-          paperkeys: false, pgp: true, reachability: false, runtimestats: false, saltpack: true, service: true, session: true,
-          team: true, teamChanged: true, teambot: false, tracking: true, users: true, wallet: false,
-        },
-      }),
-      timedOut,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
-// One per connection. The handshake's step subscribes it; a failed attempt throws so the handshake
-// retries, and the retry calls the service again. `subscribed` settles once an attempt succeeds.
-type ConnectionSubscription = {
-  attempt?: Promise<void>;
-  onSubscribed: () => void;
-  subscribed: Promise<void>;
-};
-const newConnectionSubscription = (): ConnectionSubscription => {
-  let onSubscribed = () => {};
-  const subscribed = new Promise<void>((resolve) => {
-    onSubscribed = resolve;
-  });
-  return { onSubscribed, subscribed };
-};
-let connectionSubscription = newConnectionSubscription();
-
-const subscribeNotificationsStep = async () => {
-  const sub = connectionSubscription;
-  // An attempt in flight or one that succeeded is reused: later handshake retries on this
-  // connection, the splash's Reload included, don't subscribe again once a subscribe succeeded
-  sub.attempt ??= subscribeNotifications().then(
-    sub.onSubscribed,
-    (error: unknown) => {
-      sub.attempt = undefined;
-      throw error;
-    },
-  );
-  await sub.attempt;
-};
-
 export const loadAccountsStep = async () => {
   const refreshAccounts = useConfigState.getState().dispatch.refreshAccounts;
   // refreshAccounts is local (config/keychain + offline uidmap). Handshake must
@@ -573,38 +510,38 @@ const onNavStateChanged = (
   onChatRouteChanged(prev, next);
 };
 
+let connections = 0;
 export const onEngineConnected = () => {
-  const sub = newConnectionSubscription();
-  connectionSubscription = sub;
-  {
-    const registerUIs = async () => {
-      try {
-        // Registering the identify UI is when the service resends the badge state, so it must
-        // come after the subscription or the badges it sends are dropped
-        await sub.subscribed;
-        // A newer connection registers its own UIs
-        if (sub !== connectionSubscription) {
-          return;
-        }
-        await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
-        await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
-        logger.info("Registered Chat UI");
-        await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
-        logger.info("Registered home UI");
-        await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
-        logger.info("Registered secret ui");
-        await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
-        logger.info("Registered identify ui");
-        await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
-        logger.info("Registered rekey ui");
-      } catch (error) {
-        logger.error("Error in registering UIs:", error);
-      }
-    };
-    ignorePromise(registerUIs());
-  }
+  const connection = ++connections;
   useConfigState.getState().dispatch.onEngineConnected();
-  useDaemonState.getState().dispatch.startHandshake();
+  const daemon = useDaemonState.getState().dispatch;
+  daemon.startHandshake();
+  const subscribed = daemon.whenSubscribed();
+  const registerUIs = async () => {
+    try {
+      // Registering the identify UI is when the service resends the badge state, so it must
+      // come after the subscription or the badges it sends are dropped
+      await subscribed;
+      // A newer connection registers its own UIs
+      if (connection !== connections) {
+        return;
+      }
+      await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
+      await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
+      logger.info("Registered Chat UI");
+      await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
+      logger.info("Registered home UI");
+      await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
+      logger.info("Registered secret ui");
+      await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
+      logger.info("Registered identify ui");
+      await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
+      logger.info("Registered rekey ui");
+    } catch (error) {
+      logger.error("Error in registering UIs:", error);
+    }
+  };
+  ignorePromise(registerUIs());
 };
 
 export const onEngineDisconnected = () => {
@@ -625,7 +562,7 @@ export const initSharedSubscriptions = (
       loadChatStaticConfigStep,
       loadAccountsStep,
       ...platformBootstrapSteps,
-    ], subscribeNotificationsStep);
+    ]);
 
   // HMR cleanup: unsubscribe old store subscriptions before re-subscribing
   for (const unsub of _sharedUnsubs) unsub();

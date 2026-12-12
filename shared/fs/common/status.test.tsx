@@ -168,7 +168,8 @@ test('a reconnect subscribes again and rereads the journal', async () => {
     uid: 'uid',
     username: 'testuser',
   }))
-  useDaemonState.getState().dispatch.initBootstrapSteps([], async () => {})
+  fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
+  useDaemonState.getState().dispatch.initBootstrapSteps([])
   act(() => useDaemonState.getState().dispatch.startHandshake())
   await flush()
   await renderStatus()
