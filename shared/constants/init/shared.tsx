@@ -161,26 +161,30 @@ const loadStartupSettings = () => {
   useSettingsContactsState.getState().dispatch.loadContactImportEnabled();
 };
 
-const refreshStartupChat = () => {
+const refreshStartupChat = (reason: "bootstrap" | "reconnected") => {
   // On phone, let the focused inbox screen trigger the first refresh so hidden chatRoot
   // mounts behind a pushed conversation do not pay inbox startup cost.
   if (!isPhone && useCurrentUserState.getState().username) {
-    ignorePromise(useInboxLayoutState.getState().dispatch.refresh("bootstrap"));
+    ignorePromise(useInboxLayoutState.getState().dispatch.refresh(reason));
   }
 };
 
 // Loads that want a logged-in user but shouldn't compete with first paint
-const scheduleStartupOrReloginWork = () => {
-  const f = async () => {
+const afterFirstPaint = (f: () => void) => {
+  const wait = async () => {
     await timeoutPromise(1000);
-    requestAnimationFrame(() => {
-      requestFollowerInfoForStartup();
-      ignorePromise(updateServerConfigForStartup());
-      loadStartupSettings();
-      refreshStartupChat();
-    });
+    requestAnimationFrame(f);
   };
-  ignorePromise(f());
+  ignorePromise(wait());
+};
+
+const scheduleStartupOrReloginWork = () => {
+  afterFirstPaint(() => {
+    requestFollowerInfoForStartup();
+    ignorePromise(updateServerConfigForStartup());
+    loadStartupSettings();
+    refreshStartupChat("bootstrap");
+  });
 };
 
 // After an offline stretch, reread the session to pick up what the service learned while we could
@@ -210,6 +214,38 @@ const onLoggedInChanged = (loggedIn: ConfigState["loggedIn"]) => {
     useBlockButtonsState.getState().dispatch.resetState();
   }
   ignorePromise(useConfigState.getState().dispatch.refreshAccounts());
+};
+
+// A new connection may have missed notifications. A login reloads what they keep current, so a
+// handshake that leaves the same user logged in reloads it here.
+let uidAtHandshakeStart = "";
+const onHandshakeStateChanged = (
+  state: DaemonState["handshakeState"],
+) => {
+  const { loggedIn } = useConfigState.getState();
+  const { uid } = useCurrentUserState.getState();
+  if (state === "loading") {
+    uidAtHandshakeStart = loggedIn ? uid : "";
+  } else if (
+    state === "done" &&
+    loggedIn &&
+    uid &&
+    uid === uidAtHandshakeStart
+  ) {
+    afterFirstPaint(() => {
+      // a switch or logout during the wait makes this another account's reload
+      if (
+        useCurrentUserState.getState().uid !== uid ||
+        !useConfigState.getState().loggedIn ||
+        useConfigState.getState().userSwitching
+      ) {
+        return;
+      }
+      requestFollowerInfoForStartup();
+      // The service's chat sync runs when it reaches the server, not when the app reconnects to it
+      refreshStartupChat("reconnected");
+    });
+  }
 };
 
 const onRevokedTriggerChanged = () => {
@@ -474,29 +510,38 @@ const onNavStateChanged = (
   onChatRouteChanged(prev, next);
 };
 
+let connections = 0;
 export const onEngineConnected = () => {
-  {
-    const registerUIs = async () => {
-      try {
-        await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
-        await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
-        logger.info("Registered Chat UI");
-        await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
-        logger.info("Registered home UI");
-        await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
-        logger.info("Registered secret ui");
-        await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
-        logger.info("Registered identify ui");
-        await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
-        logger.info("Registered rekey ui");
-      } catch (error) {
-        logger.error("Error in registering UIs:", error);
-      }
-    };
-    ignorePromise(registerUIs());
-  }
+  const connection = ++connections;
   useConfigState.getState().dispatch.onEngineConnected();
-  useDaemonState.getState().dispatch.startHandshake();
+  const daemon = useDaemonState.getState().dispatch;
+  daemon.startHandshake();
+  const subscribed = daemon.whenSubscribed();
+  const registerUIs = async () => {
+    try {
+      // Registering the identify UI is when the service resends the badge state, so it must
+      // come after the subscription or the badges it sends are dropped
+      await subscribed;
+      // A newer connection registers its own UIs
+      if (connection !== connections) {
+        return;
+      }
+      await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
+      await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
+      logger.info("Registered Chat UI");
+      await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
+      logger.info("Registered home UI");
+      await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
+      logger.info("Registered secret ui");
+      await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
+      logger.info("Registered identify ui");
+      await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
+      logger.info("Registered rekey ui");
+    } catch (error) {
+      logger.error("Error in registering UIs:", error);
+    }
+  };
+  ignorePromise(registerUIs());
 };
 
 export const onEngineDisconnected = () => {
@@ -547,6 +592,11 @@ export const initSharedSubscriptions = (
       useDaemonState,
       (s) => s.bootstrapStatus,
       onBootstrapStatusChanged,
+    ),
+    subscribeValue(
+      useDaemonState,
+      (s) => s.handshakeState,
+      onHandshakeStateChanged,
     ),
   );
   _sharedUnsubs.push(watchChatSelection());
