@@ -99,16 +99,22 @@ export const startRecoverPassword = ({
     // An answered screen stays up until Go's next prompt replaces it, and a back press meanwhile
     // finds no prompt to cancel. It declines that next prompt instead: each prompt handler calls
     // declinedEarly once its cancel is set, which answers with that cancel and skips the screen.
-    let declineNextPrompt = false
-    const cancelNextPrompt = () =>
+    // The paper key screen blocks that back press and stays up, so its decline also closes it, as
+    // the back would have; a declined paper key retry restarts recovery in its place instead.
+    let declineNextPrompt: undefined | {closeScreen: boolean}
+    const cancelNextPrompt = (closeScreen = false) =>
       setHandle(slots.cancel, () => {
         clearSlots(slots.cancel)
-        declineNextPrompt = true
+        declineNextPrompt = {closeScreen}
       })
-    const declinedEarly = () => {
+    const declinedEarly = ({restarts = false} = {}) => {
       if (!declineNextPrompt) return false
-      declineNextPrompt = false
+      const {closeScreen} = declineNextPrompt
+      declineNextPrompt = undefined
       cancelRecoverPassword()
+      if (closeScreen && !restarts) {
+        navigateUp()
+      }
       return true
     }
     try {
@@ -209,10 +215,10 @@ export const startRecoverPassword = ({
                 wrapErrors((passphrase: string) => {
                   clear()
                   response.result({passphrase, storeSecret: false})
-                  cancelNextPrompt()
+                  cancelNextPrompt(true)
                 })
               )
-              if (declinedEarly()) return
+              if (declinedEarly({restarts: true})) return
               navigateAppend(
                 {
                   name: 'recoverPasswordPaperKey',
