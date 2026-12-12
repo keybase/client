@@ -910,9 +910,7 @@ var tlfIDToTeamID = newTlfIDToTeamIDMap()
 
 // notifyTeamChannelsChanged sends teamChanged (channels) after this device
 // creates, deletes, renames or re-describes a team channel: the team sigchain
-// does not change, so nothing else tells the team's listeners. It sends from a
-// goroutine, so the caller (the outbox loop, chat RPCs) does not wait on the
-// in-process listeners.
+// does not change, so nothing else tells the team's listeners.
 func notifyTeamChannelsChanged(ctx context.Context, g *globals.Context,
 	membersType chat1.ConversationMembersType, topicType chat1.TopicType, tlfID chat1.TLFID,
 ) {
@@ -924,8 +922,5 @@ func notifyTeamChannelsChanged(ctx context.Context, g *globals.Context,
 		g.GetLog().CDebugf(ctx, "notifyTeamChannelsChanged: bad team ID %s: %v", tlfID, err)
 		return
 	}
-	go func() {
-		g.NotifyRouter.HandleTeamChanged(context.WithoutCancel(ctx), teamID,
-			keybase1.TeamChangedKinds{Channels: true}, 0)
-	}()
+	g.NotifyRouter.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{Channels: true}, 0)
 }
