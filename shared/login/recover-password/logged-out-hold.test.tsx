@@ -9,6 +9,7 @@ import * as NavTree from '@/constants/nav-tree'
 import {navigationRef} from '@/constants/navigator'
 import {resetAllStores} from '@/util/zustand'
 import {useConfigState} from '@/stores/config'
+import {useDaemonState} from '@/stores/daemon'
 import {useLoggedInScreens} from '@/router-v2/logged-in-screens'
 import {holdLoggedOutLink, releaseLoggedOutLink, useLinksLoggedIn} from '@/router-v2/logged-out-share'
 import {_onEngineIncoming, initSharedSubscriptions} from '@/constants/init/shared'
@@ -214,22 +215,31 @@ describe('the run ends on what the daemon says', () => {
     registered: true,
     uid: loggedIn ? 'uid-1' : '',
     userReacjis: {skinTone: T.RPCGen.ReacjiSkinTone.none, topReacjis: []},
+    sessionSeq,
     username: loggedIn ? 'testuser' : '',
   })
   let daemonLoggedIn = false
+  // the service numbers each session it announces and a read carries the latest number; the
+  // daemon store keeps the last one across a reset, so this only grows
+  let sessionSeq = 0
   const notifyLogin = async () => {
     daemonLoggedIn = true
-    await fake.push('keybase.1.NotifySession.loggedIn', {signedUp: false, username: 'testuser'}, {oneway: true})
+    sessionSeq++
+    await fake.push('keybase.1.NotifySession.sessionChanged', {status: status(true)}, {oneway: true})
     await flush()
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     daemonLoggedIn = false
     uninstallFakeEngine()
     fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     fake.answer('keybase.1.config.getBootstrapStatus', () => status(daemonLoggedIn))
     fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
     initSharedSubscriptions()
+    // The app has read the session, as its handshake does: the daemon store holds the logged-out
+    // session and applies the pushes that follow. A store reset keeps the session the previous
+    // test left, so without this read it would still say logged in.
+    await useDaemonState.getState().dispatch.readSessionFromDaemon('the test starts logged out')
   })
 
   // Through Save: Go has the new password and is logged in, and has not said so yet.
@@ -286,6 +296,8 @@ describe('the run ends on what the daemon says', () => {
   test('a failed run the daemon still reads as logged in shows the app it is logged in to', async () => {
     await mount()
     const {reply} = await toSaved()
+    // the service announces the login it could not undo, so the session it reads is a newer one
+    sessionSeq++
     reply(fakeError(T.RPCGen.StatusCode.scgeneric, 'password change failed'))
     await flush()
     expect(roots).toEqual(['loggedOut', 'loggedIn'])

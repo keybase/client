@@ -29,6 +29,10 @@ func (noopNotifySession) ClientOutOfDate(context.Context, keybase1.ClientOutOfDa
 	return nil
 }
 
+func (noopNotifySession) SessionChanged(context.Context, keybase1.BootstrapStatus) error {
+	return nil
+}
+
 // NotifyRecorder is a connection registered with a NotifyRouter, for tests.
 // It records the notifications and calls sent to it in the order they were
 // written: each is decoded inside the transport's Write, so it is recorded
@@ -44,10 +48,17 @@ type NotifyRecorder struct {
 // RecordedNotify is one notification or call a NotifyRecorder saw.
 type RecordedNotify struct {
 	Method string
+	arg    []byte
 }
 
 func newRecorderHandle() *codec.MsgpackHandle {
 	return &codec.MsgpackHandle{WriteExt: true, RawToString: true}
+}
+
+// Decode decodes the message's single argument, e.g. into a
+// keybase1.SessionChangedArg.
+func (r RecordedNotify) Decode(v any) error {
+	return codec.NewDecoderBytes(r.arg, newRecorderHandle()).Decode(v)
 }
 
 // NewNotifyRecorder adds a connection to g's router and registers it for the
@@ -124,8 +135,15 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 	if method == "" {
 		return 0, errors.New("NotifyRecorder: not a call or a notification")
 	}
+	args, _ := frame[2].([]any)
+	var arg []byte
+	if len(args) > 0 {
+		if err := codec.NewEncoderBytes(&arg, newRecorderHandle()).Encode(args[0]); err != nil {
+			return 0, err
+		}
+	}
 	c.mu.Lock()
-	c.msgs = append(c.msgs, RecordedNotify{Method: method})
+	c.msgs = append(c.msgs, RecordedNotify{Method: method, arg: arg})
 	c.mu.Unlock()
 	return c.Conn.Write(b)
 }
