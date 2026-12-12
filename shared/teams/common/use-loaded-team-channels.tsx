@@ -1,11 +1,11 @@
 import * as C from '@/constants'
 import * as Chat from '@/constants/chat'
 import * as T from '@/constants/types'
+import {subscribeToEngineAction} from '@/engine/action-listener'
 import logger from '@/logger'
 import * as React from 'react'
-import {registerTeamChannelsInvalidator} from './team-channels-invalidation'
 import {useLoadedTeam} from '../team/use-loaded-team'
-import {refreshLoad, useLoadData, useTeamLoadNotices} from '@/query'
+import {reviveLoad, teamNoticeDebounceMs, useLoadData, useTeamLoadNotices} from '@/query'
 
 type LoadedTeamChannels = {
   channels: ReadonlyMap<T.Chat.ConversationIDKey, T.Teams.TeamChannelInfo>
@@ -54,10 +54,24 @@ const emptyLoadedTeamChannelsData: LoadedTeamChannelsData = {
 // did, so downstream memos can bail.
 const loadedTeamChannelsLoad = 'teams.loadedTeamChannels'
 
-// A remount inside the stale window serves the cached channels, so the
-// create/delete screens have to say the list changed.
-registerTeamChannelsInvalidator((teamID: T.Teams.TeamID) => {
-  refreshLoad(loadedTeamChannelsLoad, loadableTeamID(teamID) ?? T.Teams.noTeamID)
+// Reload a team's channel list wherever it is shown, and mark it stale where it is not. Notices
+// come in bursts (teamChangedByID fires for every incoming message in a team, and a bulk create or
+// delete sends one per channel), so the cache debounces them: a lone change lands at once, the
+// rest of a burst costs one more load, and a team that is never quiet still reloads (every 5
+// debounces, the cache's max wait). A team no screen has asked for has no entry, so nothing
+// happens for it; a list no screen is loading is only marked stale.
+export const invalidateTeamChannels = (teamID: T.Teams.TeamID) => {
+  const key = loadableTeamID(teamID)
+  if (key) {
+    reviveLoad(loadedTeamChannelsLoad, key, teamNoticeDebounceMs)
+  }
+}
+
+// Module scope, not per hook: a change that lands while no list is mounted must
+// still mark the shared entry stale, or a remount inside the stale window serves the
+// pre-change channels.
+subscribeToEngineAction('keybase.1.NotifyTeam.teamChangedByID', action => {
+  invalidateTeamChannels(action.payload.params.teamID)
 })
 
 const teamChannelsRPCParams = (teamname: string) => ({
