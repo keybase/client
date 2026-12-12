@@ -176,7 +176,8 @@ test('a reconnect subscribes the folder again and lists a file added while away'
     uid: 'uid',
     username: 'testuser',
   }))
-  useDaemonState.getState().dispatch.initBootstrapSteps([], async () => {})
+  fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
+  useDaemonState.getState().dispatch.initBootstrapSteps([])
   act(() => useDaemonState.getState().dispatch.startHandshake())
   await flush()
   render(
@@ -232,7 +233,8 @@ test('a reconnect reads the favorites again once their new subscription lands', 
   const favoritesReads = () => fake.calls.filter(c => c.method === 'keybase.1.SimpleFS.simpleFSListFavorites').length
   fake.answer(subscribePath, () => null)
   answerBootstrap()
-  useDaemonState.getState().dispatch.initBootstrapSteps([], async () => {})
+  fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
+  useDaemonState.getState().dispatch.initBootstrapSteps([])
   act(() => useDaemonState.getState().dispatch.startHandshake())
   await flush()
   renderFolder()
