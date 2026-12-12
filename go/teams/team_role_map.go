@@ -250,8 +250,8 @@ func (t *TeamRoleMapManager) Update(mctx libkb.MetaContext, version keybase1.Use
 // role or implicit role the load changed, compared with the map in memory or
 // else the one on disk; with neither there is nothing to compare against.
 func (t *TeamRoleMapManager) loadAndDiffRoles(mctx libkb.MetaContext, retryOnFailBackoff time.Duration) ([]keybase1.TeamID, error) {
-	if t.state == nil {
-		_ = t.loadFromDB(mctx, mctx.CurrentUID())
+	if uid := mctx.CurrentUID(); t.state == nil && uid.Exists() {
+		_ = t.loadFromDB(mctx, uid)
 	}
 	// a loaded map with no teams (a user in none) is still something to compare against
 	hadState := t.state != nil
