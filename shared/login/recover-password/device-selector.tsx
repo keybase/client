@@ -4,11 +4,13 @@ import {
   submitRecoverPasswordDeviceSelect,
   submitRecoverPasswordNoDevice,
 } from './flow'
+import {useCancelRecoverPasswordOnLeave} from './use-cancel-on-leave'
 
 type Props = {route: {params: {devices: ReadonlyArray<Device>}}}
 
 const RecoverPasswordDeviceSelector = ({route}: Props) => {
   const {devices} = route.params
+  useCancelRecoverPasswordOnLeave({block: true})
   return (
     <SelectOtherDevice
       devices={devices}
