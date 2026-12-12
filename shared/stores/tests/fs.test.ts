@@ -108,6 +108,7 @@ test('getUploadIconForTlfType derives conflict, uploading, and offline upload st
   }
   const baseUploads = {
     endEstimate: undefined,
+    syncingFilePaths: [],
     syncingPaths: new Set<T.FS.Path>(),
     totalSyncingBytes: 0,
     writingToJournal: new Map<T.FS.Path, T.RPCGen.UploadState>(),
@@ -149,6 +150,7 @@ test('getUploadIconForTlfType and pathIsActivelyWritingToJournal ignore failed a
   }
   const uploadsWith = (state: T.RPCGen.UploadState) => ({
     endEstimate: undefined,
+    syncingFilePaths: [],
     syncingPaths: new Set<T.FS.Path>(),
     totalSyncingBytes: 0,
     writingToJournal: new Map([[path, state]]),
