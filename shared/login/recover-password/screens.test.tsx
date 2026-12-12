@@ -28,6 +28,7 @@ import {
 } from '@/test/recover-password'
 import ProvisionPassword from '@/provision/password'
 import {submitRecoverPasswordDeviceSelect, submitRecoverPasswordPgpWarning} from './flow'
+import PaperKey from './paper-key'
 import PgpWarning from './pgp-warning'
 import SetPassword from './password'
 
@@ -38,7 +39,9 @@ const install = (above: ReadonlyArray<{name: string; params?: object}>) => {
   nav = installNavigation({
     rootState: makeRootState({above, loggedIn: false}),
     screen: r =>
-      r.name === pgpWarning ? (
+      r.name === 'recoverPasswordPaperKey' ? (
+        <PaperKey route={r as never} />
+      ) : r.name === pgpWarning ? (
         <PgpWarning />
       ) : r.name === setPassword ? (
         <SetPassword route={r as never} />
@@ -210,6 +213,47 @@ test('taking the new password away after Save declines a retry, which replaces n
   await flush()
   expect(await retry).toMatchObject({error: {code: T.RPCGen.StatusCode.scinputcanceled}})
   expect(loggedOutStack()).toEqual(['login', 'username'])
+})
+
+// Back on the paper key screen while Go checks the key is blocked and declines Go's next prompt;
+// the decline then takes the screen away, as the back would have.
+test.each([
+  ['pgp warning', askPgp, {result: false}],
+  ['new password', askNewPassword, {error: {code: T.RPCGen.StatusCode.scinputcanceled}}],
+] as const)('a back press while the paper key is checked declines the %s and closes the screen', async (_, ask, declined) => {
+  install([{name: 'username', params: {username: 'testuser'}}])
+  const {push, reply} = await startRun()
+  await throughPaperKey(push)
+
+  act(() => navigationRef.dispatch(CommonActions.goBack()))
+  await flush()
+  expect(loggedOutStack()).toEqual(['login', 'username', 'recoverPasswordPaperKey'])
+
+  const {answer} = await ask(push)
+  expect(await answer).toMatchObject(declined)
+  await flush()
+  expect(loggedOutStack()).toEqual(['login', 'username'])
+
+  reply(fakeError(T.RPCGen.StatusCode.sccanceled, 'Password recovery canceled'))
+  await flush()
+  expect(loggedOutStack()).toEqual(['login', 'username'])
+})
+
+test('a back press while the paper key is checked declines a retry, which restarts in its place', async () => {
+  install([{name: 'username', params: {username: 'testuser'}}])
+  const {push} = await startRun()
+  await throughPaperKey(push)
+
+  act(() => navigationRef.dispatch(CommonActions.goBack()))
+  await flush()
+  const retry = push('keybase.1.secretUi.getPassphrase', {
+    pinentry: {retryLabel: 'wrong key', type: T.RPCGen.PassphraseType.paperKey},
+  })
+  await flush()
+  expect(await retry).toMatchObject({error: {code: T.RPCGen.StatusCode.scinputcanceled}})
+  // the new run's device choice replaces the screen, so it stays until then
+  expect(fake.calls.filter(c => c.method === recover)).toHaveLength(2)
+  expect(loggedOutStack()).toEqual(['login', 'username', 'recoverPasswordPaperKey'])
 })
 
 test('an app reset that removes the pgp warning is not an answer', async () => {
