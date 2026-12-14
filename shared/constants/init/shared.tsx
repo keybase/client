@@ -163,26 +163,30 @@ const loadStartupSettings = () => {
   useSettingsContactsState.getState().dispatch.loadContactImportEnabled();
 };
 
-const refreshStartupChat = () => {
+const refreshStartupChat = (reason: "bootstrap" | "reconnected") => {
   // On phone, let the focused inbox screen trigger the first refresh so hidden chatRoot
   // mounts behind a pushed conversation do not pay inbox startup cost.
   if (!isPhone && useCurrentUserState.getState().username) {
-    ignorePromise(useInboxLayoutState.getState().dispatch.refresh("bootstrap"));
+    ignorePromise(useInboxLayoutState.getState().dispatch.refresh(reason));
   }
 };
 
 // Loads that want a logged-in user but shouldn't compete with first paint
-const scheduleStartupOrReloginWork = () => {
-  const f = async () => {
+const afterFirstPaint = (f: () => void) => {
+  const wait = async () => {
     await timeoutPromise(1000);
-    requestAnimationFrame(() => {
-      requestFollowerInfoForStartup();
-      ignorePromise(updateServerConfigForStartup());
-      loadStartupSettings();
-      refreshStartupChat();
-    });
+    requestAnimationFrame(f);
   };
-  ignorePromise(f());
+  ignorePromise(wait());
+};
+
+const scheduleStartupOrReloginWork = () => {
+  afterFirstPaint(() => {
+    requestFollowerInfoForStartup();
+    ignorePromise(updateServerConfigForStartup());
+    loadStartupSettings();
+    refreshStartupChat("bootstrap");
+  });
 };
 
 // Go reads pins from gregor while building the inbox layout, but gregor state only exists once
@@ -228,6 +232,38 @@ const onLoggedInChanged = (loggedIn: ConfigState["loggedIn"]) => {
     useBlockButtonsState.getState().dispatch.resetState();
   }
   ignorePromise(useConfigState.getState().dispatch.refreshAccounts());
+};
+
+// A new connection may have missed notifications. A login reloads what they keep current, so a
+// handshake that leaves the same user logged in reloads it here.
+let uidAtHandshakeStart = "";
+const onHandshakeStateChanged = (
+  state: DaemonState["handshakeState"],
+) => {
+  const { loggedIn } = useConfigState.getState();
+  const { uid } = useCurrentUserState.getState();
+  if (state === "loading") {
+    uidAtHandshakeStart = loggedIn ? uid : "";
+  } else if (
+    state === "done" &&
+    loggedIn &&
+    uid &&
+    uid === uidAtHandshakeStart
+  ) {
+    afterFirstPaint(() => {
+      // a switch or logout during the wait makes this another account's reload
+      if (
+        useCurrentUserState.getState().uid !== uid ||
+        !useConfigState.getState().loggedIn ||
+        useConfigState.getState().userSwitching
+      ) {
+        return;
+      }
+      requestFollowerInfoForStartup();
+      // The service's chat sync runs when it reaches the server, not when the app reconnects to it
+      refreshStartupChat("reconnected");
+    });
+  }
 };
 
 const onRevokedTriggerChanged = () => {
@@ -595,6 +631,11 @@ export const initSharedSubscriptions = (
       useDaemonState,
       (s) => s.bootstrapStatus,
       onBootstrapStatusChanged,
+    ),
+    subscribeValue(
+      useDaemonState,
+      (s) => s.handshakeState,
+      onHandshakeStateChanged,
     ),
   );
   _sharedUnsubs.push(watchChatSelection());

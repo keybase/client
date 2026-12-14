@@ -1,7 +1,10 @@
+/** @jest-environment jsdom */
 /// <reference types="jest" />
 import * as T from '@/constants/types'
 import {resetAllStores} from '@/util/zustand'
 import {RPCError} from '@/util/errors'
+import {fakeError, installFakeEngine, uninstallFakeEngine, type FakeEngine} from '@/test/fake-engine'
+import {settle} from '@/test/flush'
 import {useConfigState} from '@/stores/config'
 import {useCurrentUserState} from '@/stores/current-user'
 import {useDaemonState} from '@/stores/daemon'
@@ -10,9 +13,16 @@ import {
   _onEngineIncoming,
   initSharedSubscriptions,
   loadAccountsStep,
+  onEngineConnected,
   onEngineDisconnected,
   onNetworkOnlineChanged,
 } from './shared'
+
+// isPhone is a plain property set per test: shared.tsx reads it when it runs
+jest.mock('@/constants/platform', () => ({...jest.requireActual<object>('@/constants/platform'), isPhone: false}))
+const setPhone = (phone: boolean) => {
+  jest.requireMock<{isPhone: boolean}>('@/constants/platform').isPhone = phone
+}
 
 describe('loadAccountsStep', () => {
   const originalDispatch = useConfigState.getState().dispatch
@@ -365,5 +375,173 @@ describe('onEngineDisconnected', () => {
     expect(useInboxTypingState.getState().typing.size).toBe(1)
     onEngineDisconnected()
     expect(useInboxTypingState.getState().typing.size).toBe(0)
+  })
+})
+
+describe('a reconnect', () => {
+  const userA = {
+    deviceID: 'd1',
+    deviceName: 'testuser-mac',
+    fullname: '',
+    loggedIn: true,
+    registered: true,
+    uid: 'u1',
+    username: 'testuser',
+  } as T.RPCGen.BootstrapStatus
+  const loggedOut = {...userA, deviceID: '', deviceName: '', loggedIn: false, uid: '', username: ''}
+
+  let fake: FakeEngine
+  // The service's session
+  let session: T.RPCGen.BootstrapStatus
+  let connections = 0
+  const followerRequests = () =>
+    fake.calls.filter(c => c.method === 'keybase.1.config.requestFollowingAndUnverifiedFollowers').length
+  const inboxRefreshes = () => fake.calls.filter(c => c.method === 'chat.1.local.requestInboxLayout').length
+
+  beforeEach(() => {
+    fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
+    // the app reads the gregor UI prefs once it knows the signed-in account
+    fake.answer('keybase.1.gregor.getUIPrefs', () => ({prefs: {allowAnimatedEmojis: false, blockButtonsAdders: {}, chosenChannelsTeamnames: [], explodingModes: {}, pinnedConvs: [], teamAccessRequests: {}}, uid: session.uid}))
+    session = loggedOut
+    connections = 0
+    fake.answer('keybase.1.config.getBootstrapStatus', () => session)
+    fake.answer('keybase.1.login.getConfiguredAccounts', () => [])
+    for (const m of [
+      'keybase.1.delegateUiCtl.registerChatUI',
+      'keybase.1.delegateUiCtl.registerLogUI',
+      'keybase.1.delegateUiCtl.registerHomeUI',
+      'keybase.1.delegateUiCtl.registerSecretUI',
+      'keybase.1.delegateUiCtl.registerIdentify3UI',
+      'keybase.1.delegateUiCtl.registerRekeyUI',
+      'keybase.1.delegateUiCtl.registerGregorUIPrefs',
+      'keybase.1.delegateUiCtl.registerGregorFirehoseFiltered',
+      'keybase.1.notifyCtl.setNotifications',
+      'keybase.1.config.helloIAm',
+      'keybase.1.config.requestFollowingAndUnverifiedFollowers',
+      'keybase.1.config.updateLastLoggedInAndServerConfig',
+      'chat.1.local.requestInboxLayout',
+    ]) {
+      fake.answer(m, () => null)
+    }
+    fake.answer('keybase.1.config.guiGetValue', () => fakeError(1, 'no value'))
+    useConfigState.setState({chatBuiltinCommands: {} as any, chatDeletableByDeleteHistory: new Set()})
+    initSharedSubscriptions()
+  })
+  afterEach(() => {
+    setPhone(false)
+    uninstallFakeEngine()
+    resetAllStores()
+    // resetAllStores keeps the service's last session, which the next test's fresh service does not have
+    useDaemonState.setState({bootstrapStatus: undefined})
+  })
+
+  // Until the handshake is done and the last UI is registered
+  const connect = async () => {
+    connections++
+    onEngineConnected()
+    for (let i = 0; i < 100; i++) {
+      const rekeyRegistrations = fake.calls.filter(c => c.method === 'keybase.1.delegateUiCtl.registerRekeyUI')
+      if (useDaemonState.getState().handshakeState === 'done' && rekeyRegistrations.length === connections) {
+        return
+      }
+      await settle()
+    }
+    throw new Error('the handshake never finished registering the UIs')
+  }
+  // The reloads a login or a reconnect starts wait out first paint: a second and a frame
+  const pastFirstPaint = async () => {
+    await new Promise(resolve => setTimeout(resolve, 1100))
+    await settle(3)
+  }
+  const reconnect = async () => {
+    fake.drop()
+    await settle()
+    onEngineDisconnected()
+    fake.restart()
+    await settle()
+    await connect()
+  }
+
+  // A link drop keeps the user logged in, so the new connection's handshake starts and ends with
+  // the same user, and no login reloads what the missed notifications keep current
+  test('a link drop keeps the user logged in through the next handshake', async () => {
+    session = userA
+    await connect()
+    fake.drop()
+    await settle()
+    onEngineDisconnected()
+
+    expect(useConfigState.getState().loggedIn).toBe(true)
+    expect(useCurrentUserState.getState().uid).toBe('u1')
+  })
+
+  // Tracking changes made while disconnected were sent to no one
+  test('a reconnect that keeps the user logged in reloads who they follow', async () => {
+    session = userA
+    await connect()
+    expect(useConfigState.getState().loggedIn).toBe(true)
+    await pastFirstPaint()
+    const before = followerRequests()
+
+    await reconnect()
+    expect(useDaemonState.getState().handshakeState).toBe('done')
+    await pastFirstPaint()
+
+    expect(followerRequests()).toBe(before + 1)
+  })
+
+  // Chat changes made while disconnected were sent to no one, and the service's own chat sync runs
+  // only when it reaches the server
+  test('a reconnect that keeps the user logged in refreshes the inbox after first paint', async () => {
+    session = userA
+    await connect()
+    await pastFirstPaint()
+    const before = inboxRefreshes()
+
+    await reconnect()
+    expect(inboxRefreshes()).toBe(before)
+    await pastFirstPaint()
+
+    expect(inboxRefreshes()).toBe(before + 1)
+  })
+
+  // As at login, the focused inbox screen does the phone's refresh
+  test('a reconnect on a phone leaves the inbox refresh to the inbox screen', async () => {
+    session = userA
+    await connect()
+    await pastFirstPaint()
+    setPhone(true)
+    const before = inboxRefreshes()
+    const followersBefore = followerRequests()
+
+    await reconnect()
+    await pastFirstPaint()
+
+    expect(followerRequests()).toBe(followersBefore + 1)
+    expect(inboxRefreshes()).toBe(before)
+  })
+
+  // The login of the new user reloads it; a second reload from the handshake is a duplicate
+  test('a reconnect that finds another user logged in reloads once', async () => {
+    session = userA
+    await connect()
+    await pastFirstPaint()
+    const before = followerRequests()
+
+    session = {...userA, uid: 'u2', username: 'testuser-mac'}
+    await reconnect()
+    await pastFirstPaint()
+
+    expect(useCurrentUserState.getState().uid).toBe('u2')
+    expect(followerRequests()).toBe(before + 1)
+  })
+
+  test('the first handshake leaves the follower load to the login', async () => {
+    session = userA
+    await connect()
+    await pastFirstPaint()
+
+    expect(useConfigState.getState().loggedIn).toBe(true)
+    expect(followerRequests()).toBe(1)
   })
 })
