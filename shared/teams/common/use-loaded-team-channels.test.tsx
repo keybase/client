@@ -10,8 +10,7 @@ import {resetAllStores} from '@/util/zustand'
 import {installFakeEngine, type FakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
 import {teamNoticeDebounceMs} from '@/query'
-import {invalidateTeamChannels} from './team-channels-invalidation'
-import {useLoadedTeamChannels} from './use-loaded-team-channels'
+import {invalidateTeamChannels, useLoadedTeamChannels} from './use-loaded-team-channels'
 
 const teamID = 'tid1' as T.Teams.TeamID
 const otherTeamID = 'tid2' as T.Teams.TeamID
@@ -81,7 +80,8 @@ const mountChannels = async () => {
   return r
 }
 
-// a mounted list reloads on a teamChangedByID for its team
+// the service sends teamChangedByID when this device creates, deletes or renames
+// a channel; a mounted list reloads on it
 test('a mounted channel list reloads on a change to its team', async () => {
   const {result} = await mountChannels()
   expect(channelNames(result.current.channels)).toEqual(['general'])
@@ -101,8 +101,9 @@ test('a mounted channel list reloads on a change to its team', async () => {
   expect(channelsCalls()).toBe(calls)
 })
 
-// a change can land while no list is mounted; the next mount must not serve the
-// pre-change channels from the shared cache's stale window
+// the create and delete screens close as the change lands, often unmounting the
+// only list; the next mount must not serve the pre-change channels from the
+// shared cache's stale window
 test('a change while no list is mounted is picked up by the next mount', async () => {
   const first = await mountChannels()
   first.unmount()
@@ -117,8 +118,8 @@ test('a change while no list is mounted is picked up by the next mount', async (
   expect(channelNames(result.current.channels)).toEqual(['general', 'new'])
 })
 
-// notices and the create and delete screens' own invalidations share one debounce:
-// a burst reloads once at its start and once after it, not per change
+// a bulk create or delete sends a notice per channel, and the delete screen adds
+// its own: the burst reloads once at its start and once after it, not per notice
 test('a burst of changes to a team costs a load at its start and one after it', async () => {
   jest.useFakeTimers({doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate']})
   const {result} = await mountChannels()

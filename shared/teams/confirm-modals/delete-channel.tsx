@@ -5,8 +5,8 @@ import * as T from '@/constants/types'
 import {useNavigation} from '@react-navigation/native'
 import {pluralize} from '@/util/string'
 import setRouteParamsIfPresent from './set-route-params-if-present'
-import {invalidateTeamChannels} from '@/teams/common/team-channels-invalidation'
 import {useAllChannelMetas} from '@/teams/common/channel-hooks'
+import {invalidateTeamChannels} from '@/teams/common/use-loaded-team-channels'
 
 type Props = {
   conversationIDKeys?: Array<T.Chat.ConversationIDKey>
@@ -32,8 +32,9 @@ const deleteChannels = async (
       await deleteChannel(channelID)
     }
   } finally {
-    // the service sends no teamChangedByID for a channel delete; a failure part
-    // way through still deleted the channels before it
+    // the service only sends its notice for a delete when its local inbox knows
+    // the channel's team, so do not rely on it alone; a failure part way through
+    // still deleted the channels before it
     invalidateTeamChannels(teamID)
   }
 }
