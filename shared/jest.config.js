@@ -70,7 +70,7 @@ module.exports = {
   transform: {
     '^.+\\.(js|jsx|mjs|ts|tsx)$': 'babel-jest',
   },
-  // emoji-regex 11 and React Navigation's ESM-only dependencies have to be transformed to CJS.
+  // react-native-web, emoji-regex 11 and React Navigation's ESM-only dependencies have to be transformed to CJS.
   transformIgnorePatterns: [
     'node_modules/(?!(react-native|react-native-web|@react-native|@react-native-community|@react-navigation|expo(-[a-z-]+)?|lottie-react-native|react-native-safe-area-context|react-native-screens|react-native-webview|react-native-keyboard-controller|react-native-kb|@gorhom|@legendapp|sf-symbols-typescript|emoji-regex|nanoid|use-latest-callback|query-string|decode-uri-component|split-on-first|filter-obj|escape-string-regexp)/)',
   ],

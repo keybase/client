@@ -56,7 +56,7 @@ named still needs its own entry.
 - **Why:** in Bundle Mode a hot update is evaluated on the JS runtime only, so worklet runtimes keep running the old module. The hunk forwards each update through `__workletsModuleProxy.propagateModuleUpdate`. Dev only.
 - **Upstream:** not ours; same source and state as the `metro` patch above; upstream's `metro-runtime+0.88.0.patch`, hand-ported to 0.88.2, where `inject` first calls listeners registered through the new `HMRClient.addModuleUpdateListener` (checked 2026-12-14; worklets 0.14.1 does not use that API yet).
 - **Remove when:** same as the `metro` patch, or worklets registers through `HMRClient.addModuleUpdateListener` (Metro 0.88.2+), which makes this hunk redundant.
-- **Check:** dev build: edit a worklet body, save, and the running animation or gesture must pick up the change without a reload.
+- **Check:** dev build: edit a worklet body, save, and the running animation or gesture must pick up the change without a reload. On a worklets bump, `grep -r addModuleUpdateListener node_modules/react-native-worklets/src`: a hit means worklets registers itself and this hunk would forward every update twice.
 
 ## react-native-screens
 
