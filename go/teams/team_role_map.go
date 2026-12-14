@@ -139,7 +139,7 @@ func (t *TeamRoleMapManager) loadDelayedRetry(mctx libkb.MetaContext, backoff ti
 
 	// Note that we are passing retryOnFail=true, meaning we're going to keep the retry attempt
 	// going if we fail again (but with a bigger backoff parameter).
-	err = t.load(mctx, backoffIncrease(backoff))
+	changed, err := t.loadAndDiffRoles(mctx, backoffIncrease(backoff))
 	if err != nil {
 		mctx.Debug("delayed retry: exiting on error: %s", err)
 		return
@@ -149,6 +149,7 @@ func (t *TeamRoleMapManager) loadDelayedRetry(mctx libkb.MetaContext, backoff ti
 	// on failure, and there was a failure. In that case, we call back to them
 	// (via sendNotification), and they will reattempt the Get(), hopefully succeeding this time.
 	t.sendNotification(mctx, t.state.Data.Version)
+	t.notifyRolesChanged(mctx, changed)
 }
 
 func (t *TeamRoleMapManager) sendNotification(mctx libkb.MetaContext, version keybase1.UserTeamVersion) {
@@ -240,7 +241,50 @@ func (t *TeamRoleMapManager) Update(mctx libkb.MetaContext, version keybase1.Use
 		return nil
 	}
 	t.sendNotification(mctx, version)
-	return t.load(mctx, backoffInitial(false))
+	changed, err := t.loadAndDiffRoles(mctx, backoffInitial(false))
+	t.notifyRolesChanged(mctx, changed)
+	return err
+}
+
+// loadAndDiffRoles loads the role map like load and returns the teams whose
+// role or implicit role the load changed, compared with the map in memory or
+// else the one on disk; with neither there is nothing to compare against.
+func (t *TeamRoleMapManager) loadAndDiffRoles(mctx libkb.MetaContext, retryOnFailBackoff time.Duration) ([]keybase1.TeamID, error) {
+	if uid := mctx.CurrentUID(); t.state == nil && uid.Exists() {
+		_ = t.loadFromDB(mctx, uid)
+	}
+	// a loaded map with no teams (a user in none) is still something to compare against
+	hadState := t.state != nil
+	var before map[keybase1.TeamID]keybase1.TeamRolePair
+	if hadState {
+		before = t.state.Data.Teams
+	}
+	if err := t.load(mctx, retryOnFailBackoff); err != nil {
+		return nil, err
+	}
+	if !hadState {
+		return nil, nil
+	}
+	after := t.state.Data.Teams
+	var changed []keybase1.TeamID
+	for teamID, pair := range after {
+		if old, ok := before[teamID]; !ok || old != pair {
+			changed = append(changed, teamID)
+		}
+	}
+	for teamID := range before {
+		if _, ok := after[teamID]; !ok {
+			changed = append(changed, teamID)
+		}
+	}
+	return changed, nil
+}
+
+// notifyRolesChanged sends teamChanged (roles) for each team.
+func (t *TeamRoleMapManager) notifyRolesChanged(mctx libkb.MetaContext, changed []keybase1.TeamID) {
+	for _, teamID := range changed {
+		mctx.G().NotifyRouter.HandleTeamChanged(mctx.Ctx(), teamID, keybase1.TeamChangedKinds{Roles: true}, 0)
+	}
 }
 
 func (t *TeamRoleMapManager) FlushCache() {
