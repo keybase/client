@@ -34,6 +34,8 @@ const ReplyPreview = () => {
   const username = message?.author ?? ''
   const sizing = imageWidth && imageHeight ? zoomImage(imageWidth, imageHeight, 80) : undefined
   const onCancel = InputState.useConversationInputDispatch(s => s.clearReplyTo)
+  // the close button stays clear of the right strip (an iPhone Duo's status column)
+  const {right} = Kb.useScreenSideInsets()
 
   return (
     <Kb.Box2 direction="vertical" alignSelf="stretch" style={styles.outerContainer} testID={TestIDs.CHAT_REPLY_PREVIEW}>
@@ -41,7 +43,13 @@ const ReplyPreview = () => {
         <Kb.Box2 direction="vertical" style={styles.title} fullWidth={true}>
           <Kb.Text type="BodySmallSemibold">Replying to:</Kb.Text>
         </Kb.Box2>
-        <Kb.Box2 direction="horizontal" fullWidth={true} justifyContent="space-between" padding="tiny">
+        <Kb.Box2
+          direction="horizontal"
+          fullWidth={true}
+          justifyContent="space-between"
+          padding="tiny"
+          style={right ? {paddingRight: Kb.Styles.globalMargins.tiny + right} : undefined}
+        >
           <Kb.Box2 direction="vertical" flex={1} style={styles.contentContainer} gap="tiny">
             <Kb.Box2 direction="horizontal" gap="xtiny" fullWidth={true}>
               <Kb.Avatar username={username} size={32} />
