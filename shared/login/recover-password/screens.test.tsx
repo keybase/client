@@ -1,9 +1,9 @@
 /** @jest-environment jsdom */
 /// <reference types="jest" />
 // A paper-key recovery end to end: the real flow, engine listener and screens, against the fake
-// service. Go asks about pgp keys and for a new password once the paper key has logged it in. The
-// app stays logged out through every prompt, whenever the service announces the login, and logs in
-// once, when the run ends and the session says so.
+// service. Go asks about pgp keys and for a new password once the paper key has logged it in, but
+// holds back its login notification until the new password is set, so the app stays logged out
+// through every prompt and logs in once, when the service says so.
 import * as T from '@/constants/types'
 import {act, cleanup, fireEvent, screen} from '@testing-library/react'
 import {CommonActions, StackActions} from '@react-navigation/core'
@@ -117,8 +117,7 @@ test('success: every prompt shows while logged out, and the app logs in once, fr
   await expect(password).resolves.toEqual({result: {passphrase: 'hunter2hunter2', storeSecret: true}})
 
   // The service's login notification makes the session read say logged in, here before the run's
-  // reply (logged-out-hold.test.tsx covers one right after the paper key). The run's own read finds
-  // the same.
+  // reply (the other order is in logged-out-hold.test.tsx). The run's own read finds the same.
   act(() => useConfigState.getState().dispatch.setLoggedIn(true))
   fake.answer('keybase.1.config.getBootstrapStatus', () => ({loggedIn: true}))
   nav.clearActions()
