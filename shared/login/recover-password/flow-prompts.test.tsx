@@ -150,7 +150,8 @@ describe('paper key prompt', () => {
   })
 })
 
-// Go asks about pgp keys and for a new password once the paper key has logged it in.
+// Go asks about pgp keys and for a new password once the paper key has logged it in, holding back
+// its login notification.
 describe('after the paper key', () => {
   // Go asks for the paper key once the user picks it in the device chooser, which it replaces.
   const pastPaperKey = async () => {

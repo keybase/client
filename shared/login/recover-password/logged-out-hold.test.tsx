@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 /// <reference types="jest" />
-// Between the paper key and the end of recovery Go is logged in, so a session read in that window
-// (its login notification, back online, another notification) says logged in. The router keeps the
+// Between the paper key and the end of recovery Go is logged in but has not said so, so a session
+// read in that window (back online, another notification) says logged in. The router keeps the
 // logged-out screens for the run, so the prompt stays, and lets go when the run ends.
 import * as T from '@/constants/types'
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react'
@@ -232,49 +232,39 @@ describe('the run ends on what the daemon says', () => {
     initSharedSubscriptions()
   })
 
-  // Go logs in with the paper key, before its prompts, whenever it says so.
-  const toPaperKeyLoggedIn = async () => {
-    const run = await startRun()
-    await answerPaperKey(run.push)
+  // Through Save: Go has the new password and is logged in, and has not said so yet.
+  const toSaved = async () => {
+    const run = await toPgpWarning()
+    fireEvent.click(screen.getByText('Continue'))
+    await flush()
+    await run.pgp
+    await askNewPassword(run.push)
+    expect(visibleName()).toBe(setPassword)
     daemonLoggedIn = true
     return run
   }
 
-  // Through Save, with no login notification yet: these end on the run's own session read.
-  const toSaved = async () => {
-    const run = await toPaperKeyLoggedIn()
-    const {answer: pgp} = await askPgp(run.push)
-    fireEvent.click(screen.getByText('Continue'))
-    await flush()
-    await pgp
-    await askNewPassword(run.push)
-    expect(visibleName()).toBe(setPassword)
-    return run
-  }
-
-  test('a login notification once the paper key logs in keeps every prompt until the reply', async () => {
+  test('the reply before the login notification: the session read switches to the app', async () => {
     await mount()
-    const {push, reply} = await toPaperKeyLoggedIn()
-    await notifyLogin()
-    expect(useConfigState.getState().loggedIn).toBe(true)
-
-    const {answer: pgp} = await askPgp(push)
-    expect(visibleName()).toBe(pgpWarning)
-    fireEvent.click(screen.getByText('Continue'))
-    await flush()
-    await expect(pgp).resolves.toEqual({result: true})
-    await askNewPassword(push)
-    expect(visibleName()).toBe(setPassword)
-    expect(roots).toEqual(['loggedOut'])
-
+    const {reply} = await toSaved()
     reply(null)
     await flush()
     expect(roots).toEqual(['loggedOut', 'loggedIn'])
     expect(useConfigState.getState().recoverPasswordHold).toBe(0)
 
-    // A login notification that lands after the reply (Go also announces the login once the new
-    // password is set) does not switch again.
     await notifyLogin()
+    expect(roots).toEqual(['loggedOut', 'loggedIn'])
+  })
+
+  test('the login notification before the reply: the prompt stays until the reply', async () => {
+    await mount()
+    const {reply} = await toSaved()
+    await notifyLogin()
+    expect(useConfigState.getState().loggedIn).toBe(true)
+    expect(roots).toEqual(['loggedOut'])
+
+    reply(null)
+    await flush()
     expect(roots).toEqual(['loggedOut', 'loggedIn'])
   })
 
