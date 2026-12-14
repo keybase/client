@@ -6,11 +6,14 @@ package libkb
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/keybase/client/go/protocol/keybase1"
+	"github.com/keybase/go-framed-msgpack-rpc/rpc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -678,4 +681,38 @@ func TestTeamChangedSkipsEmptyKinds(t *testing.T) {
 	require.Equal(t, want, listener.kinds)
 	listener.Unlock()
 	require.Len(t, coarse.Messages(), 2)
+}
+
+// teamChanged is queued for each connection: a client that stops reading must
+// not hold up the caller, which can be the role map under its lock.
+func TestTeamChangedDoesNotWaitOnASlowConnection(t *testing.T) {
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	// nothing reads the far end of the pipe, so every write to it blocks
+	client, server := net.Pipe()
+	xp := rpc.NewTransport(client, NewRPCLogFactory(g), g.LocalNetworkInstrumenterStorage,
+		MakeWrapError(g), rpc.DefaultMaxFrameLength)
+	closed := make(chan error, 1)
+	id := g.NotifyRouter.AddConnection(xp, closed)
+	g.NotifyRouter.SetChannels(id, keybase1.NotificationChannels{TeamChanged: true})
+	defer func() {
+		_ = client.Close()
+		_ = server.Close()
+		closed <- io.EOF
+	}()
+
+	returned := make(chan struct{})
+	go func() {
+		g.NotifyRouter.HandleTeamChanged(context.Background(), keybase1.TeamID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa24"),
+			keybase1.TeamChangedKinds{Channels: true}, 0)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("HandleTeamChanged waited on a connection that does not read")
+	}
 }
