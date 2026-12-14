@@ -592,6 +592,35 @@ describe('a new connection', () => {
     expect(useConfigState.getState().loggedIn).toBe(true)
   })
 
+  // A connection left unsubscribed would run with no notifications at all
+  test('a failed subscription fails the attempt and the retry subscribes again', async () => {
+    let attempts = 0
+    let readBeforeSubscribed = false
+    fake.answer('keybase.1.notifyCtl.setNotifications', () => {
+      attempts++
+      if (attempts === 1) {
+        return fakeError(1, 'subscribe failed')
+      }
+      subscribed = true
+      return null
+    })
+    fake.answer('keybase.1.config.getBootstrapStatus', () => {
+      readBeforeSubscribed ||= !subscribed
+      return session
+    })
+    connections++
+    onEngineConnected()
+    // past the delay before a retry
+    for (let i = 0; i < 300 && useDaemonState.getState().handshakeState !== 'done'; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    await connected()
+
+    expect(useDaemonState.getState().handshakeState).toBe('done')
+    expect(attempts).toBe(2)
+    expect(readBeforeSubscribed).toBe(false)
+  })
+
   // The reloads a login or a reconnect starts wait out first paint: a second and a frame
   const pastFirstPaint = async () => {
     await new Promise(resolve => setTimeout(resolve, 1100))
