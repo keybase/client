@@ -188,6 +188,7 @@ test('a read asked for during a failed read still runs', async () => {
 const answerBootstrap = () =>
   fake.answer('keybase.1.config.getBootstrapStatus', () => ({
     loggedIn: true,
+    sessionSeq: 0,
     uid: 'uid',
     username: 'testuser',
   }))
@@ -217,6 +218,7 @@ test('a reconnect subscribes the folder again and lists a file added while away'
     return null
   })
   answerBootstrap()
+  fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
   useDaemonState.getState().dispatch.initBootstrapSteps([])
   act(() => useDaemonState.getState().dispatch.startHandshake())
   await flush()
@@ -248,6 +250,7 @@ test('a reconnect reads the favorites again once their new subscription lands', 
   const favoritesReads = () => fake.calls.filter(c => c.method === 'keybase.1.SimpleFS.simpleFSListFavorites').length
   fake.answer(subscribePath, () => null)
   answerBootstrap()
+  fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
   useDaemonState.getState().dispatch.initBootstrapSteps([])
   act(() => useDaemonState.getState().dispatch.startHandshake())
   await flush()
