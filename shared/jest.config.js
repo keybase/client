@@ -49,7 +49,7 @@ module.exports = {
     '^@/(.*)$': '<rootDir>/$1',
     '^lottie-web$': '<rootDir>/test/mocks/lottie-web.js',
     // the library desktop runs (vite.config.mts), not a model of it
-    '^react-native$': '<rootDir>/node_modules/react-native-web/dist/cjs/index.js',
+    '^react-native$': '<rootDir>/desktop/stubs/react-native.js',
   },
   setupFiles: ['<rootDir>/jest.setup.js'],
   setupFilesAfterEnv: ['<rootDir>/test/fail-on-console.js'],
@@ -70,9 +70,9 @@ module.exports = {
   transform: {
     '^.+\\.(js|jsx|mjs|ts|tsx)$': 'babel-jest',
   },
-  // emoji-regex 11 and React Navigation's ESM-only dependencies have to be transformed to CJS.
+  // react-native-web, emoji-regex 11 and React Navigation's ESM-only dependencies have to be transformed to CJS.
   transformIgnorePatterns: [
-    'node_modules/(?!(react-native|@react-native|@react-native-community|@react-navigation|expo(-[a-z-]+)?|lottie-react-native|react-native-safe-area-context|react-native-screens|react-native-webview|react-native-keyboard-controller|react-native-kb|@gorhom|@legendapp|sf-symbols-typescript|emoji-regex|nanoid|use-latest-callback|query-string|decode-uri-component|split-on-first|filter-obj|escape-string-regexp)/)',
+    'node_modules/(?!(react-native|react-native-web|@react-native|@react-native-community|@react-navigation|expo(-[a-z-]+)?|lottie-react-native|react-native-safe-area-context|react-native-screens|react-native-webview|react-native-keyboard-controller|react-native-kb|@gorhom|@legendapp|sf-symbols-typescript|emoji-regex|nanoid|use-latest-callback|query-string|decode-uri-component|split-on-first|filter-obj|escape-string-regexp)/)',
   ],
   // What each test file leaves behind isn't reclaimed until V8 nears its heap limit, so one long-lived
   // process grows to ~3.8GB over the suite and spends up to a second per mark-compact even on a fast

@@ -50,13 +50,8 @@ const kb2Stub: KB2 = {
 
 initDesktopStyles()
 
-export const globalTypes = {
-  darkMode: {
-    defaultValue: false,
-  },
-}
-
 const preview: Preview = {
+  initialGlobals: {darkMode: false},
   decorators: [
     (Story, context) => {
       const dark = !!context.globals['darkMode']

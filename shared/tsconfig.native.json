@@ -5,7 +5,10 @@
     "lib": ["ESNext"],
     "types": ["jest", "node"],
     "outDir": "./.tsOuts/.tsOut-native/emit",
-    "tsBuildInfoFile": "./.tsOuts/.tsOut-native/cache"
+    "tsBuildInfoFile": "./.tsOuts/.tsOut-native/cache",
+    // expo/types references react-native-web/types, whose web augmentations of react-native's style
+    // types (string font sizes and the like) do not hold on iOS or Android; types-native shadows it
+    "typeRoots": ["./node_modules/@types", "./types-native"]
   },
   "files": ["./globals.d.ts"],
   "include": ["./**/*.mts", "./**/*.mjs", "./**/*.ts", "./**/*.tsx"],
