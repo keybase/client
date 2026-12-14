@@ -12,6 +12,7 @@ import {_onEngineIncoming} from '@/constants/init/shared'
 import {resetAllStores} from '@/util/zustand'
 import {clientID} from './client'
 import {FsStatusProvider, useFsUploadStatus} from './status'
+import UploadContainer from '../footer/upload-container'
 
 const syncStatus = 'keybase.1.SimpleFS.simpleFSSyncStatus'
 
@@ -129,6 +130,44 @@ test('the journal is read once its subscription lands', async () => {
 
   screen.getByText('0 paths, 0 bytes')
   expect(useNotifState.getState().keyState.get('kbfsUploading')).toBe(false)
+})
+
+const renderUploadFooter = async () => {
+  render(
+    <FsStatusProvider>
+      <UploadContainer />
+    </FsStatusProvider>
+  )
+  await flush()
+}
+
+// The service leaves folders out of syncingFilePaths, so a new file in a folder reads as one file.
+test('the upload footer counts the files the service reports, not the folders', async () => {
+  journal = {
+    endEstimate: Date.now() + 5000,
+    syncingFilePaths: ['/keybase/private/testuser/dir/a.pdf', '/keybase/private/testuser/dir/b.pdf'],
+    syncingPaths: [
+      '/keybase/private/testuser/dir',
+      '/keybase/private/testuser/dir/a.pdf',
+      '/keybase/private/testuser/dir/b.pdf',
+    ],
+    totalSyncingBytes: 585,
+  }
+  await renderUploadFooter()
+
+  screen.getByText('Encrypting and updating 2 items...')
+})
+
+test('an empty file list counts no files even while folders sync', async () => {
+  journal = {
+    endEstimate: Date.now() + 5000,
+    syncingFilePaths: [],
+    syncingPaths: ['/keybase/private/testuser/dir'],
+    totalSyncingBytes: 585,
+  }
+  await renderUploadFooter()
+
+  screen.getByText('Encrypting and updating items...')
 })
 
 // Whether the service restarted or only the link dropped, a change made while the app was away sent
