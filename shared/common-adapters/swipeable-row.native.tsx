@@ -39,10 +39,10 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
   // next re-layout (keyboard, composer). Re-render when the value settles to commit where it is now.
   // renderRightActions' animated views must not be memoized, so this render reaches them too.
   const [, commitSettled] = React.useReducer((n: number) => n + 1, 0)
-  const springTo = (toValue: number) =>
-    Animated.spring(translationX, {...springConfig, toValue}).start(({finished}) => {
-      if (finished) commitSettled()
-    })
+  const onSettled = ({finished}: {finished: boolean}) => {
+    if (finished) commitSettled()
+  }
+  const springTo = (toValue: number) => Animated.spring(translationX, {...springConfig, toValue}).start(onSettled)
 
   const [ctx] = React.useState(() => {
     let _grant = () => {}
@@ -121,14 +121,15 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
         springTo(0)
       },
       () => {
-        // a row never dragged is already at 0
+        // only a drag moves the row, so one never dragged is already at 0
         if (!actionsMounted) return
         translationXRef.current = 0
-        // an animation to 0, not setValue: a spring stopped here reports where it stopped back to JS
-        // after a setValue, and the next render would commit that; this one's end lands after it
-        Animated.timing(translationX, {duration: 0, toValue: 0, useNativeDriver: true}).start(({finished}) => {
-          if (finished) commitSettled()
-        })
+        // stops a running spring and commits 0 before the recycled row paints
+        translationX.setValue(0)
+        commitSettled()
+        // the stopped spring's end callback then writes where it stopped back to JS, for the next render
+        // to commit; this animation's end lands after it and puts JS back at 0
+        Animated.timing(translationX, {duration: 0, toValue: 0, useNativeDriver: true}).start(onSettled)
       }
     )
   })
