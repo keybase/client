@@ -505,7 +505,7 @@ describe('a reconnect', () => {
     expect(inboxRefreshes()).toBe(before + 1)
   })
 
-  // As at login, the focused inbox screen does the phone's refresh
+  // A phone's reconnect leaves the inbox alone; at login the inbox screen does the first refresh
   test('a reconnect on a phone leaves the inbox refresh to the inbox screen', async () => {
     session = userA
     await connect()

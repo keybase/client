@@ -49,8 +49,8 @@ const emptyLoadedTeamChannelsData: LoadedTeamChannelsData = {
 // One cache entry per team for every consumer: each load is a getTLFConversationsLocal,
 // which localizes every channel in the team.
 //
-// teamChangedByID fires for every incoming message in a team and reloads this (debounced), and
-// the result is nearly always identical to what is already cached: the cache keeps
+// teamChangedByID reloads this (debounced), and the result is nearly always identical to
+// what is already cached: the cache keeps
 // the previous Maps when nothing changed, and the previous entries when only some
 // did, so downstream memos can bail.
 const loadedTeamChannelsLoad = 'teams.loadedTeamChannels'
