@@ -5,7 +5,7 @@ PODS:
     - ReactNativeDependencies
   - EXConstants (59.0.0):
     - ExpoModulesCore
-  - Expo (59.0.0):
+  - Expo (59.0.1):
     - ExpoModulesCore
     - ExpoModulesJSI
     - hermes-engine
@@ -36,9 +36,9 @@ PODS:
     - ExpoModulesCore
   - ExpoAudio (59.0.0):
     - ExpoModulesCore
-  - ExpoCamera (59.0.0):
+  - ExpoCamera (59.0.1):
     - ExpoModulesCore
-  - ExpoCameraBarcodeScanning (59.0.0):
+  - ExpoCameraBarcodeScanning (59.0.1):
     - ExpoCamera
     - ZXingObjC/OneD
     - ZXingObjC/PDF417
@@ -72,19 +72,19 @@ PODS:
     - ExpoModulesCore
   - ExpoLocalization (59.0.0):
     - ExpoModulesCore
-  - ExpoLocation (59.0.0):
+  - ExpoLocation (59.0.1):
     - ExpoModulesCore
-  - ExpoLocationMotionActivity (59.0.0):
+  - ExpoLocationMotionActivity (59.0.1):
     - ExpoLocation
-  - ExpoLogBox (59.0.0):
+  - ExpoLogBox (59.0.1):
     - React-Core
-  - ExpoMediaLibrary (59.0.0):
+  - ExpoMediaLibrary (59.0.1):
     - ExpoModulesCore
     - React-Core
-  - ExpoMediaLibraryImageLoader (59.0.0):
+  - ExpoMediaLibraryImageLoader (59.0.1):
     - React-Core
     - React-RCTImage
-  - ExpoModulesCore (59.0.0):
+  - ExpoModulesCore (59.0.1):
     - ExpoModulesJSI
     - hermes-engine
     - RCTRequired
@@ -109,13 +109,13 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ExpoModulesJSI (59.0.0):
+  - ExpoModulesJSI (59.0.1):
     - React-Core
     - ReactCommon
-  - ExpoModulesWorklets (59.0.0):
+  - ExpoModulesWorklets (59.0.1):
     - ExpoModulesCore
     - ExpoModulesJSI
-  - ExpoModulesWorkletsAdapter (59.0.0):
+  - ExpoModulesWorkletsAdapter (59.0.1):
     - ExpoModulesCore
     - ExpoModulesJSI
     - ExpoModulesWorklets
@@ -1737,7 +1737,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-keyboard-controller (1.25.0):
+  - react-native-keyboard-controller (1.25.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -1751,7 +1751,7 @@ PODS:
     - React-graphics
     - React-ImageManager
     - React-jsi
-    - react-native-keyboard-controller/common (= 1.25.0)
+    - react-native-keyboard-controller/common (= 1.25.1)
     - React-NativeModulesApple
     - React-RCTFabric
     - React-renderercss
@@ -1761,7 +1761,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-keyboard-controller/common (1.25.0):
+  - react-native-keyboard-controller/common (1.25.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -3067,11 +3067,11 @@ SPEC CHECKSUMS:
   boost: 8502bfdc46e2804408af2e163049ece181009af4
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
   EXConstants: bedb31f509ecc91f032212fa7f107d204139e910
-  Expo: 39d03fb08a2a17b0f84010e3fd4e06331c55bfff
+  Expo: 5a938b8039dd35be626da3ad9510ada4ed3d1534
   ExpoAsset: c461f9da81eba706bb6051b8b9d916782c52b1f6
   ExpoAudio: 072d04176a6e146e0f76e43376cd82b1ceb31fa9
-  ExpoCamera: 4c367f8cea5c215777c5b6431816f9a218b85141
-  ExpoCameraBarcodeScanning: 05e69675cda2f7691aec0d80345a930bd284f001
+  ExpoCamera: e98d62f4a1219b4d061d9a6b7956d7ec823bccf8
+  ExpoCameraBarcodeScanning: d756a2fc862f922b8b958dc60777879a0a1bcc7c
   ExpoClipboard: 8afbc279063da4ef4663f47f731751f6fc38a797
   ExpoContacts: bc4dc35b555524deb388ac7ab5efed650e1791a1
   ExpoDocumentPicker: 5381dc1ff9a990245d0d69cc29f6c5b41ce9753c
@@ -3084,15 +3084,15 @@ SPEC CHECKSUMS:
   ExpoImagePicker: b652254b674d0dc7a4a0bb4ce5e2393f70c32c32
   ExpoKeepAwake: 7325a26031b43fa4b25f031671e367ba9826f921
   ExpoLocalization: 2b159f8f6d98acd14fede85716f6dfa910bc28bd
-  ExpoLocation: 332503cb4803d6e6f5fe556ed494032cd8cdf1ba
-  ExpoLocationMotionActivity: 01633b6af3a00ea873994af7a155df2dda3e8c84
-  ExpoLogBox: 0516bb65fc52c87db08c08730ac56bf3a42ad8e1
-  ExpoMediaLibrary: a8694f52b155cb565a93a0e0a02e88610b13d149
-  ExpoMediaLibraryImageLoader: 55107b9fc478fb0a47abd5f2c66ee317b45c7974
-  ExpoModulesCore: 2f185b86a1459afdcf50f7e094b03ad8509b212a
-  ExpoModulesJSI: 5bf100216a04feb98eb2659e22e138b3271acdd2
-  ExpoModulesWorklets: 43303a604b58a54073f023edceb4e0c987a4d365
-  ExpoModulesWorkletsAdapter: f6f39156688b462c661015c7c218955683d99f57
+  ExpoLocation: e02a875c44f8ece02d3f750f944543b9946c067d
+  ExpoLocationMotionActivity: c707b7bc61d67ddf7926574c9a6765ca49a8625f
+  ExpoLogBox: 21740c444836b114acc3640c1ec3a4edd59049ce
+  ExpoMediaLibrary: fea825004c886bed15ee0051cac4ea38d347ccbd
+  ExpoMediaLibraryImageLoader: 1e2e13a0b7adadeb1a1bc54ac66bfe8a6f398dbf
+  ExpoModulesCore: 9cad4391352e789ce14a6c73e247c007ad1b8479
+  ExpoModulesJSI: d427b33cce32fd336e3c806bfda6906994f45418
+  ExpoModulesWorklets: 1b6882c8fcd54e1ba531477eaa402422ff95d596
+  ExpoModulesWorkletsAdapter: bcbe5738f30ba0d6cc3bf631e642dbca1472210d
   ExpoNetwork: 1bc8b5bd2064c3cad59677f6118aeacb69a16f63
   ExpoScreenCapture: 0a63138588acfc469b8d91ff8491476ec17e9889
   ExpoSMS: 1e328eed329cd478b0037672003ab9d7df343a97
@@ -3151,7 +3151,7 @@ SPEC CHECKSUMS:
   React-microtasksnativemodule: 768b72e6de8668fc54768dfb4e7bdd80fda39817
   React-mutationobservernativemodule: 54a8fa9cf14e060b9d7252240201c8e2bede9a2c
   react-native-kb: 2a3b49fefd7107c575ad4dde2186a0de09b45984
-  react-native-keyboard-controller: 74b8fefb4302cd0425fd01ef8c4158f69eb68a36
+  react-native-keyboard-controller: 0a45a7850f5b7c1eb7d68d591c65ddfdb1b52020
   react-native-safe-area-context: fb8e225a9d267b48c48cf21c348d8a3829601fab
   react-native-webview: cee066f89bab916737631c76f598004ce2643f2a
   React-NativeModulesApple: f503f9d7d9cc3c4f898f25ad0d591ac71b6aacfa

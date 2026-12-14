@@ -44,7 +44,7 @@ named still needs its own entry.
 
 - **Files:** `src/node-haste/DependencyGraph.js`
 - **Why:** `react-native-worklets` Bundle Mode writes `react-native-worklets/.worklets/<hash>.js` during the babel transform. Metro's file map never crawled those files, so bundling fails with `Failed to get the SHA-1 for: .../.worklets/<n>.js`. The hunk hands such paths a throwaway hash.
-- **Upstream:** not ours. It is the patch worklets ships for Bundle Mode, in `software-mansion/react-native-reanimated` under `packages/react-native-worklets/bundleMode/patches/patch-package/`; ours is its `metro+0.88.0+001+bundle-mode.patch`. That directory's `metro-dev-bytecode` and `metro-config` 0.88 patches are only for the optional development-bytecode setup, which we don't use (checked 2026-12-07).
+- **Upstream:** not ours. It is the patch worklets ships for Bundle Mode, in `software-mansion/react-native-reanimated` under `packages/react-native-worklets/bundleMode/patches/patch-package/`; ours is its `metro+0.88.0+001+bundle-mode.patch`. That directory's `metro-dev-bytecode` and `metro-config` 0.88 patches are only for the optional development-bytecode setup, which we don't use (checked 2026-12-14: upstream still has no 0.88.1+ patch; the 0.88.0 hunk applies unchanged to 0.88.2).
 - **Remove when:** worklets stops shipping the metro patch (Metro supports these modules natively), or we turn Bundle Mode off (`worklets.staticFeatureFlags.BUNDLE_MODE_ENABLED` in `package.json`).
 - **Check:** on a metro bump, re-take the hunk from that upstream directory rather than porting ours. Confirm the patch landed on the copy Expo bundles with (`require.resolve('@expo/metro/metro/node-haste/DependencyGraph')`; there must be one metro install: the `**/metro*` resolutions in `package.json` hold every copy on the version Expo's `@expo/metro` pins), then `rm -f node_modules/react-native-worklets/.worklets/*.js` and run `expo export:embed --reset-cache`.
 
@@ -54,8 +54,8 @@ named still needs its own entry.
 
 - **Files:** `src/modules/HMRClient.js`
 - **Why:** in Bundle Mode a hot update is evaluated on the JS runtime only, so worklet runtimes keep running the old module. The hunk forwards each update through `__workletsModuleProxy.propagateModuleUpdate`. Dev only.
-- **Upstream:** not ours; same source and state as the `metro` patch above; upstream's `metro-runtime+0.88.0.patch` (checked 2026-12-07).
-- **Remove when:** same as the `metro` patch. The two go together.
+- **Upstream:** not ours; same source and state as the `metro` patch above; upstream's `metro-runtime+0.88.0.patch`, hand-ported to 0.88.2, where `inject` first calls listeners registered through the new `HMRClient.addModuleUpdateListener` (checked 2026-12-14; worklets 0.14.1 does not use that API yet).
+- **Remove when:** same as the `metro` patch, or worklets registers through `HMRClient.addModuleUpdateListener` (Metro 0.88.2+), which makes this hunk redundant.
 - **Check:** dev build: edit a worklet body, save, and the running animation or gesture must pick up the change without a reload.
 
 ## react-native-screens
