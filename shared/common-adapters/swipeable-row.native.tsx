@@ -34,6 +34,16 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
   const hasFiredOpenStartDragRef = React.useRef(false)
   const cbRef = React.useRef({onSwipeableOpenStartDrag, onSwipeableWillOpen})
 
+  // With cxxNativeAnimated, a native-driven spring ends without a React commit, so the props React
+  // last committed (the drag's JS-driven position) stay in the shadow tree and come back on the next
+  // re-layout (keyboard, composer). Re-render once the value settles to commit where it is now, and
+  // remount the actions, whose animated views are in the caller's (memoized) components.
+  const [settledCount, commitSettled] = React.useReducer((n: number) => n + 1, 0)
+  const springTo = (toValue: number) =>
+    Animated.spring(translationX, {...springConfig, toValue}).start(({finished}) => {
+      if (finished) commitSettled()
+    })
+
   const [ctx] = React.useState(() => {
     let _grant = () => {}
     let _move = (_dx: number, _vx: number) => {}
@@ -99,21 +109,23 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
           : width > 0 && newX < -(width * 0.85) && vx <= 0.1
         if (shouldOpen) {
           translationXRef.current = -width
-          Animated.spring(translationX, {...springConfig, toValue: -width}).start()
+          springTo(-width)
           cbRef.current.onSwipeableWillOpen?.('left')
         } else {
           translationXRef.current = 0
-          Animated.spring(translationX, {...springConfig, toValue: 0}).start()
+          springTo(0)
         }
       },
       () => {
         translationXRef.current = 0
-        Animated.spring(translationX, {...springConfig, toValue: 0}).start()
+        springTo(0)
       },
       () => {
         translationX.stopAnimation()
         translationX.setValue(0)
         translationXRef.current = 0
+        // only a dragged row has a position React committed
+        if (actionsMounted) commitSettled()
       }
     )
   })
@@ -123,7 +135,7 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
   return (
     <View style={[styles.outerOverflow as ViewStyle, containerStyle]}>
       {renderRightActions && actionsMounted && (
-        <View style={styles.actionsContainer as ViewStyle}>
+        <View key={settledCount} style={styles.actionsContainer as ViewStyle}>
           <View
             style={{flexDirection: 'row'}}
             onLayout={e => {
