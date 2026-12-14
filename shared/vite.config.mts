@@ -60,7 +60,7 @@ export const makeDefines = (isDev: boolean, isHot: boolean, isProfile: boolean, 
   'process.env.NODE_ENV': JSON.stringify(isDev ? 'development' : 'production'),
 })
 
-// react-native$ -> react-native-web (exact), desktop stubs, then every ignored
+// react-native$ -> desktop/stubs/react-native.js (react-native-web), desktop stubs, then every ignored
 // module -> null-module.js, and finally '@' -> shared root. Vite/@rollup alias
 // matches in array order (first match wins), so stubs must precede the null
 // entries and '@' (most general) must come last.
@@ -76,14 +76,7 @@ export const devOnlyAlias = (isDev: boolean): Array<AliasEntry> =>
 export const makeAlias = (isDev = true): Array<AliasEntry> => {
   const entries: Array<AliasEntry> = [
     ...devOnlyAlias(isDev),
-    // Point at react-native-web's CommonJS entry (not its ESM `module` build): the
-    // ESM build is strictly checked by rolldown and genuinely lacks mobile-only
-    // names (e.g. ActionSheetIOS) that desktop code imports but only uses behind
-    // isMobile. CJS interop yields `undefined` for those, matching webpack.
-    {
-      find: /^react-native$/,
-      replacement: path.resolve(rootDir, 'node_modules/react-native-web/dist/cjs/index.js'),
-    },
+    {find: /^react-native$/, replacement: path.resolve(rootDir, 'desktop/stubs/react-native.js')},
     ...Object.entries(stubbedModules).map(([find, replacement]) => ({find, replacement})),
     {find: 'react-native/Libraries/Image/resolveAssetSource', replacement: emptyEsmPath},
     // Null out ignored modules and every subpath. Uses a whole-specifier regex
