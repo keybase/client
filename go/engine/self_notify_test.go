@@ -65,6 +65,60 @@ func setupSelfNotifyTest(t *testing.T, name string) (libkb.TestContext, *FakeUse
 	return tc, fu, listener
 }
 
+func TestProfileEditSendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "pe_notify")
+	defer tc.Cleanup()
+
+	eng := NewProfileEdit(tc.G, keybase1.ProfileEditArg{Bio: "bio", FullName: "Test User", Location: "Earth"})
+	require.NoError(t, RunEngine2(NewMetaContextForTest(tc), eng))
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
+}
+
+func TestProveSendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "prove_notify")
+	defer tc.Cleanup()
+
+	_, _, err := proveRooter(tc.G, fu, libkb.KeybaseSignatureV2)
+	require.NoError(t, err)
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
+}
+
+// The proof link is posted before the remote check fails, so the profile
+// changed even though the engine returns an error.
+func TestProveFailingCheckSendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "prove_fail_notify")
+	defer tc.Cleanup()
+
+	_, err := proveRooterFail(tc.G, fu, libkb.KeybaseSignatureV2)
+	require.Error(t, err)
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
+}
+
+func TestRevokeSigsSendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "revoke_sigs_notify")
+	defer tc.Cleanup()
+
+	_, sigID, err := proveRooter(tc.G, fu, libkb.KeybaseSignatureV2)
+	require.NoError(t, err)
+	listener.reset()
+
+	uis := libkb.UIs{LogUI: tc.G.UI.GetLogUI(), SecretUI: fu.NewSecretUI()}
+	eng := NewRevokeSigsEngine(tc.G, []string{sigID.String()})
+	require.NoError(t, RunEngine2(NewMetaContextForTest(tc).WithUIs(uis), eng))
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
+}
+
+func TestCryptocurrencySendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "crypto_notify")
+	defer tc.Cleanup()
+
+	sv := keybase1.SigVersion(libkb.KeybaseSignatureV2)
+	uis := libkb.UIs{LogUI: tc.G.UI.GetLogUI(), SecretUI: fu.NewSecretUI()}
+	eng := NewCryptocurrencyEngine(tc.G, keybase1.RegisterAddressArg{Address: firstAddress, WantedFamily: "bitcoin", SigVersion: &sv})
+	require.NoError(t, RunEngine2(NewMetaContextForTest(tc).WithUIs(uis), eng))
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
+}
+
 // A follow or unfollow tells clients about the user followed, once: not about
 // the follower, and not again when the next self load finds the link this
 // device just posted.
@@ -210,4 +264,41 @@ func TestUnfollowWithLostResponseBustsCachesWithoutTrackingChanged(t *testing.T)
 	require.Empty(t, listener.trackingChangedUIDs())
 	require.Contains(t, listener.userChangedUIDs(), fu.UID())
 	require.Contains(t, listener.userChangedUIDs(), alice.GetUID())
+}
+
+func TestProveWithLostResponseSendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "prove_lost_notify")
+	defer tc.Cleanup()
+
+	loseResponsesFrom(tc, "sig/post")
+	_, _, err := proveRooter(tc.G, fu, libkb.KeybaseSignatureV2)
+	require.Error(t, err)
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
+}
+
+func TestCryptocurrencyWithLostResponseSendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "crypto_lost_notify")
+	defer tc.Cleanup()
+
+	loseResponsesFrom(tc, "sig/post")
+	sv := keybase1.SigVersion(libkb.KeybaseSignatureV2)
+	uis := libkb.UIs{LogUI: tc.G.UI.GetLogUI(), SecretUI: fu.NewSecretUI()}
+	eng := NewCryptocurrencyEngine(tc.G, keybase1.RegisterAddressArg{Address: firstAddress, WantedFamily: "bitcoin", SigVersion: &sv})
+	require.Error(t, RunEngine2(NewMetaContextForTest(tc).WithUIs(uis), eng))
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
+}
+
+func TestRevokeSigsWithLostResponseSendsUserChanged(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "revoke_lost_notify")
+	defer tc.Cleanup()
+
+	_, sigID, err := proveRooter(tc.G, fu, libkb.KeybaseSignatureV2)
+	require.NoError(t, err)
+	listener.reset()
+
+	loseResponsesFrom(tc, "sig/revoke")
+	uis := libkb.UIs{LogUI: tc.G.UI.GetLogUI(), SecretUI: fu.NewSecretUI()}
+	eng := NewRevokeSigsEngine(tc.G, []string{sigID.String()})
+	require.Error(t, RunEngine2(NewMetaContextForTest(tc).WithUIs(uis), eng))
+	require.Contains(t, listener.userChangedUIDs(), fu.UID())
 }
