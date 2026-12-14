@@ -121,11 +121,14 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
         springTo(0)
       },
       () => {
-        translationX.stopAnimation()
-        translationX.setValue(0)
+        // a row never dragged is already at 0
+        if (!actionsMounted) return
         translationXRef.current = 0
-        // only a dragged row has a position React committed
-        if (actionsMounted) commitSettled()
+        // an animation to 0, not setValue: a spring stopped here reports where it stopped back to JS
+        // after a setValue, and the next render would commit that; this one's end lands after it
+        Animated.timing(translationX, {duration: 0, toValue: 0, useNativeDriver: true}).start(({finished}) => {
+          if (finished) commitSettled()
+        })
       }
     )
   })
