@@ -141,6 +141,9 @@ type subscriptionManager struct {
 	config   Config
 	log      logger.Logger
 	notifier SubscriptionNotifier
+	// watches is shared by every client's manager, and counts the clients
+	// subscribed to each non-path topic.
+	watches *subscriberWatches
 
 	onlineStatusTracker *onlineStatusTracker
 	subscribeLock       sync.Mutex
@@ -154,6 +157,9 @@ type subscriptionManager struct {
 	subscriptionIDs                 map[SubscriptionID]bool
 	subscriptionCountByFolderBranch map[data.FolderBranch]int
 	folderBranchPollerCancelers     map[SubscriptionID]context.CancelFunc
+	// set by Shutdown; a later subscribe would count a subscriber that
+	// nothing ever removes from watches
+	shutDown bool
 }
 
 func (sm *subscriptionManager) notifyOnlineStatus() {
@@ -167,8 +173,12 @@ func (sm *subscriptionManager) notifyOnlineStatus() {
 	}
 }
 
-func newSubscriptionManager(clientID SubscriptionManagerClientID, config Config, notifier SubscriptionNotifier) *subscriptionManager {
+func newSubscriptionManager(
+	clientID SubscriptionManagerClientID, config Config,
+	notifier SubscriptionNotifier, watches *subscriberWatches,
+) *subscriptionManager {
 	sm := &subscriptionManager{
+		watches:                         watches,
 		pathSubscriptions:               make(map[pathSubscriptionRef]*pathSubscription),
 		pathSubscriptionIDToRef:         make(map[SubscriptionID]pathSubscriptionRef),
 		nonPathSubscriptions:            make(map[keybase1.SubscriptionTopic]*nonPathSubscription),
@@ -210,6 +220,7 @@ func (sm *subscriptionManager) Shutdown(ctx context.Context) {
 	for _, sid := range nonPathSids {
 		sm.unsubscribeNonPathLocked(ctx, sid)
 	}
+	sm.shutDown = true
 	sm.lock.Unlock()
 	for _, fb := range unregister {
 		sm.unregisterFromChanges(ctx, fb)
@@ -515,6 +526,9 @@ func (sm *subscriptionManager) SubscribeNonPath(
 ) error {
 	sm.lock.Lock()
 	defer sm.lock.Unlock()
+	if sm.shutDown {
+		return errors.New("subscription manager is shut down")
+	}
 	subscriptionIDSetter, err := sm.checkSubscriptionIDLocked(sid)
 	if err != nil {
 		return err
@@ -532,6 +546,7 @@ func (sm *subscriptionManager) SubscribeNonPath(
 			debouncedNotify: sm.makeNonPathSubscriptionDebouncedNotify(topic, limit),
 		}
 		sm.nonPathSubscriptions[topic] = nps
+		sm.watches.add(topic, 1)
 	} else if nps.limit < limit {
 		// New limit is higher than what we have. Update it to match.
 		nps.limit = limit
@@ -598,6 +613,7 @@ func (sm *subscriptionManager) unsubscribeNonPathLocked(
 	if len(nps.subscriptionIDs) == 0 {
 		nps.debouncedNotify.shutdown()
 		delete(sm.nonPathSubscriptions, topic)
+		sm.watches.add(topic, -1)
 	}
 
 	delete(sm.subscriptionIDs, subscriptionID)
@@ -652,9 +668,7 @@ func (sm *subscriptionManager) nodeChangeLocked(node Node) {
 	}
 }
 
-var _ SubscriptionManagerPublisher = (*subscriptionManager)(nil)
-
-// PublishChange implements the SubscriptionManagerPublisher interface.
+// PublishChange notifies this client's subscriptions to topic.
 func (sm *subscriptionManager) PublishChange(topic keybase1.SubscriptionTopic) {
 	sm.lock.RLock()
 	defer sm.lock.RUnlock()
@@ -706,9 +720,53 @@ func (sm *subscriptionManager) TlfHandleChange(ctx context.Context,
 	newHandle *tlfhandle.Handle) {
 }
 
+// subscriberWatches counts, per non-path topic, the clients subscribed to
+// it. Its lock is taken under a manager's lock, and nothing is called with
+// it held.
+type subscriberWatches struct {
+	lock    sync.Mutex
+	counts  map[keybase1.SubscriptionTopic]int
+	changed map[keybase1.SubscriptionTopic]chan struct{}
+}
+
+func newSubscriberWatches() *subscriberWatches {
+	return &subscriberWatches{
+		counts:  make(map[keybase1.SubscriptionTopic]int),
+		changed: make(map[keybase1.SubscriptionTopic]chan struct{}),
+	}
+}
+
+func (w *subscriberWatches) add(topic keybase1.SubscriptionTopic, delta int) {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+	old := w.counts[topic]
+	w.counts[topic] = old + delta
+	if (old > 0) == (old+delta > 0) {
+		return
+	}
+	if ch, ok := w.changed[topic]; ok {
+		close(ch)
+		delete(w.changed, topic)
+	}
+}
+
+func (w *subscriberWatches) watch(
+	topic keybase1.SubscriptionTopic,
+) (subscribed bool, changed <-chan struct{}) {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+	ch, ok := w.changed[topic]
+	if !ok {
+		ch = make(chan struct{})
+		w.changed[topic] = ch
+	}
+	return w.counts[topic] > 0, ch
+}
+
 type subscriptionManagerManager struct {
 	lock                   sync.RWMutex
 	config                 Config
+	watches                *subscriberWatches
 	subscriptionManagers   map[SubscriptionManagerClientID]*subscriptionManager
 	purgeableClientIDsFIFO []SubscriptionManagerClientID
 }
@@ -716,6 +774,7 @@ type subscriptionManagerManager struct {
 func newSubscriptionManagerManager(config Config) *subscriptionManagerManager {
 	return &subscriptionManagerManager{
 		config:                 config,
+		watches:                newSubscriberWatches(),
 		subscriptionManagers:   make(map[SubscriptionManagerClientID]*subscriptionManager),
 		purgeableClientIDsFIFO: nil,
 	}
@@ -776,7 +835,7 @@ func (smm *subscriptionManagerManager) get(
 		smm.purgeableClientIDsFIFO = append(smm.purgeableClientIDsFIFO, clientID)
 	}
 
-	sm = newSubscriptionManager(clientID, smm.config, notifier)
+	sm = newSubscriptionManager(clientID, smm.config, notifier, smm.watches)
 	smm.subscriptionManagers[clientID] = sm
 
 	return sm
@@ -789,4 +848,11 @@ func (smm *subscriptionManagerManager) PublishChange(topic keybase1.Subscription
 	for _, sm := range smm.subscriptionManagers {
 		sm.PublishChange(topic)
 	}
+}
+
+// SubscriberWatch implements the SubscriptionManagerPublisher interface.
+func (smm *subscriptionManagerManager) SubscriberWatch(
+	topic keybase1.SubscriptionTopic,
+) (subscribed bool, changed <-chan struct{}) {
+	return smm.watches.watch(topic)
 }
