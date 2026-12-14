@@ -10,6 +10,7 @@ import {SafeAreaView as RNScreensSafeAreaView} from 'react-native-screens/experi
 import {useWindowDimensions, type LayoutChangeEvent} from 'react-native'
 import * as TestIDs from '@/tests/e2e/shared/test-ids'
 import {previousRouteIsModal} from '@/constants/nav-tree'
+import {ScreenSidePaddingContext} from './screen-side-padding'
 
 type LayoutProps = {
   children: React.ReactNode
@@ -89,7 +90,7 @@ const ScreenWrapper = ({children, padSides}: {children: React.ReactNode; padSide
         style={styles.insetProbe}
         onLayout={onProbeLayout}
       />
-      {children}
+      <ScreenSidePaddingContext value={sideInsets}>{children}</ScreenSidePaddingContext>
     </Kb.Box2>
   )
 }
