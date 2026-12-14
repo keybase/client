@@ -41,6 +41,8 @@ const config: StorybookConfig = {
   ],
   typescript: {
     check: false,
+    // Keeps builder docgen off. Storybook 11 deprecates it for features.docgenServer but still reads it.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     reactDocgen: false,
   },
   viteFinal: config => {
