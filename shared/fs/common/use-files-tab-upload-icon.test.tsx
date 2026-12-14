@@ -81,6 +81,7 @@ describe('the upload icon', () => {
     fake.answer('keybase.1.SimpleFS.simpleFSGetFilesTabBadge', () => badge)
     fake.answer('keybase.1.config.getBootstrapStatus', () => ({
       loggedIn: true,
+      sessionSeq: 0,
       uid: 'uid',
       username: 'testuser',
     }))
@@ -95,6 +96,7 @@ describe('the upload icon', () => {
   // sent it no notification, and KBFS stays connected throughout. The new connection subscribes
   // again and rereads the badge.
   test('a reconnect subscribes again and rereads the badge', async () => {
+    fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
     useDaemonState.getState().dispatch.initBootstrapSteps([])
     act(() => useDaemonState.getState().dispatch.startHandshake())
     await flush()
