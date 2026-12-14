@@ -35,10 +35,10 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
   const cbRef = React.useRef({onSwipeableOpenStartDrag, onSwipeableWillOpen})
 
   // With cxxNativeAnimated, a native-driven spring ends without a React commit, so the props React
-  // last committed (the drag's JS-driven position) stay in the shadow tree and come back on the next
-  // re-layout (keyboard, composer). Re-render once the value settles to commit where it is now, and
-  // remount the actions, whose animated views are in the caller's (memoized) components.
-  const [settledCount, commitSettled] = React.useReducer((n: number) => n + 1, 0)
+  // last committed (a row's first drag is JS-driven) stay in the shadow tree and come back on the
+  // next re-layout (keyboard, composer). Re-render when the value settles to commit where it is now.
+  // renderRightActions' animated views must not be memoized, so this render reaches them too.
+  const [, commitSettled] = React.useReducer((n: number) => n + 1, 0)
   const springTo = (toValue: number) =>
     Animated.spring(translationX, {...springConfig, toValue}).start(({finished}) => {
       if (finished) commitSettled()
@@ -135,7 +135,7 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
   return (
     <View style={[styles.outerOverflow as ViewStyle, containerStyle]}>
       {renderRightActions && actionsMounted && (
-        <View key={settledCount} style={styles.actionsContainer as ViewStyle}>
+        <View style={styles.actionsContainer as ViewStyle}>
           <View
             style={{flexDirection: 'row'}}
             onLayout={e => {

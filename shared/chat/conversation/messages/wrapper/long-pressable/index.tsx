@@ -15,7 +15,9 @@ type Props = {
 }
 import Swipeable, {type SwipeableMethods} from '@/common-adapters/swipeable-row'
 
+// not memoized: SwipeableRow re-renders it to commit the settled opacity
 function ReplyIcon({progress}: {progress: Animated.Value}) {
+  'use no memo'
   const styles = useStyles()
   const opacity = progress.interpolate({inputRange: [-20, 0], outputRange: [1, 0], extrapolate: 'clamp'})
   return (
