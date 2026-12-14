@@ -12,6 +12,7 @@ import type {Suggestions} from '../composer-keys'
 import {useConversationThreadID} from '../../thread-context'
 import {KeyboardStickyView} from 'react-native-keyboard-controller'
 import {useSafeAreaInsets} from 'react-native-safe-area-context'
+import {ScreenSidePaddingContext} from '@/router-v2/screen-side-padding'
 import {composerStickyOffset} from '@/chat/conversation/composer-geometry'
 import {default as Reanimated} from '@/common-adapters/reanimated'
 
@@ -293,6 +294,7 @@ export const useSuggestors = (p: UseSuggestorsProps) => {
   const {popupAnchorRef, suggestionListStyle, suggestionOverlayStyle} = p
   const {onChangeText: onChangeTextProps} = p
   const {suggestionSpinnerStyle} = p
+  const screenSidePadding = React.useContext(ScreenSidePaddingContext)
   const conversationIDKey = useConversationThreadID()
   const botCommandsUpdateState = Commands.useBotCommandsUpdateState()
   const {triggerTransform, checkTrigger, setInactive} = useSyncInput({
@@ -375,7 +377,12 @@ export const useSuggestors = (p: UseSuggestorsProps) => {
     default:
   }
   const popup = !!content && (
-    <Popup suggestionOverlayStyle={suggestionOverlayStyle} setInactive={setInactive} anchorRef={popupAnchorRef}>
+    <Popup
+      suggestionOverlayStyle={suggestionOverlayStyle}
+      setInactive={setInactive}
+      anchorRef={popupAnchorRef}
+      screenSidePadding={screenSidePadding}
+    >
       {content}
     </Popup>
   )
@@ -400,21 +407,32 @@ type PopupProps = {
   setInactive: () => void
   anchorRef?: React.RefObject<Kb.MeasureRef | null>
   children: React.ReactNode
+  screenSidePadding: React.ContextType<typeof ScreenSidePaddingContext>
 }
-const MobileSuggestionArea = (p: {children: React.ReactNode}) => {
+const MobileSuggestionArea = (p: {
+  children: React.ReactNode
+  screenSidePadding: PopupProps['screenSidePadding']
+}) => {
+  const {children, screenSidePadding} = p
   const styles = useStyles()
-  // @gorhom/portal renders this at the popup host, a sibling of the router, so
-  // the conversation's contexts never reach it and the inset has to come from
-  // a hook here
+  // @gorhom/portal renders this at the popup host, a sibling of the router, so the conversation's
+  // contexts never reach it: the insets come from a hook here, and the screen's side padding (which
+  // also clears an iPhone Duo's Split View header column, missing from the window insets) as a prop.
   const insets = useSafeAreaInsets()
+  const paddingLeft = Math.max(insets.left, screenSidePadding.paddingLeft)
+  const paddingRight = Math.max(insets.right, screenSidePadding.paddingRight)
   // the input bar sits insets.bottom above the window bottom while the keyboard
   // is closed, so mirror its offset or this list covers the input
   const stickyOffset = React.useMemo(() => composerStickyOffset(insets.bottom), [insets.bottom])
 
   return (
-    <KeyboardStickyView offset={stickyOffset} pointerEvents="box-none" style={styles.sticky}>
+    <KeyboardStickyView
+      offset={stickyOffset}
+      pointerEvents="box-none"
+      style={Kb.Styles.collapseStyles([styles.sticky, {paddingLeft, paddingRight}])}
+    >
       <Reanimated.View pointerEvents="box-none" style={styles.area}>
-        {p.children}
+        {children}
       </Reanimated.View>
     </KeyboardStickyView>
   )
@@ -424,7 +442,7 @@ const MobileSuggestionArea = (p: {children: React.ReactNode}) => {
 const unanchored: React.RefObject<Kb.MeasureRef | null> = {current: null}
 
 const Popup = (p: PopupProps) => {
-  const {children, suggestionOverlayStyle, setInactive, anchorRef} = p
+  const {children, suggestionOverlayStyle, setInactive, anchorRef, screenSidePadding} = p
 
   const attachRef = anchorRef ?? unanchored
 
@@ -439,7 +457,11 @@ const Popup = (p: PopupProps) => {
       containerStyle={suggestionOverlayStyle}
       style={suggestionOverlayStyle}
     >
-      {isMobile ? <MobileSuggestionArea>{children}</MobileSuggestionArea> : children}
+      {isMobile ? (
+        <MobileSuggestionArea screenSidePadding={screenSidePadding}>{children}</MobileSuggestionArea>
+      ) : (
+        children
+      )}
     </Kb.AnchoredPopup>
   )
 }

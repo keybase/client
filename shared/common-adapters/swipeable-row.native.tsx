@@ -34,6 +34,16 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
   const hasFiredOpenStartDragRef = React.useRef(false)
   const cbRef = React.useRef({onSwipeableOpenStartDrag, onSwipeableWillOpen})
 
+  // With cxxNativeAnimated, a native-driven spring ends without a React commit, so the props React
+  // last committed (a row's first drag is JS-driven) stay in the shadow tree and come back on the
+  // next re-layout (keyboard, composer). Re-render when the value settles to commit where it is now.
+  // renderRightActions' animated views must not be memoized, so this render reaches them too.
+  const [, commitSettled] = React.useReducer((n: number) => n + 1, 0)
+  const onSettled = ({finished}: {finished: boolean}) => {
+    if (finished) commitSettled()
+  }
+  const springTo = (toValue: number) => Animated.spring(translationX, {...springConfig, toValue}).start(onSettled)
+
   const [ctx] = React.useState(() => {
     let _grant = () => {}
     let _move = (_dx: number, _vx: number) => {}
@@ -99,21 +109,27 @@ const SwipeableRow = React.forwardRef<SwipeableMethods, Props>(function Swipeabl
           : width > 0 && newX < -(width * 0.85) && vx <= 0.1
         if (shouldOpen) {
           translationXRef.current = -width
-          Animated.spring(translationX, {...springConfig, toValue: -width}).start()
+          springTo(-width)
           cbRef.current.onSwipeableWillOpen?.('left')
         } else {
           translationXRef.current = 0
-          Animated.spring(translationX, {...springConfig, toValue: 0}).start()
+          springTo(0)
         }
       },
       () => {
         translationXRef.current = 0
-        Animated.spring(translationX, {...springConfig, toValue: 0}).start()
+        springTo(0)
       },
       () => {
-        translationX.stopAnimation()
-        translationX.setValue(0)
+        // only a drag moves the row, so one never dragged is already at 0
+        if (!actionsMounted) return
         translationXRef.current = 0
+        // stops a running spring and commits 0 before the recycled row paints
+        translationX.setValue(0)
+        commitSettled()
+        // the stopped spring's end callback then writes where it stopped back to JS, for the next render
+        // to commit; this animation's end lands after it and puts JS back at 0
+        Animated.timing(translationX, {duration: 0, toValue: 0, useNativeDriver: true}).start(onSettled)
       }
     )
   })

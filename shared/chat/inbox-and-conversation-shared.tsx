@@ -27,10 +27,6 @@ type Props = InboxAndConversationProps & {
 
 export function InboxAndConversationShell(props: Props) {
   const styles = useStyles()
-  // each pane clears only the screen edge it touches
-  const {left, right} = Kb.useScreenSideInsets()
-  const leftPaneInsets = {left, right: 0}
-  const conversationInsets = {left: 0, right}
   const conversationIDKey = props.conversationIDKey ?? Chat.noConversationIDKey
   const infoPanel = props.infoPanel
   const validConvoID = conversationIDKey && conversationIDKey !== Chat.noConversationIDKey
@@ -62,22 +58,17 @@ export function InboxAndConversationShell(props: Props) {
   return (
     <Kb.KeyboardAvoidingView2>
       <Kb.Box2 direction="horizontal" fullWidth={true} fullHeight={true} relative={true}>
-        <Kb.ScreenSideInsetsContext value={leftPaneInsets}>{props.leftPane}</Kb.ScreenSideInsetsContext>
+        {props.leftPane}
         <Kb.Box2 direction="vertical" fullHeight={true} flex={1} style={styles.conversation}>
-          <Kb.ScreenSideInsetsContext value={conversationInsets}>
-            <Conversation {...props} conversationIDKey={conversationIDKey} />
-          </Kb.ScreenSideInsetsContext>
+          <Conversation {...props} conversationIDKey={conversationIDKey} />
         </Kb.Box2>
         {infoPanel ? (
-          // the panel clears the right strip itself, so its lists keep their full width
           <Kb.Box2
             direction="vertical"
             fullHeight={true}
-            style={Kb.Styles.collapseStyles([styles.infoPanel, {paddingRight: right, width: infoPanelWidth(true) + right}])}
+            style={Kb.Styles.collapseStyles([styles.infoPanel, {width: infoPanelWidth(true)}])}
           >
-            <Kb.ScreenSideInsetsContext value={Kb.noSideInsets}>
-              <InfoPanel key={conversationIDKey} conversationIDKey={conversationIDKey} tab={infoPanel.tab} />
-            </Kb.ScreenSideInsetsContext>
+            <InfoPanel key={conversationIDKey} conversationIDKey={conversationIDKey} tab={infoPanel.tab} />
           </Kb.Box2>
         ) : null}
       </Kb.Box2>

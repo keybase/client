@@ -111,6 +111,8 @@ const useData = () => {
 
 const GlobalError = () => {
   const styles = useStyles()
+  // drawn over every screen, so it clears the window's side insets (e.g. an iPhone Duo's status column) itself
+  const {left, right} = Kb.useSafeAreaInsets()
   const theme = Kb.Styles.useTheme()
   const d = useData()
   const {daemonError, error, onDismiss, onFeedback} = d
@@ -161,6 +163,7 @@ const GlobalError = () => {
         style={Kb.Styles.collapseStyles([
           styles.mobileContainer,
           size === 'Big' && Kb.Styles.globalStyles.fillAbsolute,
+          {paddingLeft: left, paddingRight: right},
         ])}
         testID={TestIDs.GLOBAL_ERROR}
       >

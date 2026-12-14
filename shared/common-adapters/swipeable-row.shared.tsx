@@ -8,6 +8,8 @@ export type SwipeableMethods = {
 
 export type Props = {
   children?: React.ReactNode
+  // native: the animated views returned must not be memoized (no compiler memo): the row re-renders
+  // them when a swipe settles to commit the settled value, or they show the drag's last frame
   renderRightActions?: (
     progress: Animated.AnimatedDivision,
     translation: Animated.Value

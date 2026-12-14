@@ -207,8 +207,6 @@ const useIconAndOverlay = (p: {
   // is closed (KeyboardStickyView offset). Recording always happens keyboard-closed, so
   // shift the overlay up by the same amount to keep the circles centered on the mic.
   const insets = Kb.useSafeAreaInsets()
-  // the composer clears the screen's side strips (an iPhone Duo's), and so must the mic's circles
-  const sideInsets = Kb.useScreenSideInsets()
 
   const lockedSV = useSharedValue(0)
   const canceledSV = useSharedValue(0)
@@ -286,7 +284,7 @@ const useIconAndOverlay = (p: {
   const overlay =
     visible === Visible.HIDDEN ? null : (
       <Portal hostName="convOverlay" useFullScreenOverlay={false}>
-        <Animated.View style={[styles.container, {bottom: insets.bottom, left: sideInsets.left, right: sideInsets.right}]} pointerEvents="box-none">
+        <Animated.View style={[styles.container, {bottom: insets.bottom}]} pointerEvents="box-none">
           <BigBackground fadeSV={fadeSV} />
           <AmpCircle fadeSV={fadeSV} ampSV={ampSV} dragXSV={dragXSV} dragYSV={dragYSV} lockedSV={lockedSV} />
           <InnerCircle

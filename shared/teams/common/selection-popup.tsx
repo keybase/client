@@ -85,7 +85,8 @@ const JointSelectionPopup = (props: JointSelectionPopupProps) => {
 
   // For boosting the list to scroll not behind the popup on mobile
   const [height, setHeight] = React.useState(0)
-  const {bottom} = Kb.useSafeAreaInsets()
+  // portaled over the screen, so it clears the window's side insets (e.g. an iPhone Duo's status column) itself
+  const {bottom, left, right} = Kb.useSafeAreaInsets()
   if (!onSelectableTab || !selectedCount || !focused) {
     return null
   }
@@ -98,6 +99,7 @@ const JointSelectionPopup = (props: JointSelectionPopupProps) => {
       style={Kb.Styles.collapseStyles([
         styles.container,
         selectedCount && !isMobile ? styles.containerShowing : null,
+        isMobile && {paddingLeft: Kb.Styles.globalMargins.small + left, paddingRight: Kb.Styles.globalMargins.small + right},
       ])}
       gap={Kb.Styles.isPhone ? 'tiny' : undefined}
       className="selectionPopup"

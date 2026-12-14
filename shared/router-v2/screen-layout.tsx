@@ -10,6 +10,7 @@ import {SafeAreaView as RNScreensSafeAreaView} from 'react-native-screens/experi
 import {useWindowDimensions, type LayoutChangeEvent} from 'react-native'
 import * as TestIDs from '@/tests/e2e/shared/test-ids'
 import {previousRouteIsModal} from '@/constants/nav-tree'
+import {ScreenSidePaddingContext} from './screen-side-padding'
 
 type LayoutProps = {
   children: React.ReactNode
@@ -26,21 +27,22 @@ type LayoutProps = {
 // edge-to-edge, so content draws under the system nav bar unless we apply the bottom
 // inset ourselves.
 // iOS reserves side strips on the iPhone Duo (its status column, and in Split View the column of
-// header buttons). Screens still lay out on the full window, so centered content stays centered;
-// scrolling content clears the strips through ScreenSideInsetsContext. Only the screen's own safe
-// area includes the header column (the root provider's window insets report 0 for it), so an
-// invisible RNScreens SafeAreaView is measured for them. Every screen keeps both strips: a screen
-// pushed above the tabs still has Split View's left column, drawn over it with its back button.
+// header buttons). The screen is padded clear of them, so nothing inside has to know about them;
+// a route whose safeAreaEdges leaves out the sides (full-bleed media) runs under them instead.
+// Only the screen's own safe area includes the header column (the root provider's window insets
+// report 0 for it), so an invisible RNScreens SafeAreaView is measured for them. Every screen keeps
+// both strips: a screen pushed above the tabs still has Split View's left column, drawn over it with
+// its back button.
 const androidEdges = {bottom: true} as const
 const probeEdges = {left: true, right: true} as const
 type LayoutEvent = {nativeEvent: {layout: {width: number; x: number}}}
-const ScreenWrapper = ({children}: {children: React.ReactNode}) => {
+const ScreenWrapper = ({children, padSides}: {children: React.ReactNode; padSides: boolean}) => {
   const styles = useStyles()
   // the two measurements live in refs: a screen re-renders only when its strips change, which on a
   // screen with none is never
   const screenWidth = React.useRef(0)
   const probe = React.useRef({width: 0, x: 0})
-  const [sideInsets, setSideInsets] = React.useState(Kb.noSideInsets)
+  const [sideInsets, setSideInsets] = React.useState({paddingLeft: 0, paddingRight: 0})
   if (isAndroid) {
     return (
       <RNScreensSafeAreaView edges={androidEdges} style={styles.tabScreen}>
@@ -48,12 +50,21 @@ const ScreenWrapper = ({children}: {children: React.ReactNode}) => {
       </RNScreensSafeAreaView>
     )
   }
+  if (!padSides) {
+    return (
+      <Kb.Box2 direction="vertical" fullWidth={true} style={styles.tabScreen}>
+        {children}
+      </Kb.Box2>
+    )
+  }
   const update = () => {
     const {width, x} = probe.current
     if (screenWidth.current <= 0 || width <= 0) return
-    const left = x
-    const right = Math.max(0, screenWidth.current - x - width)
-    setSideInsets(was => (was.left === left && was.right === right ? was : left || right ? {left, right} : Kb.noSideInsets))
+    const paddingLeft = x
+    const paddingRight = Math.max(0, screenWidth.current - x - width)
+    setSideInsets(was =>
+      was.paddingLeft === paddingLeft && was.paddingRight === paddingRight ? was : {paddingLeft, paddingRight}
+    )
   }
   const onScreenLayout = (e: LayoutEvent) => {
     screenWidth.current = e.nativeEvent.layout.width
@@ -65,14 +76,21 @@ const ScreenWrapper = ({children}: {children: React.ReactNode}) => {
     update()
   }
   return (
-    <Kb.Box2 direction="vertical" fullWidth={true} style={styles.tabScreen} onLayout={onScreenLayout}>
+    <Kb.Box2
+      direction="vertical"
+      fullWidth={true}
+      style={Kb.Styles.collapseStyles([styles.tabScreen, sideInsets])}
+      onLayout={onScreenLayout}
+    >
+      {/* absolute with left/right 0, so it spans the box's padding too: the padding never feeds back
+          into what it measures */}
       <RNScreensSafeAreaView
         edges={probeEdges}
         pointerEvents="none"
         style={styles.insetProbe}
         onLayout={onProbeLayout}
       />
-      <Kb.ScreenSideInsetsContext value={sideInsets}>{children}</Kb.ScreenSideInsetsContext>
+      <ScreenSidePaddingContext value={sideInsets}>{children}</ScreenSidePaddingContext>
     </Kb.Box2>
   )
 }
@@ -214,7 +232,9 @@ export const nativeMakeLayout = (
     const wrappedContent = <React.Suspense>{children}</React.Suspense>
 
     if (!isModal && !isLoggedOut) {
-      return <ScreenWrapper>{wrappedContent}</ScreenWrapper>
+      const edges = navigationOptions?.safeAreaEdges
+      const padSides = !edges || edges.includes('left') || edges.includes('right')
+      return <ScreenWrapper padSides={padSides}>{wrappedContent}</ScreenWrapper>
     }
     if (!isModal && isLoggedOut) {
       return <LoggedOutScreenWrapper>{wrappedContent}</LoggedOutScreenWrapper>
