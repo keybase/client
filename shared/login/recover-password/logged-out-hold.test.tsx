@@ -271,6 +271,11 @@ describe('the run ends on what the daemon says', () => {
     await flush()
     expect(roots).toEqual(['loggedOut', 'loggedIn'])
     expect(useConfigState.getState().recoverPasswordHold).toBe(0)
+
+    // A login notification that lands after the reply (Go also announces the login once the new
+    // password is set) does not switch again.
+    await notifyLogin()
+    expect(roots).toEqual(['loggedOut', 'loggedIn'])
   })
 
   test('a success the daemon reads as logged out goes back to login, not a dead prompt', async () => {
