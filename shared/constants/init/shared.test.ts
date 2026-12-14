@@ -3,12 +3,14 @@
 import * as T from '@/constants/types'
 import {resetAllStores} from '@/util/zustand'
 import {fakeError, installFakeEngine, uninstallFakeEngine, type FakeEngine} from '@/test/fake-engine'
-import {settle} from '@/test/flush'
+import {settle, tick} from '@/test/flush'
 import {useConfigState} from '@/stores/config'
 import {useCurrentUserState} from '@/stores/current-user'
 import {useDaemonState} from '@/stores/daemon'
 import {updateInboxTyping, useInboxTypingState} from '@/chat/inbox/typing-state'
 import {useSettingsEmailState} from '@/stores/settings-email'
+import {useNotifState} from '@/stores/notifications'
+import * as Tabs from '@/constants/tabs'
 import {
   _onEngineIncoming,
   initSharedSubscriptions,
@@ -494,16 +496,27 @@ describe('a new connection', () => {
     username: 'testuser',
   } as T.RPCGen.BootstrapStatus
   const loggedOut = {...userA, deviceID: '', deviceName: '', loggedIn: false, uid: '', username: ''}
+  const badges = {
+    bigTeamBadgeCount: 0,
+    homeTodoItems: 0,
+    inboxVers: 1,
+    newTeamAccessRequestCount: 0,
+    smallTeamBadgeCount: 3,
+    unverifiedEmails: 0,
+    unverifiedPhones: 0,
+  }
 
   let fake: FakeEngine
   // The service's session, and whether the current connection subscribed to its notifications
   let session: T.RPCGen.BootstrapStatus
   let subscribed = false
+  let connections = 0
   const followerRequests = () =>
     fake.calls.filter(c => c.method === 'keybase.1.config.requestFollowingAndUnverifiedFollowers').length
   const inboxRefreshes = () => fake.calls.filter(c => c.method === 'chat.1.local.requestInboxLayout').length
 
-  // The service as each connection meets it: it sends a notification only to a subscribed connection
+  // The service as each connection meets it: it sends a notification only to a subscribed
+  // connection, and resends the badge state when the identify UI registers
   beforeEach(() => {
     fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
     // the app reads the gregor UI prefs once it knows the signed-in account
@@ -517,12 +530,17 @@ describe('a new connection', () => {
       subscribed = true
       return null
     })
+    fake.answer('keybase.1.delegateUiCtl.registerIdentify3UI', () => {
+      if (subscribed) {
+        void fake.push('keybase.1.NotifyBadges.badgeState', {badgeState: badges}, {oneway: true})
+      }
+      return null
+    })
     for (const m of [
       'keybase.1.delegateUiCtl.registerChatUI',
       'keybase.1.delegateUiCtl.registerLogUI',
       'keybase.1.delegateUiCtl.registerHomeUI',
       'keybase.1.delegateUiCtl.registerSecretUI',
-      'keybase.1.delegateUiCtl.registerIdentify3UI',
       'keybase.1.delegateUiCtl.registerRekeyUI',
       'keybase.1.delegateUiCtl.registerGregorUIPrefs',
       'keybase.1.delegateUiCtl.registerGregorFirehoseFiltered',
@@ -556,7 +574,6 @@ describe('a new connection', () => {
     }
     throw new Error('the handshake never finished registering the UIs')
   }
-  let connections = 0
   const connect = async () => {
     connections++
     onEngineConnected()
@@ -619,6 +636,49 @@ describe('a new connection', () => {
     expect(useDaemonState.getState().handshakeState).toBe('done')
     expect(attempts).toBe(2)
     expect(readBeforeSubscribed).toBe(false)
+  })
+
+  describe('on fake timers', () => {
+    beforeEach(() => {
+      jest.useFakeTimers()
+    })
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+    // The engine's replies travel on node's setImmediate, which fake timers leave alone
+    const advance = async (ms: number) => {
+      jest.advanceTimersByTime(ms)
+      for (let i = 0; i < 10; i++) {
+        await tick()
+      }
+    }
+
+    // Both connections' subscriptions land on the live link; only the newer one's UIs register
+    test('a connection superseded before its subscription lands registers no UIs', async () => {
+      const held = fake.hold('keybase.1.notifyCtl.setNotifications')
+      onEngineConnected()
+      await advance(0)
+      onEngineConnected()
+      await advance(0)
+      expect(held.length).toBe(2)
+      held.forEach(c => c.reply(null))
+      await advance(0)
+      await advance(0)
+
+      expect(fake.calls.filter(c => c.method === 'keybase.1.delegateUiCtl.registerChatUI').length).toBe(1)
+    })
+  })
+
+  test('the badge state the service resends on connect reaches the app', async () => {
+    const subscribe = holdSubscribe()
+    connections++
+    onEngineConnected()
+    await settle(10)
+    subscribe()
+    await connected()
+    await settle()
+
+    expect(useNotifState.getState().navBadges.get(Tabs.chatTab)).toBe(3)
   })
 
   // The reloads a login or a reconnect starts wait out first paint: a second and a frame
