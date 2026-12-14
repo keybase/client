@@ -21,7 +21,7 @@ type mockEmailNotification struct {
 
 type mockEmailListener struct {
 	libkb.NoopNotifyListener
-	// email.verified sends its list from a background goroutine
+	// NotifyRouter delivers to listeners asynchronously
 	sync.Mutex
 	verifiedEmails      []keybase1.EmailAddress
 	changeNotifications []mockEmailNotification
