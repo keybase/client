@@ -24,7 +24,7 @@ const useStyles = Kb.Styles.createStyleHook(theme => ({
 
 const OutOfDate = () => {
   const styles = useStyles()
-  // drawn over every screen, so it clears an iPhone Duo's status column itself
+  // drawn over every screen, so it clears the window's side insets (e.g. an iPhone Duo's status column) itself
   const {left, right} = Kb.useSafeAreaInsets()
   const outOfDate = useConfigState(s => s.outOfDate)
   const [mobileMessage, setMobileMessage] = React.useState('')

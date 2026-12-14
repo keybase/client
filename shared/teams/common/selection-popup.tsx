@@ -85,7 +85,7 @@ const JointSelectionPopup = (props: JointSelectionPopupProps) => {
 
   // For boosting the list to scroll not behind the popup on mobile
   const [height, setHeight] = React.useState(0)
-  // portaled over the screen, so it clears an iPhone Duo's status column itself
+  // portaled over the screen, so it clears the window's side insets (e.g. an iPhone Duo's status column) itself
   const {bottom, left, right} = Kb.useSafeAreaInsets()
   if (!onSelectableTab || !selectedCount || !focused) {
     return null

@@ -136,6 +136,8 @@ export const newRoutes = defineRouteMap({
           headerTitle: () => <IosHeaderTitle path={path} seed={filePreviewSeed(path, params)} />,
           // Full-screen attachment preview is allowed to rotate.
           orientation: 'all' as const,
+          // media runs edge to edge, under a landscape notch too
+          safeAreaEdges: ['top', 'bottom'] as const,
         }
       }
       return isMobile

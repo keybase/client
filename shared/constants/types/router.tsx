@@ -20,7 +20,9 @@ export type LayoutOptions = {
   safeAreaStyle?: Styles.StylesCrossPlatform
   // which edges the modal SafeAreaView insets; omit = all edges. Drop 'bottom'
   // to let a scrolling body run edge-to-edge (its own content inset clears the
-  // home indicator) instead of leaving a blank safe-area strip below it.
+  // home indicator) instead of leaving a blank safe-area strip below it. On a
+  // pushed screen only the sides count: leaving both out lets it run under the
+  // side strips (landscape notch, an iPhone Duo's status column).
   safeAreaEdges?: ReadonlyArray<'top' | 'right' | 'bottom' | 'left'>
   overlayAvoidTabs?: boolean
   overlayTransparent?: boolean

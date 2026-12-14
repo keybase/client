@@ -111,7 +111,7 @@ const useData = () => {
 
 const GlobalError = () => {
   const styles = useStyles()
-  // drawn over every screen, so it clears an iPhone Duo's status column itself
+  // drawn over every screen, so it clears the window's side insets (e.g. an iPhone Duo's status column) itself
   const {left, right} = Kb.useSafeAreaInsets()
   const theme = Kb.Styles.useTheme()
   const d = useData()

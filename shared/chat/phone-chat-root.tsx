@@ -10,7 +10,7 @@ import {narrowOptions, splitOptions} from '@/chat/phone-chat-root-options'
 
 // An iPhone's chat tab root: the inbox, or the inbox and conversation side by side while the window
 // is wide enough (see constants/chat/layout). Split, it draws the header itself (see
-// phone-chat-root-options), clear of the status bar and of an iPhone Duo's status column.
+// phone-chat-root-options), clear of the status bar.
 export default function PhoneChatRoot(props: ChatRootRouteParams) {
   const styles = useStyles()
   const split = Chat.useIsChatSplit()
@@ -27,10 +27,7 @@ export default function PhoneChatRoot(props: ChatRootRouteParams) {
       <Kb.Box2
         direction="horizontal"
         fullWidth={true}
-        style={Kb.Styles.collapseStyles([
-          styles.header,
-          {paddingTop: insets.top},
-        ])}
+        style={Kb.Styles.collapseStyles([styles.header, {paddingTop: insets.top}])}
       >
         <Kb.Box2 direction="horizontal" fullWidth={true} style={styles.headerRow}>
           <InboxAndConvoHeader />

@@ -405,7 +405,7 @@ const MobileSuggestionArea = (p: {children: React.ReactNode}) => {
   const styles = useStyles()
   // @gorhom/portal renders this at the popup host, a sibling of the router, so
   // the conversation's contexts never reach it and the insets have to come from
-  // a hook here. The sides keep it out from under an iPhone Duo's status column.
+  // a hook here, sides included (e.g. an iPhone Duo's status column).
   const insets = useSafeAreaInsets()
   // the input bar sits insets.bottom above the window bottom while the keyboard
   // is closed, so mirror its offset or this list covers the input
