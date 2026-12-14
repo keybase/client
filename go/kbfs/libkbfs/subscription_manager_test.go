@@ -769,3 +769,48 @@ func TestSubscriptionManagerPollRegisterFailureRollsBack(t *testing.T) {
 	require.Zero(t, n)
 	require.False(t, smRegisteredOn(fbo, sm))
 }
+
+func TestSubscriptionManagerSubscriberWatch(t *testing.T) {
+	config, sm, _, finish := initSubscriptionManagerTest(t)
+	defer finish()
+	ctx := context.Background()
+	publisher := config.SubscriptionManagerPublisher()
+	topic := keybase1.SubscriptionTopic_JOURNAL_STATUS
+	requireClosed := func(ch <-chan struct{}, closed bool) {
+		select {
+		case <-ch:
+			require.True(t, closed, "changed closed early")
+		default:
+			require.False(t, closed, "changed not closed")
+		}
+	}
+
+	subscribed, changed := publisher.SubscriberWatch(topic)
+	require.False(t, subscribed)
+	requireClosed(changed, false)
+
+	err := sm.SubscribeNonPath(ctx, "sid1", topic, nil)
+	require.NoError(t, err)
+	requireClosed(changed, true)
+	subscribed, changed = publisher.SubscriberWatch(topic)
+	require.True(t, subscribed)
+
+	// Another client, and another subscription by the same one, change
+	// nothing while one remains.
+	sm2 := config.SubscriptionManager("test2", false, nil)
+	err = sm2.SubscribeNonPath(ctx, "sid2", topic, nil)
+	require.NoError(t, err)
+	err = sm.SubscribeNonPath(ctx, "sid3", topic, nil)
+	require.NoError(t, err)
+	sm.Unsubscribe(ctx, "sid1")
+	sm.Unsubscribe(ctx, "sid3")
+	requireClosed(changed, false)
+	_, otherChanged := publisher.SubscriberWatch(
+		keybase1.SubscriptionTopic_FAVORITES)
+
+	sm2.Unsubscribe(ctx, "sid2")
+	requireClosed(changed, true)
+	requireClosed(otherChanged, false)
+	subscribed, _ = publisher.SubscriberWatch(topic)
+	require.False(t, subscribed)
+}
