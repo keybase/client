@@ -4,6 +4,8 @@ import * as Kb from '@/common-adapters'
 import * as T from '@/constants/types'
 import {act, cleanup, render, screen} from '@testing-library/react'
 import {useConfigState} from '@/stores/config'
+import {useDaemonState} from '@/stores/daemon'
+import {useNotifState} from '@/stores/notifications'
 import {installFakeEngine, type FakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
 import {_onEngineIncoming} from '@/constants/init/shared'
@@ -37,6 +39,7 @@ beforeEach(() => {
   journal = {endEstimate: null, syncingPaths: null, totalSyncingBytes: 0}
   fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
   useConfigState.setState({loggedIn: true})
+  useDaemonState.setState({handshakeState: 'done'})
   fake.answer('keybase.1.config.waitForClient', () => true)
   fake.answer('keybase.1.SimpleFS.simpleFSSubscribeNonPath', () => null)
   fake.answer('keybase.1.SimpleFS.simpleFSUnsubscribe', () => null)
@@ -109,4 +112,55 @@ test('notifications during a slow read coalesce into one more read', async () =>
   await flush()
   screen.getByText('0 paths, 0 bytes')
   expect(held).toHaveLength(2)
+})
+
+// A journal that drains before the service holds the subscription sends no notification, so the
+// read waits for the subscription and sees the drained journal.
+test('the journal is read once its subscription lands', async () => {
+  journal = {endEstimate: null, syncingPaths: ['/keybase/private/testuser/a.pdf'], totalSyncingBytes: 585}
+  const held = fake.hold('keybase.1.SimpleFS.simpleFSSubscribeNonPath')
+  await renderStatus()
+  expect(held.length).toBeGreaterThan(0)
+  expect(syncStatusCalls()).toBe(0)
+
+  journal = {endEstimate: null, syncingPaths: null, totalSyncingBytes: 0}
+  for (const c of held) c.reply(null)
+  await flush()
+
+  screen.getByText('0 paths, 0 bytes')
+  expect(useNotifState.getState().keyState.get('kbfsUploading')).toBe(false)
+})
+
+// Whether the service restarted or only the link dropped, a change made while the app was away sent
+// it no notification, and KBFS stays connected throughout. The new connection subscribes again and
+// rereads what changed.
+test('a reconnect subscribes again and rereads the journal', async () => {
+  const journalSubscriptions = () =>
+    fake.calls.filter(
+      c =>
+        c.method === 'keybase.1.SimpleFS.simpleFSSubscribeNonPath' &&
+        c.params.topic === T.RPCGen.SubscriptionTopic.journalStatus
+    )
+  fake.answer('keybase.1.config.getBootstrapStatus', () => ({
+    loggedIn: true,
+    uid: 'uid',
+    username: 'testuser',
+  }))
+  useDaemonState.getState().dispatch.initBootstrapSteps([])
+  act(() => useDaemonState.getState().dispatch.startHandshake())
+  await flush()
+  await renderStatus()
+  screen.getByText('0 paths, 0 bytes')
+  expect(journalSubscriptions()).toHaveLength(1)
+
+  act(() => fake.drop())
+  await flush()
+  journal = {endEstimate: null, syncingPaths: ['/keybase/private/testuser/a.pdf'], totalSyncingBytes: 585}
+  act(() => fake.restart())
+  await flush()
+  act(() => useDaemonState.getState().dispatch.startHandshake())
+  await flush(8)
+
+  expect(journalSubscriptions()).toHaveLength(2)
+  screen.getByText('1 paths, 585 bytes')
 })

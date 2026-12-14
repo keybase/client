@@ -7,7 +7,13 @@ import {useEngineActionListener} from '@/engine/action-listener'
 import {useNotifState} from '@/stores/notifications'
 import isEqual from 'lodash/isEqual'
 import {clientID as fsClientID, subscribeToStatus} from './client'
-import {FsDaemonProvider, useFsDaemonActions, useFsSubscriptionGeneration, useKbfsDaemonStatus} from './daemon'
+import {
+  FsDaemonProvider,
+  useFsConnectionGeneration,
+  useFsDaemonActions,
+  useFsSubscriptionGeneration,
+  useKbfsDaemonStatus,
+} from './daemon'
 import {useFsErrorActionOrThrow} from './error-state'
 import {rpcPathToPath} from './rpc-state'
 
@@ -123,6 +129,7 @@ const runJournalStatusRequest = async (
 
 const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const connectionGeneration = useFsConnectionGeneration()
   const {checkKbfsDaemonRpcStatus} = useFsDaemonActions()
   const errorToActionOrThrow = useFsErrorActionOrThrow()
   const subscriptionErrorToActionOrThrow = React.useEffectEvent((error: unknown) => {
@@ -282,7 +289,7 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   })
 
   React.useEffect(() => {
-    if (!connected) {
+    if (!connected || connectionGeneration === undefined) {
       return
     }
     const {settings, uploadStatus, journalStatus} = T.RPCGen.SubscriptionTopic
@@ -294,7 +301,7 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
       stopUploads()
       stopJournal()
     }
-  }, [connected, currentGeneration])
+  }, [connected, connectionGeneration, currentGeneration])
 
   useEngineActionListener(
     'keybase.1.NotifyFS.FSOverallSyncStatusChanged',
