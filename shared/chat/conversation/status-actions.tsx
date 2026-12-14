@@ -36,7 +36,7 @@ export const hideConversation = (conversationIDKey: T.Chat.ConversationIDKey, hi
 export const joinConversation = (conversationIDKey: T.Chat.ConversationIDKey, rpc: ChatThreadRpc = getChatRpc()) => {
   const f = async () => {
     await rpc.joinConversation(conversationIDKey)
-    // joining adds you to the participants, which nothing else recomputes
+    // joining adds you to the participants, so it refreshes them
     await refreshConversationParticipants([conversationIDKey])
   }
   C.ignorePromise(f())
