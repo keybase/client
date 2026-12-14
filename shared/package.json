@@ -190,7 +190,6 @@
     "babel-jest": "30.5.2",
     "babel-plugin-module-resolver": "5.0.3",
     "babel-plugin-react-compiler": "1.0.0",
-    "babel-plugin-react-native-web": "0.22.0-rc.1",
     "babel-preset-expo": "59.0.1",
     "electron": "45.7.0",
     "eslint": "10.17.0",
