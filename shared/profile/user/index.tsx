@@ -279,20 +279,13 @@ export type BioTeamProofsProps = {
   fullName?: string
   title: string
 }
-// The list's content clears an iPhone Duo's side strips; the color band still runs to the screen's
-// edges under them
 const BackgroundColorBox = (p: {backgroundColorType: BackgroundColorType}) => {
   const styles = useStyles()
-  const {left, right} = Kb.useScreenSideInsets()
-  // absolutely placed edge to edge (no width, which would pin it against the negative offsets)
   return (
     <Kb.Box2
       direction="vertical"
-      style={Kb.Styles.collapseStyles([
-        styles.backgroundColor,
-        colorTypeToStyle(p.backgroundColorType, styles),
-        (left || right) && {left: -left, right: -right},
-      ])}
+      fullWidth={true}
+      style={Kb.Styles.collapseStyles([styles.backgroundColor, colorTypeToStyle(p.backgroundColorType, styles)])}
     />
   )
 }
@@ -404,16 +397,14 @@ const User = (props: {username: string}) => {
     return () => observer.disconnect()
   }, [])
 
-  // on mobile the screen can be narrower than the window (iPhone Duo Split View), and the list's
-  // content is narrower still by the screen's side insets
-  const sideInsets = Kb.useScreenSideInsets()
+  // on mobile the screen can be narrower than the window (iPhone Duo Split View and side strips)
   const onWrapperLayout = isMobile
     ? (e: {nativeEvent: {layout: {width: number}}}) => setWidth(e.nativeEvent.layout.width)
     : undefined
 
   const errorFilter = (e: RPCError) => e.code !== T.RPCGen.StatusCode.scresolutionfailed
 
-  const {itemsInARow, itemWidth} = widthToDimensions(width - sideInsets.left - sideInsets.right)
+  const {itemsInARow, itemWidth} = widthToDimensions(width)
   const chunks: Array<Item> = React.useMemo(() => {
     const friends = selectedTab === 'following' ? p.following : p.followers
     const result: Array<Item> = width

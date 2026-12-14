@@ -607,17 +607,12 @@ const NativeConversationList = function NativeConversationList() {
     [bottomInset]
   )
 
-  const sideInsets = Kb.useScreenSideInsets()
   const nativeContentContainerStyle = React.useMemo(
-    () =>
-      Kb.withSideInsets(
-        {
-          paddingBottom: 0,
-          paddingTop: mobileTypingContainerHeight + bottomInset,
-        },
-        sideInsets
-      ),
-    [bottomInset, sideInsets]
+    () => ({
+      paddingBottom: 0,
+      paddingTop: mobileTypingContainerHeight + bottomInset,
+    }),
+    [bottomInset]
   )
 
   return (

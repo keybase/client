@@ -33,8 +33,6 @@ const fetchContent = (
 const TextView = (props: Props) => {
   const styles = useStyles()
   const {onUrlError, url} = props
-  // the page's own margins sit inside the screen's side strips (iPhone Duo), not under them
-  const {left, right} = Kb.useScreenSideInsets()
 
   const [content, setContent] = React.useState('')
   React.useEffect(() => {
@@ -61,12 +59,7 @@ const TextView = (props: Props) => {
   }
 
   return (
-    <Kb.Box2
-      fullHeight={true}
-      fullWidth={true}
-      direction="vertical"
-      style={Kb.Styles.collapseStyles([styles.container, {paddingLeft: left, paddingRight: right}])}
-    >
+    <Kb.Box2 fullHeight={true} fullWidth={true} direction="vertical" style={styles.container}>
       <Kb.WebView
         url={url}
         pinnedURLMode={true}

@@ -1236,9 +1236,6 @@ const NativeAnimatedInput = (() => {
 
 const NativePlatformInput = (p: Props) => {
   const nativeStyles = useNativeStyles()
-  // clear of the side strips (an iPhone Duo's status column, whose island grows over the send button
-  // while media plays; in a split, the floating tab bar)
-  const sideInsets = Kb.useScreenSideInsets()
   type LayoutEvent = {nativeEvent: {layout: {height: number}}}
 
   const [showAudioSend, setShowAudioSend] = React.useState(false)
@@ -1403,7 +1400,6 @@ const NativePlatformInput = (p: Props) => {
           style={Kb.Styles.collapseStyles([
             nativeStyles.container,
             isExploding && nativeStyles.explodingContainer,
-            Kb.withSideInsets(null, sideInsets),
           ])}
           fullWidth={true}
         >

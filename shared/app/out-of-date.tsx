@@ -24,6 +24,8 @@ const useStyles = Kb.Styles.createStyleHook(theme => ({
 
 const OutOfDate = () => {
   const styles = useStyles()
+  // drawn over every screen, so it clears an iPhone Duo's status column itself
+  const {left, right} = Kb.useSafeAreaInsets()
   const outOfDate = useConfigState(s => s.outOfDate)
   const [mobileMessage, setMobileMessage] = React.useState('')
   const [mobileCritical, setMobileCritical] = React.useState(false)
@@ -65,7 +67,16 @@ const OutOfDate = () => {
 
   return !critical ? null : (
     <GlobalOverlay tier="outOfDate">
-      <Kb.Box2 direction="vertical" fullWidth={true} gap="small" padding="small" style={styles.container}>
+      <Kb.Box2
+        direction="vertical"
+        fullWidth={true}
+        gap="small"
+        padding="small"
+        style={Kb.Styles.collapseStyles([
+          styles.container,
+          {paddingLeft: Kb.Styles.globalMargins.small + left, paddingRight: Kb.Styles.globalMargins.small + right},
+        ])}
+      >
         <Kb.Text center={true} type="Header" negative={true}>
           Your version of Keybase is critically out of date!
         </Kb.Text>

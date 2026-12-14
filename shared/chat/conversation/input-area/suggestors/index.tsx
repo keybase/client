@@ -404,15 +404,19 @@ type PopupProps = {
 const MobileSuggestionArea = (p: {children: React.ReactNode}) => {
   const styles = useStyles()
   // @gorhom/portal renders this at the popup host, a sibling of the router, so
-  // the conversation's contexts never reach it and the inset has to come from
-  // a hook here
+  // the conversation's contexts never reach it and the insets have to come from
+  // a hook here. The sides keep it out from under an iPhone Duo's status column.
   const insets = useSafeAreaInsets()
   // the input bar sits insets.bottom above the window bottom while the keyboard
   // is closed, so mirror its offset or this list covers the input
   const stickyOffset = React.useMemo(() => composerStickyOffset(insets.bottom), [insets.bottom])
 
   return (
-    <KeyboardStickyView offset={stickyOffset} pointerEvents="box-none" style={styles.sticky}>
+    <KeyboardStickyView
+      offset={stickyOffset}
+      pointerEvents="box-none"
+      style={Kb.Styles.collapseStyles([styles.sticky, {paddingLeft: insets.left, paddingRight: insets.right}])}
+    >
       <Reanimated.View pointerEvents="box-none" style={styles.area}>
         {p.children}
       </Reanimated.View>

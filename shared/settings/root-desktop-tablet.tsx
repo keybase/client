@@ -49,8 +49,6 @@ function LeftTabNavigator({
   const contactsLabel = useSettingsContactsState(s =>
     !C.isPhone ? undefined : s.importEnabled ? 'Phone contacts' : 'Import phone contacts'
   )
-  // each pane clears only the screen edge it touches
-  const {left, right} = Kb.useScreenSideInsets()
   // On mobile each column draws its own native bar (see LeftColumn), so the tab's bar would be a
   // second one above them. Nothing is pushed on the tab's stack above this screen: settings screens
   // push inside their pane, everything else opens above the tabs.
@@ -64,31 +62,27 @@ function LeftTabNavigator({
 
   return render(
     <Kb.Box2 direction="horizontal" fullHeight={true} fullWidth={true} style={styles.box}>
-      <Kb.Box2 direction="vertical" fullHeight={true} style={{width: navWidth + left}}>
-        <Kb.ScreenSideInsetsContext value={{left, right: 0}}>
-          {LeftColumn ? (
-            <LeftNavContext value={leftNav}>
-              <LeftColumn />
-            </LeftNavContext>
-          ) : (
-            leftNav
-          )}
-        </Kb.ScreenSideInsetsContext>
+      <Kb.Box2 direction="vertical" fullHeight={true} style={{width: navWidth}}>
+        {LeftColumn ? (
+          <LeftNavContext value={leftNav}>
+            <LeftColumn />
+          </LeftNavContext>
+        ) : (
+          leftNav
+        )}
       </Kb.Box2>
       <Kb.BoxGrow>
-        <Kb.ScreenSideInsetsContext value={{left: 0, right}}>
-          {state.routes.map((route, i) => {
-            const selected = i === state.index
-            const desc = descriptors[route.key]
-            return (
-              <React.Activity key={route.name} mode={selected ? 'visible' : 'hidden'}>
-                <Kb.Box2 direction="vertical" fullHeight={true} fullWidth={true}>
-                  {desc?.render()}
-                </Kb.Box2>
-              </React.Activity>
-            )
-          })}
-        </Kb.ScreenSideInsetsContext>
+        {state.routes.map((route, i) => {
+          const selected = i === state.index
+          const desc = descriptors[route.key]
+          return (
+            <React.Activity key={route.name} mode={selected ? 'visible' : 'hidden'}>
+              <Kb.Box2 direction="vertical" fullHeight={true} fullWidth={true}>
+                {desc?.render()}
+              </Kb.Box2>
+            </React.Activity>
+          )
+        })}
       </Kb.BoxGrow>
     </Kb.Box2>
   )

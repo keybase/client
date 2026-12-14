@@ -29,7 +29,7 @@ export default function PhoneChatRoot(props: ChatRootRouteParams) {
         fullWidth={true}
         style={Kb.Styles.collapseStyles([
           styles.header,
-          {paddingLeft: insets.left, paddingRight: insets.right, paddingTop: insets.top},
+          {paddingTop: insets.top},
         ])}
       >
         <Kb.Box2 direction="horizontal" fullWidth={true} style={styles.headerRow}>
