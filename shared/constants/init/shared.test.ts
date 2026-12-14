@@ -9,6 +9,7 @@ import {useConfigState} from '@/stores/config'
 import {useCurrentUserState} from '@/stores/current-user'
 import {useDaemonState} from '@/stores/daemon'
 import {updateInboxTyping, useInboxTypingState} from '@/chat/inbox/typing-state'
+import {useSettingsEmailState} from '@/stores/settings-email'
 import {
   _onEngineIncoming,
   initSharedSubscriptions,
@@ -375,6 +376,43 @@ describe('onEngineDisconnected', () => {
     expect(useInboxTypingState.getState().typing.size).toBe(1)
     onEngineDisconnected()
     expect(useInboxTypingState.getState().typing.size).toBe(0)
+  })
+})
+
+describe('email notifications', () => {
+  const notify = (type: string, params: unknown) => _onEngineIncoming({payload: {params}, type} as never)
+  const row = (email: string, isVerified: boolean) =>
+    ({email, isPrimary: false, isVerified, lastVerifyEmailDate: 0, visibility: 0}) as T.RPCGen.Email
+  const isVerified = (email: string) => useSettingsEmailState.getState().emails.get(email)?.isVerified
+
+  beforeEach(() => {
+    useCurrentUserState
+      .getState()
+      .dispatch.setBootstrap({deviceID: 'd1', deviceName: 'testuser-mac', uid: 'u1', username: 'testuser'})
+    useSettingsEmailState.getState().dispatch.notifyEmailAddressEmailsChanged([row('a@keybase.io', false)])
+  })
+  afterEach(() => {
+    resetAllStores()
+  })
+
+  test('a list for the current account replaces the emails', () => {
+    notify('keybase.1.NotifyEmailAddress.emailsChanged', {
+      category: 'email.verified',
+      email: 'a@keybase.io',
+      list: [row('a@keybase.io', true)],
+      uid: 'u1',
+    })
+    expect(isVerified('a@keybase.io')).toBe(true)
+  })
+
+  test('a list for another account is dropped', () => {
+    notify('keybase.1.NotifyEmailAddress.emailsChanged', {
+      category: 'email.verified',
+      email: 'b@keybase.io',
+      list: [row('b@keybase.io', true)],
+      uid: 'u2',
+    })
+    expect([...useSettingsEmailState.getState().emails.keys()]).toEqual(['a@keybase.io'])
   })
 })
 
