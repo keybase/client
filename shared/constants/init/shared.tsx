@@ -532,29 +532,38 @@ const onNavStateChanged = (
   onChatRouteChanged(prev, next);
 };
 
+let connections = 0;
 export const onEngineConnected = () => {
-  {
-    const registerUIs = async () => {
-      try {
-        await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
-        await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
-        logger.info("Registered Chat UI");
-        await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
-        logger.info("Registered home UI");
-        await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
-        logger.info("Registered secret ui");
-        await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
-        logger.info("Registered identify ui");
-        await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
-        logger.info("Registered rekey ui");
-      } catch (error) {
-        logger.error("Error in registering UIs:", error);
-      }
-    };
-    ignorePromise(registerUIs());
-  }
+  const connection = ++connections;
   useConfigState.getState().dispatch.onEngineConnected();
-  useDaemonState.getState().dispatch.startHandshake();
+  const daemon = useDaemonState.getState().dispatch;
+  daemon.startHandshake();
+  const subscribed = daemon.whenSubscribed();
+  const registerUIs = async () => {
+    try {
+      // Registering the identify UI is when the service resends the badge state, so it must
+      // come after the subscription or the badges it sends are dropped
+      await subscribed;
+      // A newer connection registers its own UIs
+      if (connection !== connections) {
+        return;
+      }
+      await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
+      await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
+      logger.info("Registered Chat UI");
+      await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
+      logger.info("Registered home UI");
+      await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
+      logger.info("Registered secret ui");
+      await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
+      logger.info("Registered identify ui");
+      await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
+      logger.info("Registered rekey ui");
+    } catch (error) {
+      logger.error("Error in registering UIs:", error);
+    }
+  };
+  ignorePromise(registerUIs());
 };
 
 export const onEngineDisconnected = () => {
