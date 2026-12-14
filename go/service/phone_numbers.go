@@ -105,7 +105,11 @@ func (h *PhoneNumbersHandler) ResendVerificationForPhoneNumber(ctx context.Conte
 func (h *PhoneNumbersHandler) GetPhoneNumbers(ctx context.Context, sessionID int) (ret []keybase1.UserPhoneNumber, err error) {
 	mctx := libkb.NewMetaContext(ctx, h.G())
 	defer mctx.Trace("PhoneNumbersHandler#GetPhoneNumbers", &err)()
-	return phonenumbers.GetPhoneNumbers(mctx)
+	ret, err = phonenumbers.GetPhoneNumbers(mctx)
+	if err != nil {
+		return nil, err
+	}
+	return phonenumbers.DedupeSuperseded(ret), nil
 }
 
 func (h *PhoneNumbersHandler) DeletePhoneNumber(ctx context.Context, arg keybase1.DeletePhoneNumberArg) (err error) {
@@ -190,7 +194,7 @@ func (r *phoneNumbersGregorHandler) handlePhoneMsg(ctx context.Context, cli greg
 	if err != nil {
 		mctx.Error("Could not get current phone number list during handlePhoneMsg: %s", err)
 	} else {
-		r.G().NotifyRouter.HandlePhoneNumbersChanged(ctx, phoneNumbers, category, msg.PhoneNumber)
+		r.G().NotifyRouter.HandlePhoneNumbersChanged(ctx, phonenumbers.DedupeSuperseded(phoneNumbers), category, msg.PhoneNumber)
 	}
 	// Do not dismiss these notifications so other devices can see it and
 	// update their state as well.
