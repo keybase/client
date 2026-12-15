@@ -162,7 +162,8 @@ export const newRoutes = defineRouteMap({
     screen: React.lazy(async () => import('./recover-password/paper-key')),
   },
   // Go asks these once the paper key has logged it in; the run keeps them in the logged-out screens.
-  // Taking either screen away is the decline (use-cancel-on-leave).
+  // Taking the PGP warning away declines it; taking set-password away cancels it, an input-canceled
+  // error (use-cancel-on-leave).
   recoverPasswordPgpWarning: {
     getOptions: {...recoverPasswordGetOptions, gestureEnabled: false},
     screen: React.lazy(async () => import('./recover-password/pgp-warning')),

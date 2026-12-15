@@ -7,8 +7,9 @@ import {cancelRecoverPassword, hasRecoverPasswordCancel} from './flow'
 // flow's next screen replacing this one, or the logged-in root taking over, is not an answer.
 //
 // With block (the paper key and device screens, whose answer is the flow's own navigation: back to
-// the device choice, or up), a back press is blocked and turned into that answer instead. Swipe-back
-// is off on those screens, since a native swipe cannot be blocked.
+// the device choice, or up), a back press while the flow holds a cancel is blocked and turned into
+// that answer instead; with no cancel held, the back goes through as usual. Swipe-back is off on
+// those screens, since a native swipe cannot be blocked.
 export const useCancelRecoverPasswordOnLeave = ({block = false} = {}) => {
   // Absent outside a navigator (storybook).
   const navigation = React.useContext(NavigationContext)

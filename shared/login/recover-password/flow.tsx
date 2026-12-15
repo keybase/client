@@ -70,8 +70,9 @@ export const startRecoverPassword = ({
     }
     let active = true
     let hadError = false
-    // Go asks these only once the paper key has logged it in. The prompt callbacks set it, which
-    // TS cannot see, so the cast keeps it from narrowing to false below.
+    // Go asks the PGP prompt and the new-password prompt only once the paper key has logged it in.
+    // The prompt callbacks set this, which TS cannot see, so the cast keeps it from narrowing to
+    // false below.
     let askedAfterPaperKey = false as boolean
     const handles = new Map<Slot, ScopedHandle>()
     const isActive = () => active
