@@ -163,7 +163,7 @@ describe('after the paper key', () => {
     return run
   }
 
-  test('Continue on the pgp warning answers true once; later presses and a cancel do nothing', async () => {
+  test('Continue answers true, and a cancel after it does not change the answer', async () => {
     const {push} = await pastPaperKey()
     const {answer: pgp} = await askPgp(push)
     await user(() => {

@@ -195,7 +195,8 @@ export const startRecoverPassword = ({
                     navigateUp()
                   })
                 )
-                // Only the screen leaving (use-cancel-on-leave) cancels, so it is already going.
+                // Called as the screen leaves (use-cancel-on-leave) or before a restart that keeps it, so it
+                // never navigates itself.
                 setHandle(
                   slots.cancel,
                   wrapErrors(() => {
