@@ -282,6 +282,10 @@ func (n *NoopNotifyListener) TeamTreeMembershipsDone(keybase1.TeamTreeMembership
 
 type NotifyListenerID string
 
+// teambotCallTimeout bounds the wait for each client to answer a teambot key
+// notification, so a client that never answers cannot block the caller.
+const teambotCallTimeout = 10 * time.Second
+
 // connJob is one unit of work on a connection's serial send queue.
 // If the sender is stopped before run executes, drop is called instead
 // (so WaitGroup waiters are not left hanging).
@@ -2423,7 +2427,9 @@ func (n *NotifyRouter) HandleNewTeambotEK(ctx context.Context, teamID keybase1.T
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Ephemeral {
 			n.enqueueCall(&wg, id, xp, func(cli *rpc.Client) {
-				_ = (keybase1.NotifyEphemeralClient{Cli: cli}).NewTeambotEk(context.Background(), arg)
+				ctx, cancel := context.WithTimeout(context.Background(), teambotCallTimeout)
+				defer cancel()
+				_ = (keybase1.NotifyEphemeralClient{Cli: cli}).NewTeambotEk(ctx, arg)
 			})
 		}
 		return true
@@ -2455,7 +2461,9 @@ func (n *NotifyRouter) HandleTeambotEKNeeded(ctx context.Context, teamID keybase
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Ephemeral {
 			n.enqueueCall(&wg, id, xp, func(cli *rpc.Client) {
-				_ = (keybase1.NotifyEphemeralClient{Cli: cli}).TeambotEkNeeded(context.Background(), arg)
+				ctx, cancel := context.WithTimeout(context.Background(), teambotCallTimeout)
+				defer cancel()
+				_ = (keybase1.NotifyEphemeralClient{Cli: cli}).TeambotEkNeeded(ctx, arg)
 			})
 		}
 		return true
@@ -2520,7 +2528,9 @@ func (n *NotifyRouter) HandleTeambotKeyNeeded(ctx context.Context, teamID keybas
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Teambot {
 			n.enqueueCall(&wg, id, xp, func(cli *rpc.Client) {
-				_ = (keybase1.NotifyTeambotClient{Cli: cli}).TeambotKeyNeeded(context.Background(), arg)
+				ctx, cancel := context.WithTimeout(context.Background(), teambotCallTimeout)
+				defer cancel()
+				_ = (keybase1.NotifyTeambotClient{Cli: cli}).TeambotKeyNeeded(ctx, arg)
 			})
 		}
 		return true
