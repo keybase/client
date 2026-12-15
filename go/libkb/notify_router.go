@@ -605,8 +605,9 @@ func (n *NotifyRouter) SessionStatus(m MetaContext) (keybase1.BootstrapStatus, e
 // may have changed without either. It runs in the background so that a logout holding
 // switchUserMu does not wait on the read. Reads run concurrently and can finish in any order, so
 // one that finishes after a read that began later is dropped: the later one follows every change
-// the earlier one could have missed, and the one that began last is always sent. One that a
-// caller's SessionStatus read began after reads again, so it never outranks that read's status.
+// the earlier one could have missed, and the one that began last is sent unless its read fails or
+// the router shuts down. One that a caller's SessionStatus read began after reads again, so it
+// never outranks that read's status.
 func (n *NotifyRouter) SendSessionChanged(ctx context.Context) {
 	if n == nil {
 		return

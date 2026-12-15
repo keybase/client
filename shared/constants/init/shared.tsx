@@ -334,12 +334,18 @@ const onBootstrapStatusChanged = (
     configDispatch.setDefaultUsername(username);
   }
   configDispatch.setLoggedIn(loggedIn);
+};
 
-  if (bootstrap.httpSrvInfo) {
-    configDispatch.setHTTPSrvInfo(
-      bootstrap.httpSrvInfo.address,
-      bootstrap.httpSrvInfo.token,
-    );
+// Only a read's reply carries the HTTP server, and HTTPSrvInfoUpdate replaces it after that (iOS
+// restarts the server with a new token on every foreground), so a status applied again must not
+// put the copy it holds back.
+const onHTTPSrvInfoChanged = (
+  info: T.RPCGen.BootstrapStatus["httpSrvInfo"] | undefined,
+) => {
+  if (info) {
+    useConfigState
+      .getState()
+      .dispatch.setHTTPSrvInfo(info.address, info.token);
   }
 };
 
@@ -620,6 +626,11 @@ export const initSharedSubscriptions = (
       useDaemonState,
       (s) => s.bootstrapStatus,
       onBootstrapStatusChanged,
+    ),
+    subscribeValue(
+      useDaemonState,
+      (s) => s.bootstrapStatus?.httpSrvInfo,
+      onHTTPSrvInfoChanged,
     ),
     subscribeValue(
       useDaemonState,
