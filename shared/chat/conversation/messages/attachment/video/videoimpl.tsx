@@ -91,13 +91,14 @@ const DesktopVideoImpl = (p: Props) => {
 // message, spawning dozens of network threads and exhausting VM memory.
 type NativeActiveVideoProps = {
   sourceUri: string
+  boxHeight: number
   height: number
   width: number
 }
 
 const NativeActiveVideo = (p: NativeActiveVideoProps) => {
   const nativeStyles = useNativeStyles()
-  const {sourceUri, height, width} = p
+  const {sourceUri, boxHeight, height, width} = p
   const player = useVideoPlayer(sourceUri, pl => {
     // a player released while its screen was frozen throws from every call
     try {
@@ -107,10 +108,19 @@ const NativeActiveVideo = (p: NativeActiveVideoProps) => {
   })
   return (
     <Kb.Box2 direction="vertical" style={nativeStyles.video}>
-      <VideoView player={player} nativeControls={true} contentFit="cover" style={{height, width}} />
+      <VideoView
+        player={player}
+        nativeControls={true}
+        contentFit={boxHeight > height ? 'contain' : 'cover'}
+        style={{height: boxHeight, width}}
+      />
     </Kb.Box2>
   )
 }
+
+// The native player drops its fullscreen button below 178pt tall (measured on iOS 26), so a wide
+// video is letterboxed into a box at least this tall.
+const minPlayerHeight = 180
 
 const NativeVideoImpl = (p: Props) => {
   const nativeStyles = useNativeStyles()
@@ -125,12 +135,13 @@ const NativeVideoImpl = (p: Props) => {
     setPlayerActive(false)
   }
   const sourceUri = `${url}&contentforce=true`
+  const boxHeight = Math.max(height, minPlayerHeight)
 
   return (
     <>
       <ShowToastAfterSaving transferState={transferState} />
       {playerActive && url ? (
-        <NativeActiveVideo sourceUri={sourceUri} height={height} width={width} />
+        <NativeActiveVideo sourceUri={sourceUri} boxHeight={boxHeight} height={height} width={width} />
       ) : (
         <Pressable
           onPress={() => {
@@ -141,7 +152,12 @@ const NativeVideoImpl = (p: Props) => {
         >
           <Kb.Box2
             direction="vertical"
-            style={Kb.Styles.collapseStyles([nativeStyles.posterContainer, {height, width}])}
+            justifyContent="center"
+            style={Kb.Styles.collapseStyles([
+              nativeStyles.posterContainer,
+              boxHeight > height && nativeStyles.letterbox,
+              {height: boxHeight, width},
+            ])}
           >
             <Kb.Image src={previewURL} style={Kb.Styles.collapseStyles([nativeStyles.poster, {height, width}])} />
             {allowPlay ? <Kb.ImageIcon type="icon-play-64" style={sharedStyles.playButton} /> : null}
@@ -183,6 +199,7 @@ const useNativeStyles = Kb.Styles.createStyleHook(
         backgroundColor: theme.black_05_on_white,
         opacity: 1,
       },
+      letterbox: {backgroundColor: theme.blackOrBlack},
       posterContainer: {
         position: 'relative',
       },
