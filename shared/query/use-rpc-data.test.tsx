@@ -14,6 +14,7 @@ import {flush} from '@/test/flush'
 import {resetAllStores} from '@/util/zustand'
 import {getEntry, reuseEqual, stableKey} from './cache'
 import {
+  dropLoad,
   forgetLoad,
   loadRpcIfStale,
   refreshLoad,
@@ -624,6 +625,21 @@ test('a multi-call load is shared by key, reloaded or forgotten by key, and uses
   await flush()
   expect(fake.calls.filter(c => c.method === teamMethod)).toHaveLength(3)
   expect(a.result.current.data).toBe('name-of-team-a!')
+})
+
+test('dropping a capped entry leaves one whose load is on the wire', async () => {
+  const held = fake.hold(teamMethod)
+  const first = renderHook(() => useTeamName('team-a', ''))
+  await flush()
+  first.unmount()
+  expect(dropLoad('test.teamName', 'team-a')).toBe(false)
+  held[0]!.reply({name: 'name-of-team-a'})
+  await flush()
+
+  const next = renderHook(() => useTeamName('team-a', ''))
+  expect(next.result.current.data).toBe('name-of-team-a')
+  await flush()
+  expect(held).toHaveLength(1)
 })
 
 test('reuseEqual keeps Maps and Sets that did not change, and the entries of ones that did', () => {

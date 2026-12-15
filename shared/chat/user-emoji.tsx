@@ -19,17 +19,20 @@ const emptyUserEmojiData: UserEmojiData = {emojiGroups: emptyEmojiGroups, emojis
 const userEmojiStaleMs = 60_000
 const userEmojisLoad = 'chat.userEmojis'
 // An entry holds every custom emoji the conv can see, with two resolved attachment URLs each, and
-// every channel of a team keeps its own copy, so only the most recently asked for are kept.
+// every channel of a team keeps its own copy, so only the most recently asked for are kept, and any
+// still in use, which are dropped in their turn once they are not.
 const userEmojiCacheMax = 32
-// request keys, least recently asked for first
+// request keys, the next to drop first
 const recentRequestKeys = new Set<string>()
 const touchRequestKey = (requestKey: string) => {
   recentRequestKeys.delete(requestKey)
   recentRequestKeys.add(requestKey)
-  for (const oldest of recentRequestKeys) {
+  for (const oldest of [...recentRequestKeys]) {
     if (recentRequestKeys.size <= userEmojiCacheMax) break
     recentRequestKeys.delete(oldest)
-    dropLoad(userEmojisLoad, oldest)
+    if (!dropLoad(userEmojisLoad, oldest)) {
+      recentRequestKeys.add(oldest)
+    }
   }
 }
 
