@@ -53,6 +53,14 @@ func newRecorderHandle() *codec.MsgpackHandle {
 // NewNotifyRecorder adds a connection to g's router and registers it for the
 // given channels.
 func NewNotifyRecorder(g *GlobalContext, channels keybase1.NotificationChannels) *NotifyRecorder {
+	return newNotifyRecorderWithSession(g, channels, noopNotifySession{})
+}
+
+// newNotifyRecorderWithSession is NewNotifyRecorder with session answering
+// the session notification Calls.
+func newNotifyRecorderWithSession(g *GlobalContext, channels keybase1.NotificationChannels,
+	session keybase1.NotifySessionInterface,
+) *NotifyRecorder {
 	client, server := net.Pipe()
 	conn := &recorderConn{Conn: client}
 	xp := rpc.NewTransport(conn, NewRPCLogFactory(g), g.LocalNetworkInstrumenterStorage,
@@ -64,7 +72,7 @@ func NewNotifyRecorder(g *GlobalContext, channels keybase1.NotificationChannels)
 	srvXP := rpc.NewTransport(server, NewRPCLogFactory(g), g.LocalNetworkInstrumenterStorage,
 		MakeWrapError(g), rpc.DefaultMaxFrameLength)
 	srv := rpc.NewServer(srvXP, MakeWrapError(g))
-	if err := srv.Register(keybase1.NotifySessionProtocol(noopNotifySession{})); err != nil {
+	if err := srv.Register(keybase1.NotifySessionProtocol(session)); err != nil {
 		panic(err)
 	}
 	srv.Run()
@@ -111,14 +119,15 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 	if err := dec.Decode(&frame); err != nil {
 		return 0, err
 	}
-	// a notification is [2, method, args, tags?]; a call is [0, seqid, method, args, tags?]
+	// a notification is [2, method, args, tags?]; a call is [0, seqid, method, args, tags?];
+	// a cancel is [3, seqid, method]
 	if len(frame) > 1 {
 		if _, isMethod := frame[1].(string); !isMethod {
 			frame = append(frame[:1], frame[2:]...)
 		}
 	}
 	var method string
-	if len(frame) >= 3 {
+	if len(frame) >= 2 {
 		method, _ = frame[1].(string)
 	}
 	if method == "" {
