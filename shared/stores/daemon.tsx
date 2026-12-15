@@ -98,9 +98,10 @@ export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
     readAppliedAtSeq = read ?? 0
     sessionSeq = bs.sessionSeq
     const held = get().bootstrapStatus
-    // A push leaves out the HTTP server. The object a read got is kept as is, so the subscriber
-    // that sets it in config does not run again.
-    const next = bs.httpSrvInfo || !held?.httpSrvInfo ? bs : {...bs, httpSrvInfo: held.httpSrvInfo}
+    // A push leaves out the HTTP server, and a read can bring the same one again. The object held
+    // is kept as is either way, so the subscriber that sets it in config does not run again.
+    const keepHTTPSrv = !!held?.httpSrvInfo && (!bs.httpSrvInfo || isEqual(bs.httpSrvInfo, held.httpSrvInfo))
+    const next = keepHTTPSrv ? {...bs, httpSrvInfo: held.httpSrvInfo} : bs
     // Every status carries a new seq; only the session itself decides whether anything changed
     if (held && isEqual({...next, sessionSeq: 0}, {...held, sessionSeq: 0})) {
       return
