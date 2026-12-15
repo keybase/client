@@ -703,7 +703,15 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
       break;
     }
     case "keybase.1.NotifyEmailAddress.emailAddressVerified":
-      clearSignupEmail();
+      {
+        const emailAddress = action.payload.params.emailAddress;
+        if (emailAddress) {
+          useSettingsEmailState
+            .getState()
+            .dispatch.notifyEmailVerified(emailAddress);
+        }
+        clearSignupEmail();
+      }
       break;
     case "keybase.1.NotifyPhoneNumber.phoneNumbersChanged": {
       const { list } = action.payload.params;
@@ -714,7 +722,8 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
     }
     case "keybase.1.NotifyEmailAddress.emailsChanged": {
       const { list: maybeList, uid } = action.payload.params;
-      // a list fetched for the account we just switched away from
+      // drops a list for any account but the one known here as current; during
+      // a switch that includes the account being switched to
       if (uid !== useCurrentUserState.getState().uid) {
         break;
       }

@@ -10,6 +10,7 @@ import (
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/keybase1"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +22,7 @@ type mockEmailNotification struct {
 
 type mockEmailListener struct {
 	libkb.NoopNotifyListener
-	// NotifyRouter delivers to listeners asynchronously
+	// written from gregor's handler goroutine, read from the test's
 	sync.Mutex
 	verifiedEmails      []keybase1.EmailAddress
 	changeNotifications []mockEmailNotification
@@ -30,6 +31,8 @@ type mockEmailListener struct {
 var _ libkb.NotifyListener = (*mockEmailListener)(nil)
 
 func (n *mockEmailListener) EmailAddressVerified(emailAddress keybase1.EmailAddress) {
+	n.Lock()
+	defer n.Unlock()
 	n.verifiedEmails = append(n.verifiedEmails, emailAddress)
 }
 
@@ -63,7 +66,11 @@ func TestEmailVerificationNotifications(t *testing.T) {
 	require.NoError(t, err)
 	bob.drainGregor()
 	expectedNotification := []keybase1.EmailAddress{keybase1.EmailAddress(email)}
-	require.Equal(t, expectedNotification, bobListener.verifiedEmails)
+	require.Eventually(t, func() bool {
+		bobListener.Lock()
+		defer bobListener.Unlock()
+		return assert.ObjectsAreEqual(expectedNotification, bobListener.verifiedEmails)
+	}, 10*time.Second, 50*time.Millisecond)
 
 	// it also sends the fresh list, once fetched after the item is dismissed
 	var verifiedChanges []mockEmailNotification
@@ -103,8 +110,16 @@ func TestEmailChangeNotifications(t *testing.T) {
 	require.NoError(t, err)
 
 	bob.drainGregor()
-	require.Len(t, bobListener.changeNotifications, 1)
-	change := bobListener.changeNotifications[0]
+	var change mockEmailNotification
+	require.Eventually(t, func() bool {
+		bobListener.Lock()
+		defer bobListener.Unlock()
+		if len(bobListener.changeNotifications) != 1 {
+			return false
+		}
+		change = bobListener.changeNotifications[0]
+		return true
+	}, 10*time.Second, 50*time.Millisecond)
 	require.Equal(t, "email.added", change.category)
 	require.EqualValues(t, sinfo.email, change.email)
 	require.Len(t, change.list, 2)
