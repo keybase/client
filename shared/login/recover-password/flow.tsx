@@ -48,6 +48,13 @@ export const submitRecoverPasswordReset = (action: T.RPCGen.ResetPromptResponse)
 
 let lastRun = 0
 
+// A screen's back that starts recovery over. It first answers the prompt Go is still waiting on, if
+// any (the reset-password prompt), so the old run ends instead of waiting forever.
+export const restartRecoverPassword = (username: string) => {
+  cancelRecoverPassword()
+  startRecoverPassword({replaceRoute: true, username})
+}
+
 export const startRecoverPassword = ({
   abortProvisioning,
   onResetEmailSent,
