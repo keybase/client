@@ -164,7 +164,7 @@ export const reviveLoad = (name: string, key: unknown, debounceMs?: number) => {
 /** drop a useLoadData's cached data: for when it no longer exists, where refreshLoad would reload it */
 export const forgetLoad = (name: string, key: unknown) => forgetKey(stableKey(name, key))
 
-/** drop a useLoadData's cached data if no screen is showing it: for a cache that caps its count */
+/** drop a useLoadData's cached data unless a screen is showing it or loading it: for a cache that caps its count. False if it was kept. */
 export const dropLoad = (name: string, key: unknown) => dropIdleKey(stableKey(name, key))
 
 /**

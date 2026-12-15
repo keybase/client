@@ -262,12 +262,17 @@ export const forgetKey = (key: string) => {
   }
 }
 
-/** Drop what is cached under this key, as the idle sweep would, unless a screen is showing it */
+/**
+ * Drop what is cached under this key, as the idle sweep would, unless a screen is showing it or a
+ * load is on the wire. False if it was kept.
+ */
 export const dropIdleKey = (key: string) => {
   const e = entries.get(key)
-  if (e && !e.listeners.size) {
+  if (e && (e.listeners.size || e.inFlight)) return false
+  if (e) {
     clear(e)
   }
+  return true
 }
 
 /** It exists again after forgetKey (a team rejoined): refreshes reach it again from now on */
