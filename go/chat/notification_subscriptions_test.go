@@ -55,6 +55,19 @@ func (r *globalSettingsRemote) SetGlobalAppNotificationSettings(_ context.Contex
 	return nil
 }
 
+// gregorState stands in for the gregor server's category writes.
+type gregorState struct {
+	libkb.GregorState
+	onUpdate func()
+	updated  []string
+}
+
+func (s *gregorState) UpdateCategory(_ context.Context, cat string, _ []byte, _ gregor1.TimeOrOffset) (gregor1.MsgID, error) {
+	s.updated = append(s.updated, cat)
+	s.onUpdate()
+	return nil, nil
+}
+
 func TestSetNotificationSettingsStopsOnAccountSwitch(t *testing.T) {
 	tc := libkb.SetupTest(t, "SetNotificationSettingsAccountSwitch", 0)
 	defer tc.Cleanup()
@@ -104,6 +117,17 @@ func TestSetNotificationSettingsStopsOnAccountSwitch(t *testing.T) {
 	tc.G.API = &subscribeAPI{onPost: func() { t.Fatal("posted subscriptions for a session stamped before chat was ready") }}
 	require.Error(t, setNotificationSettings(ctx, g, ri, uid, arg))
 	require.Len(t, remote.saved, 1)
+
+	// another account becomes active during the first chat settings write
+	gregor := &gregorState{onUpdate: func() { setActiveUserForTest(t, tc, "testuser2") }}
+	tc.G.GregorState = gregor
+	tc.G.API = &subscribeAPI{onPost: func() {}}
+	uid = setActiveUserForTest(t, tc, "testuser")
+	arg.ChatGlobal[strconv.Itoa(int(chat1.GlobalAppNotificationSetting_PLAINTEXTDESKTOP))] = true
+	arg.ChatGlobal[strconv.Itoa(int(chat1.GlobalAppNotificationSetting_CONVERTHEIC))] = true
+	require.Error(t, setNotificationSettings(context.TODO(), g, ri, uid, arg))
+	require.Len(t, gregor.updated, 1, "testuser's chat settings were written while testuser2 was active")
+	require.Len(t, remote.saved, 1, "testuser's chat settings were written while testuser2 was active")
 }
 
 func TestNotificationSubscriptionGroupsFromServer(t *testing.T) {
