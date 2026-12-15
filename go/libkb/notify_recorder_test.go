@@ -15,9 +15,8 @@ import (
 	"github.com/keybase/go-framed-msgpack-rpc/rpc"
 )
 
-// noopNotifySession answers session notification Calls so a serial
-// send queue is not stuck waiting for a response. loggedIn is a Call
-// (not a Notify) in the protocol.
+// noopNotifySession answers the session Calls (loggedIn and clientOutOfDate
+// are Calls, not Notifies, in the protocol) with no error.
 type noopNotifySession struct{}
 
 func (noopNotifySession) LoggedOut(context.Context) error { return nil }
@@ -53,13 +52,13 @@ func newRecorderHandle() *codec.MsgpackHandle {
 // NewNotifyRecorder adds a connection to g's router and registers it for the
 // given channels.
 func NewNotifyRecorder(g *GlobalContext, channels keybase1.NotificationChannels) *NotifyRecorder {
-	return newNotifyRecorderWithSession(g, channels, noopNotifySession{})
+	return newNotifyRecorderServing(g, channels, keybase1.NotifySessionProtocol(noopNotifySession{}))
 }
 
-// newNotifyRecorderWithSession is NewNotifyRecorder with session answering
-// the session notification Calls.
-func newNotifyRecorderWithSession(g *GlobalContext, channels keybase1.NotificationChannels,
-	session keybase1.NotifySessionInterface,
+// newNotifyRecorderServing is NewNotifyRecorder with protocols answering the
+// Calls sent to it.
+func newNotifyRecorderServing(g *GlobalContext, channels keybase1.NotificationChannels,
+	protocols ...rpc.Protocol,
 ) *NotifyRecorder {
 	client, server := net.Pipe()
 	conn := &recorderConn{Conn: client}
@@ -72,8 +71,10 @@ func newNotifyRecorderWithSession(g *GlobalContext, channels keybase1.Notificati
 	srvXP := rpc.NewTransport(server, NewRPCLogFactory(g), g.LocalNetworkInstrumenterStorage,
 		MakeWrapError(g), rpc.DefaultMaxFrameLength)
 	srv := rpc.NewServer(srvXP, MakeWrapError(g))
-	if err := srv.Register(keybase1.NotifySessionProtocol(session)); err != nil {
-		panic(err)
+	for _, p := range protocols {
+		if err := srv.Register(p); err != nil {
+			panic(err)
+		}
 	}
 	srv.Run()
 
@@ -120,14 +121,17 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 		return 0, err
 	}
 	// a notification is [2, method, args, tags?]; a call is [0, seqid, method, args, tags?];
-	// a cancel is [3, seqid, method]
+	// a cancel is [3, seqid, method], which is passed on but not recorded
+	if isCancelFrame(frame) {
+		return c.Conn.Write(b)
+	}
 	if len(frame) > 1 {
 		if _, isMethod := frame[1].(string); !isMethod {
 			frame = append(frame[:1], frame[2:]...)
 		}
 	}
 	var method string
-	if len(frame) >= 2 {
+	if len(frame) >= 3 {
 		method, _ = frame[1].(string)
 	}
 	if method == "" {
@@ -137,4 +141,17 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 	c.msgs = append(c.msgs, RecordedNotify{Method: method})
 	c.mu.Unlock()
 	return c.Conn.Write(b)
+}
+
+func isCancelFrame(frame []any) bool {
+	if len(frame) == 0 {
+		return false
+	}
+	switch t := frame[0].(type) {
+	case int64:
+		return rpc.MethodType(t) == rpc.MethodCancel
+	case uint64:
+		return rpc.MethodType(t) == rpc.MethodCancel
+	}
+	return false
 }

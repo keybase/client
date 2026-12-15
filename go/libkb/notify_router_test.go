@@ -164,7 +164,7 @@ func TestSlowCallReplyDoesNotBlockLaterNotifications(t *testing.T) {
 	g.SetService()
 
 	session := newBlockingLoggedIn()
-	rec := newNotifyRecorderWithSession(g, keybase1.NotificationChannels{Session: true}, session)
+	rec := newNotifyRecorderServing(g, keybase1.NotificationChannels{Session: true}, keybase1.NotifySessionProtocol(session))
 	defer rec.Close()
 	defer close(session.release)
 
@@ -185,7 +185,7 @@ func TestSlowCallReplyDoesNotBlockLaterNotifications(t *testing.T) {
 // LoggedIn as a logout.
 func TestSlowLoggedInIsNotCancelled(t *testing.T) {
 	if testing.Short() {
-		t.Skip("waits past the old 10s notification call timeout")
+		t.Skip("waits 11s for the LoggedIn handler")
 	}
 	tc := SetupTest(t, "NotifyRouter", 0)
 	defer tc.Cleanup()
@@ -193,7 +193,7 @@ func TestSlowLoggedInIsNotCancelled(t *testing.T) {
 	g.SetService()
 
 	session := newBlockingLoggedIn()
-	rec := newNotifyRecorderWithSession(g, keybase1.NotificationChannels{Session: true}, session)
+	rec := newNotifyRecorderServing(g, keybase1.NotificationChannels{Session: true}, keybase1.NotifySessionProtocol(session))
 	defer rec.Close()
 
 	g.NotifyRouter.SendLogin(context.Background(), "testuser", false)
@@ -205,4 +205,45 @@ func TestSlowLoggedInIsNotCancelled(t *testing.T) {
 	}
 	close(session.release)
 	require.NoError(t, <-session.ctxErr)
+}
+
+// hungEphemeral never answers NewTeambotEk until its context is cancelled.
+type hungEphemeral struct{}
+
+func (hungEphemeral) NewTeamEk(context.Context, keybase1.NewTeamEkArg) error { return nil }
+func (hungEphemeral) NewTeambotEk(ctx context.Context, _ keybase1.NewTeambotEkArg) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (hungEphemeral) TeambotEkNeeded(context.Context, keybase1.TeambotEkNeededArg) error {
+	return nil
+}
+
+// A client that never answers a teambot key notification must not block the
+// caller past teambotCallTimeout. The call's cancel frame is not recorded.
+func TestHungTeambotClientDoesNotBlockCaller(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the 10s teambot call timeout")
+	}
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	rec := newNotifyRecorderServing(g, keybase1.NotificationChannels{Ephemeral: true},
+		keybase1.NotifyEphemeralProtocol(hungEphemeral{}))
+	defer rec.Close()
+
+	returned := make(chan struct{})
+	go func() {
+		g.NotifyRouter.HandleNewTeambotEK(context.Background(), keybase1.TeamID("t"), 1)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(teambotCallTimeout + 5*time.Second):
+		t.Fatal("HandleNewTeambotEK is still waiting for a client that never answers")
+	}
+	require.Equal(t, []RecordedNotify{{Method: "keybase.1.NotifyEphemeral.newTeambotEk"}}, rec.Messages())
 }
