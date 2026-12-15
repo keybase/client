@@ -188,6 +188,7 @@ test('a wide or thin video plays letterboxed in a box big enough for the player 
   pressPoster()
   expect(mockVideoViewProps?.contentFit).toBe('contain')
   expect(mockVideoViewProps?.style?.width).toBe(130)
+  expect(mockVideoViewProps?.style?.height).toBe(320)
   cleanup()
 
   renderVideo({...message, previewHeight: 1080, previewWidth: 1920})
