@@ -117,202 +117,206 @@ export const startRecoverPassword = ({
       if (!restarts) after()
       return true
     }
+    // Released however the run ends, even if its error handling throws.
     try {
-      await T.RPCGen.loginRecoverPassphraseRpcListener({
-        customResponseIncomingCallMap: {
-          'keybase.1.loginUi.chooseDeviceToRecoverWith': (params, response) => {
-            const devices = (params.devices || []).map(d => rpcDeviceToDevice(d))
-            const clear = () => clearSlots(slots.cancel, slots.submitDeviceSelect, slots.submitNoDevice)
-            const cancel = wrapErrors(() => {
-              clear()
-              response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
-              navigateUp()
-            })
-            setHandle(slots.cancel, cancel)
-            setHandle(
-              slots.submitDeviceSelect,
-              wrapErrors((deviceID?: T.Devices.DeviceID) => {
+      try {
+        await T.RPCGen.loginRecoverPassphraseRpcListener({
+          customResponseIncomingCallMap: {
+            'keybase.1.loginUi.chooseDeviceToRecoverWith': (params, response) => {
+              const devices = (params.devices || []).map(d => rpcDeviceToDevice(d))
+              const clear = () => clearSlots(slots.cancel, slots.submitDeviceSelect, slots.submitNoDevice)
+              const cancel = wrapErrors(() => {
                 clear()
-                if (deviceID) {
-                  response.result(deviceID)
-                } else {
-                  cancel()
-                }
+                response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
+                navigateUp()
               })
-            )
-            setHandle(
-              slots.submitNoDevice,
-              wrapErrors(() => {
-                clear()
-                response.result('' as T.Devices.DeviceID)
-              })
-            )
-            navigateAppend({name: 'recoverPasswordDeviceSelector', params: {devices}}, !!replaceRoute)
-          },
-          'keybase.1.loginUi.promptPassphraseRecovery': (_params, response) => {
-            // The listener runs handlers a tick late, so the run may have ended since Go asked.
-            if (!isActive()) return
-            askedAfterPaperKey = true
-            // true continues to set-password; false makes Go cancel and log back out.
-            const clear = () => clearSlots(slots.cancel, slots.submitPgpWarning)
-            setHandle(
-              slots.cancel,
-              wrapErrors(() => {
-                clear()
-                response.result(false)
-              })
-            )
-            setHandle(
-              slots.submitPgpWarning,
-              wrapErrors(() => {
-                clear()
-                response.result(true)
-                cancelNextPrompt()
-              })
-            )
-            if (declinedEarly()) return
-            navigateAppend({name: 'recoverPasswordPgpWarning', params: {}}, true)
-          },
-          'keybase.1.loginUi.promptResetAccount': (params, response) => {
-            if (params.prompt.t === T.RPCGen.ResetPromptType.enterResetPw) {
-              navigateAppend({name: 'recoverPasswordPromptResetPassword', params: {username}})
-              const clear = () => clearSlots(slots.cancel, slots.submitResetPassword)
+              setHandle(slots.cancel, cancel)
               setHandle(
-                slots.submitResetPassword,
-                wrapErrors((action: T.RPCGen.ResetPromptResponse) => {
+                slots.submitDeviceSelect,
+                wrapErrors((deviceID?: T.Devices.DeviceID) => {
                   clear()
-                  response.result(action)
-                  onResetEmailSent?.()
-                  navigateUp()
+                  if (deviceID) {
+                    response.result(deviceID)
+                  } else {
+                    cancel()
+                  }
                 })
               )
               setHandle(
-                slots.cancel,
+                slots.submitNoDevice,
                 wrapErrors(() => {
                   clear()
-                  response.result(T.RPCGen.ResetPromptResponse.nothing)
-                  navigateUp()
+                  response.result('' as T.Devices.DeviceID)
                 })
               )
-            } else {
-              startAccountReset(true, username)
-              response.result(T.RPCGen.ResetPromptResponse.nothing)
-            }
-          },
-          'keybase.1.secretUi.getPassphrase': (params, response) => {
-            if (params.pinentry.type === T.RPCGen.PassphraseType.paperKey) {
-              const clear = () => clearSlots(slots.cancel, slots.submitPaperKey)
-              setHandle(
-                slots.cancel,
-                wrapErrors(() => {
-                  clear()
-                  response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
-                  startRecoverPassword({onResetEmailSent, replaceRoute: true, username})
-                })
-              )
-              setHandle(
-                slots.submitPaperKey,
-                wrapErrors((passphrase: string) => {
-                  clear()
-                  response.result({passphrase, storeSecret: false})
-                  cancelNextPrompt(navigateUp)
-                })
-              )
-              if (declinedEarly(true)) return
-              navigateAppend(
-                {
-                  name: 'recoverPasswordPaperKey',
-                  params: {error: params.pinentry.retryLabel || undefined},
-                },
-                true
-              )
-            } else {
+              navigateAppend({name: 'recoverPasswordDeviceSelector', params: {devices}}, !!replaceRoute)
+            },
+            'keybase.1.loginUi.promptPassphraseRecovery': (_params, response) => {
+              // The listener runs handlers a tick late, so the run may have ended since Go asked.
+              if (!isActive()) return
               askedAfterPaperKey = true
-              const clear = () => clearSlots(slots.cancel, slots.submitPassword)
+              // true continues to set-password; false makes Go cancel and log back out.
+              const clear = () => clearSlots(slots.cancel, slots.submitPgpWarning)
               setHandle(
                 slots.cancel,
                 wrapErrors(() => {
                   clear()
-                  response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
+                  response.result(false)
                 })
               )
               setHandle(
-                slots.submitPassword,
-                wrapErrors((passphrase: string) => {
+                slots.submitPgpWarning,
+                wrapErrors(() => {
                   clear()
-                  response.result({passphrase, storeSecret: true})
+                  response.result(true)
                   cancelNextPrompt()
                 })
               )
               if (declinedEarly()) return
+              navigateAppend({name: 'recoverPasswordPgpWarning', params: {}}, true)
+            },
+            'keybase.1.loginUi.promptResetAccount': (params, response) => {
+              if (params.prompt.t === T.RPCGen.ResetPromptType.enterResetPw) {
+                navigateAppend({name: 'recoverPasswordPromptResetPassword', params: {username}})
+                const clear = () => clearSlots(slots.cancel, slots.submitResetPassword)
+                setHandle(
+                  slots.submitResetPassword,
+                  wrapErrors((action: T.RPCGen.ResetPromptResponse) => {
+                    clear()
+                    response.result(action)
+                    onResetEmailSent?.()
+                    navigateUp()
+                  })
+                )
+                setHandle(
+                  slots.cancel,
+                  wrapErrors(() => {
+                    clear()
+                    response.result(T.RPCGen.ResetPromptResponse.nothing)
+                    navigateUp()
+                  })
+                )
+              } else {
+                startAccountReset(true, username)
+                response.result(T.RPCGen.ResetPromptResponse.nothing)
+              }
+            },
+            'keybase.1.secretUi.getPassphrase': (params, response) => {
+              if (params.pinentry.type === T.RPCGen.PassphraseType.paperKey) {
+                const clear = () => clearSlots(slots.cancel, slots.submitPaperKey)
+                setHandle(
+                  slots.cancel,
+                  wrapErrors(() => {
+                    clear()
+                    response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
+                    startRecoverPassword({onResetEmailSent, replaceRoute: true, username})
+                  })
+                )
+                setHandle(
+                  slots.submitPaperKey,
+                  wrapErrors((passphrase: string) => {
+                    clear()
+                    response.result({passphrase, storeSecret: false})
+                    cancelNextPrompt(navigateUp)
+                  })
+                )
+                if (declinedEarly(true)) return
+                navigateAppend(
+                  {
+                    name: 'recoverPasswordPaperKey',
+                    params: {error: params.pinentry.retryLabel || undefined},
+                  },
+                  true
+                )
+              } else {
+                askedAfterPaperKey = true
+                const clear = () => clearSlots(slots.cancel, slots.submitPassword)
+                setHandle(
+                  slots.cancel,
+                  wrapErrors(() => {
+                    clear()
+                    response.error({code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'})
+                  })
+                )
+                setHandle(
+                  slots.submitPassword,
+                  wrapErrors((passphrase: string) => {
+                    clear()
+                    response.result({passphrase, storeSecret: true})
+                    cancelNextPrompt()
+                  })
+                )
+                if (declinedEarly()) return
+                navigateAppend(
+                  {name: 'recoverPasswordSetPassword', params: {error: params.pinentry.retryLabel || undefined}},
+                  true
+                )
+              }
+            },
+          },
+          // Not an enabled call; sent after a reset-password confirm, whose screen already moved on
+          globalFallthrough: ['keybase.1.loginUi.displayResetMessage'],
+          incomingCallMap: {
+            'keybase.1.loginUi.explainDeviceRecovery': params => {
               navigateAppend(
-                {name: 'recoverPasswordSetPassword', params: {error: params.pinentry.retryLabel || undefined}},
+                {
+                  name: 'recoverPasswordExplainDevice',
+                  params: {deviceName: params.name, deviceType: params.kind, username},
+                },
                 true
               )
-            }
+            },
           },
-        },
-        // Not an enabled call; sent after a reset-password confirm, whose screen already moved on
-        globalFallthrough: ['keybase.1.loginUi.displayResetMessage'],
-        incomingCallMap: {
-          'keybase.1.loginUi.explainDeviceRecovery': params => {
+          params: {username},
+          waitingKey: waitingKeyRecoverPassword,
+        })
+        console.log('Recovered account')
+      } catch (error) {
+        hadError = true
+        if (!(error instanceof RPCError)) {
+          logger.warn('recover password failed unexpectedly', error)
+        } else {
+          logger.warn('RPC returned error: ' + error.message)
+          if (!isQuietCancel(error)) {
             navigateAppend(
               {
-                name: 'recoverPasswordExplainDevice',
-                params: {deviceName: params.name, deviceType: params.kind, username},
+                name: showLoggedInScreens(useConfigState.getState()) ? 'recoverPasswordErrorModal' : 'recoverPasswordError',
+                params: {error: error.message},
               },
               true
             )
-          },
-        },
-        params: {username},
-        waitingKey: waitingKeyRecoverPassword,
-      })
-      console.log('Recovered account')
-    } catch (error) {
-      hadError = true
-      if (!(error instanceof RPCError)) {
-        logger.warn('recover password failed unexpectedly', error)
-      } else {
-        logger.warn('RPC returned error: ' + error.message)
-        if (!isQuietCancel(error)) {
-          navigateAppend(
-            {
-              name: showLoggedInScreens(useConfigState.getState()) ? 'recoverPasswordErrorModal' : 'recoverPasswordError',
-              params: {error: error.message},
-            },
-            true
-          )
+          }
+        }
+      } finally {
+        clearSlots(
+          slots.cancel,
+          slots.submitDeviceSelect,
+          slots.submitNoDevice,
+          slots.submitPaperKey,
+          slots.submitPassword,
+          slots.submitPgpWarning,
+          slots.submitResetPassword
+        )
+        active = false
+      }
+      // Go's login notification and its reply to the run take separate paths, so the reply can come
+      // first; and a failed run is still logged in with the paper key if Go's log out fails. Read the
+      // session so the screens match it. On success the prompt screen stays until then: logged in,
+      // the logged-in screens replace it; otherwise the recovery screens go, rather than leave a
+      // prompt nothing answers. Other successes (a device to recover with, a reset email) end on a
+      // screen meant to stay.
+      if (askedAfterPaperKey) {
+        await useDaemonState
+          .getState()
+          .dispatch.readSessionFromDaemon(hadError ? 'password recovery failed' : 'password recovered')
+        const config = useConfigState.getState()
+        if (!hadError && config.recoverPasswordHold === run && !config.loggedIn) {
+          navUpToScreen('login')
         }
       }
     } finally {
-      clearSlots(
-        slots.cancel,
-        slots.submitDeviceSelect,
-        slots.submitNoDevice,
-        slots.submitPaperKey,
-        slots.submitPassword,
-        slots.submitPgpWarning,
-        slots.submitResetPassword
-      )
-      active = false
+      configDispatch.holdForRecoverPassword(run, false)
     }
-    // Go's login notification and its reply to the run take separate paths, so the reply can come
-    // first; and a failed run is still logged in with the paper key if Go's log out fails. Read the
-    // session so the screens match it. On success the prompt screen stays until then: logged in,
-    // the logged-in screens replace it; otherwise the recovery screens go, rather than leave a
-    // prompt nothing answers. Other successes (a device to recover with, a reset email) end on a
-    // screen meant to stay.
-    if (askedAfterPaperKey) {
-      await useDaemonState
-        .getState()
-        .dispatch.readSessionFromDaemon(hadError ? 'password recovery failed' : 'password recovered')
-      const config = useConfigState.getState()
-      if (!hadError && config.recoverPasswordHold === run && !config.loggedIn) {
-        navUpToScreen('login')
-      }
-    }
-    configDispatch.holdForRecoverPassword(run, false)
     logger.info(`finished ${hadError ? 'with error' : 'without error'}`)
   }
   ignorePromise(f())
