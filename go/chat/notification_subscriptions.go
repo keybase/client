@@ -94,9 +94,9 @@ func getNotificationSettings(ctx context.Context, g *globals.Context, ri func() 
 
 // setNotificationSettings saves uid's subscriptions, then its chat settings.
 // Each write goes to whichever account is logged in when it runs, so the
-// account is checked again after the subscriptions post: a switch during it
-// stops before the chat settings. A switch in the moment between that check
-// and the chat settings write is not caught.
+// account is checked again after the subscriptions post: a switch during it,
+// including a switch away and back, stops before the chat settings. A switch
+// in the moment between that check and the chat settings write is not caught.
 func setNotificationSettings(ctx context.Context, g *globals.Context, ri func() chat1.RemoteInterface,
 	uid gregor1.UID, arg chat1.SetNotificationSettingsLocalArg,
 ) error {
@@ -118,12 +118,15 @@ func setNotificationSettings(ctx context.Context, g *globals.Context, ri func() 
 	return setGlobalAppNotificationSettings(ctx, g, ri, arg.ChatGlobal)
 }
 
+// assertStillLoggedInAs fails if uid is no longer logged in, or if the chat
+// session ctx was stamped with has ended: a switch away and back to uid ends
+// it, so the uid alone would not show it.
 func assertStillLoggedInAs(ctx context.Context, g *globals.Context, uid gregor1.UID) error {
 	current, err := utils.AssertLoggedInUID(ctx, g)
 	if err != nil {
 		return err
 	}
-	if !current.Eq(uid) {
+	if !current.Eq(uid) || globals.ChatSessionStale(ctx, g) {
 		return libkb.LoginRequiredError{Context: "the account changed during a notification settings request"}
 	}
 	return nil
