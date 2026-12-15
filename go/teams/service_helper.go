@@ -1048,7 +1048,7 @@ func removeMemberFromSubtree(mctx libkb.MetaContext, targetTeamID keybase1.TeamI
 	if err != nil {
 		return fmt.Errorf("could not start loading subteams: %w", err)
 	}
-	teamTreeMemberships, err := treeloader.Load(mctx)
+	teamTreeMemberships, err := treeloader.Load(mctx, nil)
 	if err != nil {
 		return fmt.Errorf("could not load subteams: %w", err)
 	}

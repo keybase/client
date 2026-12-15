@@ -41,10 +41,14 @@ func loadTeamTree(t *testing.T, tmctx libkb.MetaContext,
 	if failureTeamIDs != nil {
 		l.Converter = newMockConverter(failureTeamIDs, l)
 	}
-	results, err := l.Load(tmctx)
+	var streamed []keybase1.TeamTreeMembership
+	results, err := l.Load(tmctx, func(membership keybase1.TeamTreeMembership) {
+		streamed = append(streamed, membership)
+	})
 	if err != nil {
 		return nil, err
 	}
+	require.ElementsMatch(t, results, streamed, "each result was sent as it loaded")
 
 	require.True(t, slices.IsSortedFunc(results, func(a, b keybase1.TeamTreeMembership) int {
 		return strings.Compare(a.TeamName, b.TeamName)

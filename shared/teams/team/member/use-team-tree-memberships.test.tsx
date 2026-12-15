@@ -10,7 +10,7 @@ import {useCurrentUserState} from '@/stores/current-user'
 import {resetAllStores} from '@/util/zustand'
 import {startNewAccountGeneration} from '@/engine/account-generation'
 import {fakeError, installFakeEngine, type FakeEngine} from '@/test/fake-engine'
-import {flush} from '@/test/flush'
+import {flush, settle} from '@/test/flush'
 import {navigationWrapper} from '@/test/navigation'
 import {pushTeamChanged} from '@/test/team-changed'
 import {useTeamTreeMemberships} from './use-team-tree-memberships'
@@ -19,6 +19,7 @@ const teamID = 'tid1' as T.Teams.TeamID
 const username = 'testuser-mac'
 const loadTree = 'keybase.1.teams.loadTeamTreeMemberships'
 const lastActive = 'chat.1.local.getLastActiveAtMultiLocal'
+const partial = 'keybase.1.teamsUi.teamTreeMembershipsPartial'
 
 let fake: FakeEngine
 
@@ -78,6 +79,13 @@ const switchAccount = async () => {
   await flush()
 }
 
+// the service sends one result of the load in this session; the listener runs its handler on a timer
+const sendPartial = async (sessionID: number, membership: T.RPCGen.TeamTreeMembership) => {
+  await fake.push(partial, {membership}, {sessionID})
+  await act(async () => settle())
+  await flush()
+}
+
 const mount = async () => {
   const hook = renderHook(() => useTeamTreeMemberships(teamID, username))
   await flush()
@@ -134,7 +142,50 @@ describe('useTeamTreeMemberships', () => {
     expect(result.current.errors).toEqual([])
   })
 
-  test('refreshes only activity when the page is shown again', async () => {
+  test('shows each row as it arrives, asking for its activity once', async () => {
+    const held = fake.hold(loadTree)
+    const {result} = await mount()
+    const sessionID = loads()[0]?.params.sessionID as number
+    const send = async (membership: T.RPCGen.TeamTreeMembership) => sendPartial(sessionID, membership)
+
+    await send(tree[2]!)
+    await send(tree[1]!)
+    expect(result.current.loading).toBe(true)
+    expect(result.current.nodesIn.map(n => n.teamname)).toEqual(['p.a'])
+    expect(result.current.nodesNotIn.map(n => n.teamname)).toEqual(['p.b'])
+    expect(activityLoads().map(c => (c.params as {teamIDs: Array<string>}).teamIDs)).toEqual([['sub1']])
+
+    await send(tree[3]!)
+    await send(tree[0]!)
+    // in name order, as the answer has them
+    expect(result.current.nodesIn.map(n => n.teamname)).toEqual(['p', 'p.a'])
+    expect(result.current.errors.map(e => e.teamName)).toEqual(['p.c'])
+
+    held[0]?.reply(tree)
+    await flush()
+    expect(result.current.loading).toBe(false)
+    expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([1000, 1000])
+    expect(activityLoads().map(c => (c.params as {teamIDs: Array<string>}).teamIDs)).toEqual([
+      ['sub1'],
+      [teamID],
+    ])
+  })
+
+  test('a reload keeps the rows it has until it answers', async () => {
+    const {result} = await mount()
+    const held = fake.hold(loadTree)
+    act(() => result.current.reload())
+    await flush()
+    await sendPartial(loads()[1]?.params.sessionID as number, tree[1]!)
+    expect(result.current.nodesIn.map(n => n.teamname)).toEqual(['p', 'p.a'])
+    expect(result.current.nodesNotIn.map(n => n.teamname)).toEqual(['p.b'])
+
+    held[0]?.reply([ok('p', teamID, T.RPCGen.TeamRole.admin)])
+    await flush()
+    expect(result.current.nodesIn.map(n => n.teamname)).toEqual(['p'])
+  })
+
+  test('reloads the tree and its activity when the page is shown again, not for changes while hidden', async () => {
     useConfigState.setState({loggedIn: true})
     const {wrapper} = navigationWrapper({params: {teamID, username}, route: 'teamMember'})
     const {result} = renderHook(() => useTeamTreeMemberships(teamID, username), {wrapper})
@@ -146,11 +197,15 @@ describe('useTeamTreeMemberships', () => {
       C.Router2.navigateAppend({name: 'chatNewChat', params: {namespace: 'chat', title: 'New chat'}})
     })
     await flush()
+    await pushTeamChanged(fake, 'sub1', {membership: true})
+    await flush()
+    expect(loads()).toHaveLength(1)
+
     fake.answer(lastActive, (p: {teamIDs: Array<string>}) => ({[p.teamIDs[0] ?? '']: 3000}))
     act(() => C.Router2.clearModals())
     await flush()
 
-    expect(loads()).toHaveLength(1)
+    expect(loads()).toHaveLength(2)
     expect(activityLoads().map(c => (c.params as {teamIDs: Array<string>}).teamIDs)).toEqual([
       [teamID],
       ['sub1'],
@@ -158,6 +213,11 @@ describe('useTeamTreeMemberships', () => {
       ['sub1'],
     ])
     expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([3000, 3000])
+
+    // shown again, it listens again
+    await pushTeamChanged(fake, 'sub1', {membership: true})
+    await flush()
+    expect(loads()).toHaveLength(3)
   })
 
   describe('team changes', () => {

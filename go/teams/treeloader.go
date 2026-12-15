@@ -51,7 +51,10 @@ func NewTreeloader(mctx libkb.MetaContext, targetUsername string,
 
 // Load returns a result for every team of the tree that it reached, sorted by team name. It errors
 // only if the target team cannot be loaded; any other team that fails to load is an ERROR result.
-func (l *Treeloader) Load(mctx libkb.MetaContext) (res []keybase1.TeamTreeMembership, err error) {
+// onResult, if not nil, gets each result as soon as its team has loaded.
+func (l *Treeloader) Load(mctx libkb.MetaContext,
+	onResult func(keybase1.TeamTreeMembership),
+) (res []keybase1.TeamTreeMembership, err error) {
 	defer mctx.Trace(fmt.Sprintf("Treeloader.Load(%s, %s)",
 		l.targetTeamID, l.targetUV), &err)()
 
@@ -64,7 +67,7 @@ func (l *Treeloader) Load(mctx libkb.MetaContext) (res []keybase1.TeamTreeMember
 	}
 	l.targetTeamName = target.Name()
 
-	res = l.loadTree(mctx, target.chain())
+	res = l.loadTree(mctx, target.chain(), onResult)
 	mctx.G().RuntimeStats.PushPerfEvent(keybase1.PerfEvent{
 		EventType: keybase1.PerfEventType_TEAMTREELOAD,
 		Message: fmt.Sprintf("Loaded %d teams in tree for %s",
@@ -75,7 +78,7 @@ func (l *Treeloader) Load(mctx libkb.MetaContext) (res []keybase1.TeamTreeMember
 }
 
 func (l *Treeloader) loadTree(mctx libkb.MetaContext,
-	targetChainState *TeamSigChainState,
+	targetChainState *TeamSigChainState, onResult func(keybase1.TeamTreeMembership),
 ) (res []keybase1.TeamTreeMembership) {
 	ch := make(chan keybase1.TeamTreeMembership)
 	go func() {
@@ -83,6 +86,9 @@ func (l *Treeloader) loadTree(mctx libkb.MetaContext,
 		close(ch)
 	}()
 	for membership := range ch {
+		if onResult != nil {
+			onResult(membership)
+		}
 		res = append(res, membership)
 	}
 	sortTeamTreeMemberships(res)
@@ -241,7 +247,9 @@ func (l *Treeloader) ProcessSigchainState(mctx libkb.MetaContext, teamName keyba
 		}
 	}
 	var memberCount *int
-	// the team load counted it already; count here only if that cache missed
+	// A team loaded through Load (the target and its subteams) has its count cached. An ancestor,
+	// mapped from the raw chain, may miss and be counted here; where the viewer is not an admin of
+	// it, its stubbed invite links are left out, so that count can be low.
 	if count, ok := mctx.G().TeamMemberCountCache.Get(s.Id); ok {
 		memberCount = &count
 	} else if count, err := (TeamSigChainState{inner: *s}).memberCount(); err != nil {
