@@ -4,6 +4,7 @@ import type * as T from '@/constants/types'
 import '@/test/viewport.desktop'
 import {cleanup, fireEvent, render, screen} from '@testing-library/react'
 import {_onEngineIncoming} from '@/constants/init/shared'
+import {useCurrentUserState} from '@/stores/current-user'
 import {installFakeEngine, type FakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
 import {resetAllStores} from '@/util/zustand'
@@ -23,6 +24,9 @@ const dismissBadges = 'keybase.1.device.dismissDeviceChangeNotifications'
 // The service answers the history list with whatever `results` holds when the call arrives, and
 // its notifications go through the app's own incoming handler.
 const serve = (results: () => Array<T.RPCGen.DeviceDetail>) => {
+  useCurrentUserState
+    .getState()
+    .dispatch.setBootstrap({deviceID: '', deviceName: '', uid: 'testuser-uid', username: 'testuser'})
   const fake = installFakeEngine({onEngineIncoming: _onEngineIncoming})
   fake.answer(historyList, () => results())
   fake.answer(dismissBadges, () => null)
@@ -229,6 +233,16 @@ test('a user change from the service reloads the list, so a device revoked elsew
   expect(renderedDevices()).toEqual(['testuser-mac'])
   fireEvent.click(screen.getByText('Revoked devices'))
   expect(renderedDevices()).toEqual(['testuser-mac', 'testuser-old (revoked)'])
+})
+
+test('another user changing does not reload the list', async () => {
+  const fake = serve(() => [makeDetail('testuser-mac', {currentDevice: true})])
+  await renderDevices()
+  expect(historyCalls(fake)).toBe(1)
+
+  await fake.push('keybase.1.NotifyUsers.userChanged', {uid: 'other-user-uid'}, {oneway: true})
+  await flush()
+  expect(historyCalls(fake)).toBe(1)
 })
 
 test('a burst of user changes loads the list once more after the load in flight, not once per notice', async () => {

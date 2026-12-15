@@ -3,6 +3,7 @@ import * as React from 'react'
 import type {WaitingKeys} from '@/constants/waiting-key-type'
 import {
   attachLoader,
+  dropIdleKey,
   forgetKey,
   getEntry,
   loadIfStale,
@@ -162,6 +163,9 @@ export const reviveLoad = (name: string, key: unknown, debounceMs?: number) => {
 
 /** drop a useLoadData's cached data: for when it no longer exists, where refreshLoad would reload it */
 export const forgetLoad = (name: string, key: unknown) => forgetKey(stableKey(name, key))
+
+/** drop a useLoadData's cached data if no screen is showing it: for a cache that caps its count */
+export const dropLoad = (name: string, key: unknown) => dropIdleKey(stableKey(name, key))
 
 /**
  * Show this now, for an optimistic update. Call refreshRpc when the write has settled: a load

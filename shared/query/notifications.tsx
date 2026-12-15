@@ -10,7 +10,7 @@ type Stale = {
   readonly rpc: Rpc
   /** only for a notice this accepts */
   readonly when?: (action: EngineGen.Actions) => boolean
-  /** for notices that keep coming, which then reload once per 5 debounces while they last: see refreshMethod */
+  /** for notices that keep coming, which then reload once after they stop: see refreshMethod */
   readonly debounceMs?: number
 }
 
@@ -59,7 +59,7 @@ const staleOn: Partial<Record<EngineGen.ActionType, ReadonlyArray<Stale>>> = {
   // A device added or revoked elsewhere sends no deviceHistoryChanged. The service sends userChanged
   // once it has dropped its cached copy of our keys, so a reload then sees it.
   'keybase.1.NotifyUsers.userChanged': [
-    devices,
+    {...devices, when: isOurUser},
     {rpc: T.RPCGen.userProofSuggestionsRpcPromise, when: isOurUser},
   ],
 }

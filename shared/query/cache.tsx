@@ -262,6 +262,14 @@ export const forgetKey = (key: string) => {
   }
 }
 
+/** Drop what is cached under this key, as the idle sweep would, unless a screen is showing it */
+export const dropIdleKey = (key: string) => {
+  const e = entries.get(key)
+  if (e && !e.listeners.size) {
+    clear(e)
+  }
+}
+
 /** It exists again after forgetKey (a team rejoined): refreshes reach it again from now on */
 export const reviveKey = (key: string) => {
   const e = entries.get(key)
@@ -271,7 +279,8 @@ export const reviveKey = (key: string) => {
 }
 
 // Data nothing has looked at for idleEntryMs is dropped, so the cache does not grow for the whole
-// session. One timer for all of it, armed when something goes idle and again while any remains.
+// session. One timer for all of it, armed when something goes idle and again while any remains, so
+// an entry can stay up to twice that.
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
 const sweepIdle = () => {
   sweepTimer = undefined
@@ -460,8 +469,8 @@ const refreshEntry = (e: Entry) => {
  * answer, so it finishes and one more follows it: a burst of notices costs at most two loads.
  * Entries no screen is loading reload when one next mounts. `key` narrows it to one entry.
  * debounceMs is for notices that keep coming (one per message in a busy team): the first reloads
- * at once, and the rest reload once, debounceMs after the last of them, or 5 * debounceMs after the
- * reload before if they never stop. Two notice reloads are never closer than debounceMs.
+ * at once, and the rest reload once, debounceMs after the last of them. Two notice reloads are
+ * never closer than debounceMs.
  */
 export const refreshMethod = (method: string, key?: string, debounceMs = 0) => {
   const notice = currentNotice()
@@ -479,10 +488,7 @@ export const refreshMethod = (method: string, key?: string, debounceMs = 0) => {
       continue
     }
     clearTimeout(e.noticeTimer)
-    e.noticeTimer = setTimeout(
-      () => refreshEntry(e),
-      Math.max(0, Math.min(debounceMs, e.noticeLoadAt + 5 * debounceMs - now))
-    )
+    e.noticeTimer = setTimeout(() => refreshEntry(e), debounceMs)
   }
 }
 

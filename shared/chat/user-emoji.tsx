@@ -1,6 +1,7 @@
+import * as React from 'react'
 import * as T from '@/constants/types'
 import {useEmojiState} from '@/teams/emojis/use-emoji'
-import {refreshLoad, useLoadData} from '@/query'
+import {dropLoad, refreshLoad, useLoadData} from '@/query'
 
 const emptyEmojiGroups: ReadonlyArray<T.RPCChat.EmojiGroup> = []
 const emptyEmojis: ReadonlyArray<T.RPCChat.Emoji> = []
@@ -17,6 +18,20 @@ const emptyUserEmojiData: UserEmojiData = {emojiGroups: emptyEmojiGroups, emojis
 // remounts on each ':' trigger.
 const userEmojiStaleMs = 60_000
 const userEmojisLoad = 'chat.userEmojis'
+// An entry holds every custom emoji the conv can see, with two resolved attachment URLs each, and
+// every channel of a team keeps its own copy, so only the most recently asked for are kept.
+const userEmojiCacheMax = 32
+// request keys, least recently asked for first
+const recentRequestKeys = new Set<string>()
+const touchRequestKey = (requestKey: string) => {
+  recentRequestKeys.delete(requestKey)
+  recentRequestKeys.add(requestKey)
+  for (const oldest of recentRequestKeys) {
+    if (recentRequestKeys.size <= userEmojiCacheMax) break
+    recentRequestKeys.delete(oldest)
+    dropLoad(userEmojisLoad, oldest)
+  }
+}
 
 // Adding, aliasing or removing an emoji happens on the team emoji page, where
 // nothing is using useUserEmoji: every entry goes stale, the mounted consumers
@@ -72,6 +87,11 @@ export const useUserEmoji = ({
     },
     {enabled: !disabled, staleMs: userEmojiStaleMs}
   )
+  React.useEffect(() => {
+    if (!disabled) {
+      touchRequestKey(requestKey)
+    }
+  }, [disabled, requestKey])
 
   return {
     emojiGroups: disabled ? undefined : data.emojiGroups,
