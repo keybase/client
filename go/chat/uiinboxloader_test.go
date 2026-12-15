@@ -583,7 +583,7 @@ func TestUIInboxLoaderStopRejectsUnbox(t *testing.T) {
 	tc.ChatG.UIInboxLoader = loader
 	loader.Start(ctx, uidA)
 	<-loader.Stop(ctx)
-	err := loader.UnboxConvs(ctx, []chat1.ConversationID{{0x01}}, false)
+	err := loader.UnboxConvs(ctx, []chat1.ConversationID{{0x01}})
 	require.Error(t, err)
 	require.ErrorAs(t, err, new(storage.AbortedError))
 
