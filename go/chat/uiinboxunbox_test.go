@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/types"
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/protocol/chat1"
@@ -302,6 +303,15 @@ func TestUIInboxLoaderUnboxJoinsConcurrentRequests(t *testing.T) {
 	ctx, chatUI, loader := startUnboxLoader(t, ctc, users[0])
 	tc := ctc.world.Tcs[users[0].Username]
 
+	loader.Lock()
+	pass := loader.unboxer.pass
+	var passes atomic.Int32
+	loader.unboxer.pass = func(ctx context.Context, convIDs []chat1.ConversationID) {
+		passes.Add(1)
+		pass(ctx, convIDs)
+	}
+	loader.Unlock()
+
 	// hold the pass in the localizer so the later requests find it running
 	tc.Context().InboxSource.Suspend(ctx)
 	for range 3 {
@@ -323,6 +333,8 @@ func TestUIInboxLoaderUnboxJoinsConcurrentRequests(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, answers, 1)
 	require.LessOrEqual(t, answers, 2)
+	// the joined requests got a second pass, since the first may have read the conv before they came in
+	require.EqualValues(t, 2, passes.Load())
 }
 
 // A LoadNonblock result that arrives after the session it was read for has stopped is dropped, not
@@ -341,7 +353,8 @@ func TestUIInboxLoaderLoadNonblockDropsResultsOfAStoppedSession(t *testing.T) {
 	tc.Context().InboxSource.Suspend(ctx)
 	loadDone := make(chan error, 1)
 	go func() {
-		loadDone <- loader.LoadNonblock(ctx, &chat1.GetInboxLocalQuery{ConvIDs: []chat1.ConversationID{conv.Id}},
+		// as the RPC does: the suspend holds only localizer-cancelable jobs
+		loadDone <- loader.LoadNonblock(globals.CtxAddLocalizerCancelable(ctx), &chat1.GetInboxLocalQuery{ConvIDs: []chat1.ConversationID{conv.Id}},
 			nil, false)
 	}()
 	select {
