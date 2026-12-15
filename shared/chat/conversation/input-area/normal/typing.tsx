@@ -44,7 +44,7 @@ const Names = (props: {names?: ReadonlySet<string>}) => {
   }
 }
 
-const emptySet: ReadonlySet<string> = new Set<string>()
+const emptySet = new Set<string>()
 
 const Typing = function Typing() {
   const styles = useStyles()

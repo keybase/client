@@ -5,7 +5,14 @@ import {RPCError} from '@/util/errors'
 import {useConfigState} from '@/stores/config'
 import {useCurrentUserState} from '@/stores/current-user'
 import {useDaemonState} from '@/stores/daemon'
-import {_onEngineIncoming, initSharedSubscriptions, loadAccountsStep, onNetworkOnlineChanged} from './shared'
+import {updateInboxTyping, useInboxTypingState} from '@/chat/inbox/typing-state'
+import {
+  _onEngineIncoming,
+  initSharedSubscriptions,
+  loadAccountsStep,
+  onEngineDisconnected,
+  onNetworkOnlineChanged,
+} from './shared'
 
 describe('loadAccountsStep', () => {
   const originalDispatch = useConfigState.getState().dispatch
@@ -337,5 +344,26 @@ describe('the session comes from the daemon; notifications only say to read it',
     await flush()
     expect(useConfigState.getState().loggedIn).toBe(false)
     expect(useConfigState.getState().loginError).toBeUndefined()
+  })
+})
+
+// The service sends typers only when they change, so a "stopped typing" sent while disconnected is
+// never heard: who was typing is unknown until the next update.
+describe('onEngineDisconnected', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+    resetAllStores()
+  })
+
+  test('forgets who is typing', () => {
+    updateInboxTyping([
+      {
+        convID: new Uint8Array([1, 2, 3, 4]),
+        typers: [{deviceID: 'd', uid: 'u', username: 'testuser-mac'}],
+      },
+    ])
+    expect(useInboxTypingState.getState().typing.size).toBe(1)
+    onEngineDisconnected()
+    expect(useInboxTypingState.getState().typing.size).toBe(0)
   })
 })

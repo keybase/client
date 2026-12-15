@@ -1088,7 +1088,6 @@ describe('store writes', () => {
     expect(state().optimisticReactionMap.size).toBe(0)
   })
 
-
   test('unfurl prompts collect domains per message and clear one at a time', () => {
     const {h, state} = renderThread()
     const id = T.Chat.numberToMessageID(10)
