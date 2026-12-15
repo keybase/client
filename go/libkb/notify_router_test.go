@@ -716,3 +716,54 @@ func TestTeamChangedDoesNotWaitOnASlowConnection(t *testing.T) {
 		t.Fatal("HandleTeamChanged waited on a connection that does not read")
 	}
 }
+
+// A coarse connection that stops reading must not hold up the app's
+// teamChanged in the handlers that also send the old notices.
+func TestTeamChangedDoesNotWaitOnASlowCoarseConnection(t *testing.T) {
+	teamID := keybase1.TeamID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa24")
+	cases := map[string]func(ctx context.Context, n *NotifyRouter){
+		"changedByID": func(ctx context.Context, n *NotifyRouter) {
+			n.HandleTeamChangedByID(ctx, teamID, 3, false, keybase1.TeamChangeSet{Renamed: true}, 0, 0,
+				keybase1.TeamChangedSource_SERVER)
+		},
+		"deleted":    func(ctx context.Context, n *NotifyRouter) { n.HandleTeamDeleted(ctx, teamID) },
+		"exit":       func(ctx context.Context, n *NotifyRouter) { n.HandleTeamExit(ctx, teamID) },
+		"roleMapped": func(ctx context.Context, n *NotifyRouter) { n.HandleTeamRoleMapChanged(ctx, 7) },
+	}
+	for name, send := range cases {
+		t.Run(name, func(t *testing.T) {
+			tc := SetupTest(t, "NotifyRouter", 0)
+			defer tc.Cleanup()
+			g := tc.G
+			g.SetService()
+
+			app := NewNotifyRecorder(g, keybase1.NotificationChannels{Team: true, TeamChanged: true})
+			defer app.Close()
+
+			// nothing reads the far end of the pipe, so every write to it blocks
+			client, server := net.Pipe()
+			xp := rpc.NewTransport(client, NewRPCLogFactory(g), g.LocalNetworkInstrumenterStorage,
+				MakeWrapError(g), rpc.DefaultMaxFrameLength)
+			closed := make(chan error, 1)
+			id := g.NotifyRouter.AddConnection(xp, closed)
+			g.NotifyRouter.SetChannels(id, keybase1.NotificationChannels{Team: true})
+
+			returned := make(chan struct{})
+			go func() {
+				send(context.Background(), g.NotifyRouter)
+				close(returned)
+			}()
+			defer func() {
+				_ = client.Close()
+				_ = server.Close()
+				closed <- io.EOF
+				<-returned
+			}()
+
+			require.Eventually(t, func() bool {
+				return len(app.Messages()) >= 1
+			}, 5*time.Second, 10*time.Millisecond, "teamChanged waited on a coarse connection that does not read")
+			require.Equal(t, "keybase.1.NotifyTeam.teamChanged", app.Messages()[0].Method)
+		})
+	}
+}

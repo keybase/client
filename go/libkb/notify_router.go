@@ -81,7 +81,8 @@ type NotifyListener interface {
 	TeamChangedByName(teamName string, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet, latestHiddenSeqno keybase1.Seqno, source keybase1.TeamChangedSource)
 	TeamDeleted(teamID keybase1.TeamID)
 	TeamRoleMapChanged(version keybase1.UserTeamVersion)
-	// Only in-process listeners (tests) implement TeamChanged; clients get it over their connection
+	// Only in-process listeners (tests) implement TeamChanged; clients get it over their connection.
+	// It runs on the caller, which can be the chat outbox or the role map under its lock: it must not block.
 	TeamChanged(teamID keybase1.TeamID, kinds keybase1.TeamChangedKinds, roleMapVersion keybase1.UserTeamVersion)
 	UserBlocked(b keybase1.UserBlockedBody)
 	TeamExit(teamID keybase1.TeamID)
@@ -2244,6 +2245,14 @@ func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 		Source:              source,
 	}
 
+	// Before the coarse sends, which wait on every connection that gets them.
+	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{
+		Membership: changes.MembershipChanged,
+		KeyRotated: changes.KeyRotated,
+		Renamed:    changes.Renamed,
+		Settings:   changes.Misc,
+	}, 0)
+
 	var wg sync.WaitGroup
 	n.G().Log.CDebugf(ctx, "+ Sending TeamChangedByID notification (team:%v, seqno:%v, implicit:%v)",
 		teamID, latestSeqno, implicitTeam)
@@ -2263,13 +2272,6 @@ func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 		listener.TeamChangedByID(teamID, latestSeqno, implicitTeam, changes, latestHiddenSeqno, source)
 	})
 	n.G().Log.CDebugf(ctx, "- Sent TeamChangedByID notification")
-
-	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{
-		Membership: changes.MembershipChanged,
-		KeyRotated: changes.KeyRotated,
-		Renamed:    changes.Renamed,
-		Settings:   changes.Misc,
-	}, 0)
 }
 
 // wantsCoarseTeamNotifications says whether a connection gets the team
@@ -2413,6 +2415,8 @@ func (n *NotifyRouter) HandleTeamDeleted(ctx context.Context, teamID keybase1.Te
 		return
 	}
 
+	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{Deleted: true}, 0)
+
 	var wg sync.WaitGroup
 	n.G().Log.CDebugf(ctx, "+ Sending TeamDeleted notification")
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
@@ -2431,14 +2435,14 @@ func (n *NotifyRouter) HandleTeamDeleted(ctx context.Context, teamID keybase1.Te
 		listener.TeamDeleted(teamID)
 	})
 	n.G().Log.CDebugf(ctx, "- Sent TeamDeleted notification")
-
-	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{Deleted: true}, 0)
 }
 
 func (n *NotifyRouter) HandleTeamExit(ctx context.Context, teamID keybase1.TeamID) {
 	if n == nil {
 		return
 	}
+
+	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{Exited: true}, 0)
 
 	var wg sync.WaitGroup
 	n.G().Log.CDebugf(ctx, "+ Sending TeamExit notification")
@@ -2458,14 +2462,14 @@ func (n *NotifyRouter) HandleTeamExit(ctx context.Context, teamID keybase1.TeamI
 		listener.TeamExit(teamID)
 	})
 	n.G().Log.CDebugf(ctx, "- Sent TeamExit notification")
-
-	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{Exited: true}, 0)
 }
 
 func (n *NotifyRouter) HandleTeamRoleMapChanged(ctx context.Context, version keybase1.UserTeamVersion) {
 	if n == nil {
 		return
 	}
+
+	n.HandleTeamChanged(ctx, "", keybase1.TeamChangedKinds{RoleMap: true}, version)
 
 	var wg sync.WaitGroup
 	n.G().Log.CDebugf(ctx, "+ Sending TeamRoleMapChanged notification")
@@ -2485,8 +2489,6 @@ func (n *NotifyRouter) HandleTeamRoleMapChanged(ctx context.Context, version key
 		listener.TeamRoleMapChanged(version)
 	})
 	n.G().Log.CDebugf(ctx, "- Sent TeamRoleMapChanged notification (version %d)", version)
-
-	n.HandleTeamChanged(ctx, "", keybase1.TeamChangedKinds{RoleMap: true}, version)
 }
 
 func (n *NotifyRouter) HandleUserBlocked(ctx context.Context, b keybase1.UserBlockedBody) {
