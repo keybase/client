@@ -110,16 +110,17 @@ func TestEmailChangeNotifications(t *testing.T) {
 	require.NoError(t, err)
 
 	bob.drainGregor()
-	var change mockEmailNotification
 	require.Eventually(t, func() bool {
 		bobListener.Lock()
 		defer bobListener.Unlock()
-		if len(bobListener.changeNotifications) != 1 {
-			return false
-		}
-		change = bobListener.changeNotifications[0]
-		return true
+		return len(bobListener.changeNotifications) >= 1
 	}, 10*time.Second, 50*time.Millisecond)
+	change := func() mockEmailNotification {
+		bobListener.Lock()
+		defer bobListener.Unlock()
+		require.Len(t, bobListener.changeNotifications, 1)
+		return bobListener.changeNotifications[0]
+	}()
 	require.Equal(t, "email.added", change.category)
 	require.EqualValues(t, sinfo.email, change.email)
 	require.Len(t, change.list, 2)

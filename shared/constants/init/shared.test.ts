@@ -406,7 +406,7 @@ describe('email notifications', () => {
   })
 
   test('verification flips the row at once, and the later fetched list still wins', () => {
-    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io'})
+    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io', uid: 'u1'})
     expect(isVerified('a@keybase.io')).toBe(true)
     notify('keybase.1.NotifyEmailAddress.emailsChanged', {
       category: 'email.verified',
@@ -414,6 +414,11 @@ describe('email notifications', () => {
       list: [row('a@keybase.io', false)],
       uid: 'u1',
     })
+    expect(isVerified('a@keybase.io')).toBe(false)
+  })
+
+  test('a verification for another account is dropped', () => {
+    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io', uid: 'u2'})
     expect(isVerified('a@keybase.io')).toBe(false)
   })
 

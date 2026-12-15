@@ -12,6 +12,7 @@ import (
 
 type EmailAddressVerifiedArg struct {
 	EmailAddress EmailAddress `codec:"emailAddress" json:"emailAddress"`
+	Uid          UID          `codec:"uid" json:"uid"`
 }
 
 type EmailsChangedArg struct {
@@ -22,7 +23,7 @@ type EmailsChangedArg struct {
 }
 
 type NotifyEmailAddressInterface interface {
-	EmailAddressVerified(context.Context, EmailAddress) error
+	EmailAddressVerified(context.Context, EmailAddressVerifiedArg) error
 	EmailsChanged(context.Context, EmailsChangedArg) error
 }
 
@@ -41,7 +42,7 @@ func NotifyEmailAddressProtocol(i NotifyEmailAddressInterface) rpc.Protocol {
 						err = rpc.NewTypeError((*[1]EmailAddressVerifiedArg)(nil), args)
 						return
 					}
-					err = i.EmailAddressVerified(ctx, typedArgs[0].EmailAddress)
+					err = i.EmailAddressVerified(ctx, typedArgs[0])
 					return
 				},
 			},
@@ -68,8 +69,7 @@ type NotifyEmailAddressClient struct {
 	Cli rpc.GenericClient
 }
 
-func (c NotifyEmailAddressClient) EmailAddressVerified(ctx context.Context, emailAddress EmailAddress) (err error) {
-	__arg := EmailAddressVerifiedArg{EmailAddress: emailAddress}
+func (c NotifyEmailAddressClient) EmailAddressVerified(ctx context.Context, __arg EmailAddressVerifiedArg) (err error) {
 	err = c.Cli.Notify(ctx, "keybase.1.NotifyEmailAddress.emailAddressVerified", []any{__arg}, 0*time.Millisecond)
 	return
 }

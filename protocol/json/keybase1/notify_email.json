@@ -13,6 +13,10 @@
         {
           "name": "emailAddress",
           "type": "EmailAddress"
+        },
+        {
+          "name": "uid",
+          "type": "UID"
         }
       ],
       "response": null,

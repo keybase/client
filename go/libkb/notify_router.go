@@ -2594,7 +2594,7 @@ func (n *NotifyRouter) HandlePhoneNumbersChanged(ctx context.Context, list []key
 	})
 }
 
-func (n *NotifyRouter) HandleEmailAddressVerified(ctx context.Context, emailAddress keybase1.EmailAddress) {
+func (n *NotifyRouter) HandleEmailAddressVerified(ctx context.Context, uid keybase1.UID, emailAddress keybase1.EmailAddress) {
 	if n == nil {
 		return
 	}
@@ -2603,7 +2603,10 @@ func (n *NotifyRouter) HandleEmailAddressVerified(ctx context.Context, emailAddr
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifyEmailAddressClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).EmailAddressVerified(context.Background(), emailAddress)
+				}).EmailAddressVerified(context.Background(), keybase1.EmailAddressVerifiedArg{
+					EmailAddress: emailAddress,
+					Uid:          uid,
+				})
 			})
 		}
 		return true
