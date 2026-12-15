@@ -126,3 +126,83 @@ func TestSetChannelsAfterCloseRegistersNothing(t *testing.T) {
 	n.Unlock()
 	require.False(t, registered, "SetChannels must not resurrect a closed connection's state entry")
 }
+
+// blockingLoggedIn holds each LoggedIn Call until release is closed, and
+// reports the handler's context error when it returns.
+type blockingLoggedIn struct {
+	noopNotifySession
+	started chan struct{}
+	release chan struct{}
+	ctxErr  chan error
+}
+
+func newBlockingLoggedIn() *blockingLoggedIn {
+	return &blockingLoggedIn{
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+		ctxErr:  make(chan error, 1),
+	}
+}
+
+func (b *blockingLoggedIn) LoggedIn(ctx context.Context, _ keybase1.LoggedInArg) error {
+	b.started <- struct{}{}
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+	}
+	b.ctxErr <- ctx.Err()
+	return nil
+}
+
+// A client slow to answer a Call (KBFS's LoggedIn waits out a logout) must not
+// hold back the notifications queued after it on that connection, and they
+// still go out in the order they were queued.
+func TestSlowCallReplyDoesNotBlockLaterNotifications(t *testing.T) {
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	session := newBlockingLoggedIn()
+	rec := newNotifyRecorderWithSession(g, keybase1.NotificationChannels{Session: true}, session)
+	defer rec.Close()
+	defer close(session.release)
+
+	ctx := context.Background()
+	g.NotifyRouter.SendLogin(ctx, "testuser", false)
+	<-session.started
+	g.NotifyRouter.HandleLogout(ctx)
+
+	require.Eventually(t, func() bool {
+		return len(rec.Messages()) == 2
+	}, 2*time.Second, 10*time.Millisecond, "loggedOut waited for the loggedIn reply")
+	msgs := rec.Messages()
+	require.Equal(t, "keybase.1.NotifySession.loggedIn", msgs[0].Method)
+	require.Equal(t, "keybase.1.NotifySession.loggedOut", msgs[1].Method)
+}
+
+// The service must not cancel a slow LoggedIn: KBFS takes a cancelled
+// LoggedIn as a logout.
+func TestSlowLoggedInIsNotCancelled(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits past the old 10s notification call timeout")
+	}
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	session := newBlockingLoggedIn()
+	rec := newNotifyRecorderWithSession(g, keybase1.NotificationChannels{Session: true}, session)
+	defer rec.Close()
+
+	g.NotifyRouter.SendLogin(context.Background(), "testuser", false)
+	<-session.started
+	select {
+	case err := <-session.ctxErr:
+		t.Fatalf("LoggedIn handler was cancelled: %v", err)
+	case <-time.After(11 * time.Second):
+	}
+	close(session.release)
+	require.NoError(t, <-session.ctxErr)
+}

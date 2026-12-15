@@ -282,10 +282,6 @@ func (n *NoopNotifyListener) TeamTreeMembershipsDone(keybase1.TeamTreeMembership
 
 type NotifyListenerID string
 
-// notifyCallTimeout bounds notifications that wait for the client's reply,
-// so a client that never answers cannot stall its connection's send queue.
-const notifyCallTimeout = 10 * time.Second
-
 // connJob is one unit of work on a connection's serial send queue.
 // If the sender is stopped before run executes, drop is called instead
 // (so WaitGroup waiters are not left hanging).
@@ -423,12 +419,11 @@ func (n *NotifyRouter) enqueueJob(id ConnectionID, job connJob) bool {
 		return false
 	}
 	n.Lock()
+	defer n.Unlock()
 	if n.shuttingDown {
-		n.Unlock()
 		return false
 	}
 	s := n.senders[id]
-	n.Unlock()
 	if s == nil {
 		return false
 	}
@@ -450,6 +445,39 @@ func (n *NotifyRouter) enqueueWG(wg *sync.WaitGroup, id ConnectionID, f func()) 
 	}
 	if !n.enqueueJob(id, job) {
 		wg.Done()
+	}
+}
+
+// enqueueCall queues an RPC that waits for the client's reply. The queue
+// holds only until the call is written, so the notifications queued after it
+// still go out in order but don't wait for the reply. If wg is not nil, it
+// waits for the reply.
+func (n *NotifyRouter) enqueueCall(wg *sync.WaitGroup, id ConnectionID, xp rpc.Transporter, call func(cli *rpc.Client)) {
+	done := func() {}
+	if wg != nil {
+		wg.Add(1)
+		done = wg.Done
+	}
+	job := connJob{
+		run: func() {
+			sent := make(chan struct{})
+			returned := make(chan struct{})
+			cli := rpc.NewClientWithSendNotifier(xp, NewContextifiedErrorUnwrapper(n.G()), nil,
+				func(rpc.SeqNumber) { close(sent) })
+			go func() {
+				defer done()
+				defer close(returned)
+				call(cli)
+			}()
+			select {
+			case <-sent:
+			case <-returned:
+			}
+		},
+		drop: done,
+	}
+	if !n.enqueueJob(id, job) {
+		done()
 	}
 }
 
@@ -585,13 +613,9 @@ func (n *NotifyRouter) SendLogin(ctx context.Context, u string, signedUp bool) {
 		// If the connection wants the `Session` notification type
 		if n.getNotificationChannels(id).Session {
 			// In the background do...
-			n.enqueue(id, func() {
-				ctx, cancel := context.WithTimeout(ctx, notifyCallTimeout)
-				defer cancel()
+			n.enqueueCall(nil, id, xp, func(cli *rpc.Client) {
 				// A send of a `LoggedIn` RPC
-				_ = (keybase1.NotifySessionClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).LoggedIn(ctx, keybase1.LoggedInArg{
+				_ = (keybase1.NotifySessionClient{Cli: cli}).LoggedIn(ctx, keybase1.LoggedInArg{
 					Username: u,
 					SignedUp: signedUp,
 				})
@@ -619,13 +643,9 @@ func (n *NotifyRouter) HandleClientOutOfDate(upgradeTo, upgradeURI, upgradeMsg s
 		// If the connection wants the `Session` notification type
 		if n.getNotificationChannels(id).Session {
 			// In the background do...
-			n.enqueue(id, func() {
-				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
-				defer cancel()
+			n.enqueueCall(nil, id, xp, func(cli *rpc.Client) {
 				// A send of a `ClientOutOfDate` RPC
-				_ = (keybase1.NotifySessionClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).ClientOutOfDate(ctx, keybase1.ClientOutOfDateArg{
+				_ = (keybase1.NotifySessionClient{Cli: cli}).ClientOutOfDate(context.Background(), keybase1.ClientOutOfDateArg{
 					UpgradeTo:  upgradeTo,
 					UpgradeURI: upgradeURI,
 					UpgradeMsg: upgradeMsg,
@@ -1974,12 +1994,8 @@ func (n *NotifyRouter) HandleServiceShutdown() {
 		// If the connection wants the `Service` notification type
 		if n.getNotificationChannels(id).Service {
 			// In the background do...
-			n.enqueueWG(&wg, id, func() {
-				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
-				defer cancel()
-				_ = (keybase1.NotifyServiceClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).Shutdown(ctx, int(n.G().ExitCode))
+			n.enqueueCall(&wg, id, xp, func(cli *rpc.Client) {
+				_ = (keybase1.NotifyServiceClient{Cli: cli}).Shutdown(context.Background(), int(n.G().ExitCode))
 			})
 		}
 		return true
@@ -2406,12 +2422,8 @@ func (n *NotifyRouter) HandleNewTeambotEK(ctx context.Context, teamID keybase1.T
 	n.G().Log.CDebugf(ctx, "+ Sending NewTeambotEK notification")
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Ephemeral {
-			n.enqueueWG(&wg, id, func() {
-				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
-				defer cancel()
-				_ = (keybase1.NotifyEphemeralClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).NewTeambotEk(ctx, arg)
+			n.enqueueCall(&wg, id, xp, func(cli *rpc.Client) {
+				_ = (keybase1.NotifyEphemeralClient{Cli: cli}).NewTeambotEk(context.Background(), arg)
 			})
 		}
 		return true
@@ -2442,12 +2454,8 @@ func (n *NotifyRouter) HandleTeambotEKNeeded(ctx context.Context, teamID keybase
 	n.G().Log.CDebugf(ctx, "+ Sending TeambotEKNeeded notification")
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Ephemeral {
-			n.enqueueWG(&wg, id, func() {
-				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
-				defer cancel()
-				_ = (keybase1.NotifyEphemeralClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeambotEkNeeded(ctx, arg)
+			n.enqueueCall(&wg, id, xp, func(cli *rpc.Client) {
+				_ = (keybase1.NotifyEphemeralClient{Cli: cli}).TeambotEkNeeded(context.Background(), arg)
 			})
 		}
 		return true
@@ -2511,12 +2519,8 @@ func (n *NotifyRouter) HandleTeambotKeyNeeded(ctx context.Context, teamID keybas
 	n.G().Log.CDebugf(ctx, "+ Sending TeambotKeyNeeded notification")
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
 		if n.getNotificationChannels(id).Teambot {
-			n.enqueueWG(&wg, id, func() {
-				ctx, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
-				defer cancel()
-				_ = (keybase1.NotifyTeambotClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeambotKeyNeeded(ctx, arg)
+			n.enqueueCall(&wg, id, xp, func(cli *rpc.Client) {
+				_ = (keybase1.NotifyTeambotClient{Cli: cli}).TeambotKeyNeeded(context.Background(), arg)
 			})
 		}
 		return true
