@@ -70,44 +70,37 @@ func waitDone(t *testing.T, done chan struct{}) {
 func TestInboxUnboxerJoinsRunningPass(t *testing.T) {
 	u := newInboxUnboxer(newPassRecorder().pass)
 	require.Equal(t, []chat1.ConversationID{unboxConvA, unboxConvB},
-		u.request([]chat1.ConversationID{unboxConvA, unboxConvB, unboxConvA}, false))
-	// another screen asking for a conv already being unboxed is answered by that pass
-	require.Empty(t, u.request([]chat1.ConversationID{unboxConvA}, false))
-	require.Empty(t, u.finish([]chat1.ConversationID{unboxConvA, unboxConvB}))
-	require.Equal(t, []chat1.ConversationID{unboxConvA}, u.request([]chat1.ConversationID{unboxConvA}, false))
-}
-
-func TestInboxUnboxerForcedRequestGetsOneMorePass(t *testing.T) {
-	u := newInboxUnboxer(newPassRecorder().pass)
-	u.request([]chat1.ConversationID{unboxConvA, unboxConvB}, false)
-	require.Empty(t, u.request([]chat1.ConversationID{unboxConvA}, true))
-	require.Empty(t, u.request([]chat1.ConversationID{unboxConvA}, true))
+		u.request([]chat1.ConversationID{unboxConvA, unboxConvB, unboxConvA}))
+	// another screen asking for a conv already being unboxed waits for that pass
+	require.Empty(t, u.request([]chat1.ConversationID{unboxConvA}))
+	require.Empty(t, u.request([]chat1.ConversationID{unboxConvA}))
+	// the running pass may have answered A before the request: A gets one more pass
 	require.Equal(t, []chat1.ConversationID{unboxConvA}, u.finish([]chat1.ConversationID{unboxConvA, unboxConvB}))
-	// still running for the rerun
-	require.Empty(t, u.request([]chat1.ConversationID{unboxConvA}, false))
+	// B is done; A is still running for the rerun
+	require.Equal(t, []chat1.ConversationID{unboxConvB}, u.request([]chat1.ConversationID{unboxConvB}))
 	require.Empty(t, u.finish([]chat1.ConversationID{unboxConvA}))
+	require.Equal(t, []chat1.ConversationID{unboxConvA}, u.request([]chat1.ConversationID{unboxConvA}))
 }
 
-func TestInboxUnboxerForcedDuplicateInOneRequestIsOnePass(t *testing.T) {
+func TestInboxUnboxerDuplicateInOneRequestIsOnePass(t *testing.T) {
 	u := newInboxUnboxer(newPassRecorder().pass)
 	require.Equal(t, []chat1.ConversationID{unboxConvA},
-		u.request([]chat1.ConversationID{unboxConvA, unboxConvA}, true))
+		u.request([]chat1.ConversationID{unboxConvA, unboxConvA}))
 	require.Empty(t, u.finish([]chat1.ConversationID{unboxConvA}))
 }
 
-func TestInboxUnboxerRunRerunsForcedConvs(t *testing.T) {
+func TestInboxUnboxerRunRerunsRequestedConvs(t *testing.T) {
 	rec := newPassRecorder()
 	rec.gate = make(chan struct{})
 	u := newInboxUnboxer(rec.pass)
-	start := u.request([]chat1.ConversationID{unboxConvA, unboxConvB}, false)
+	start := u.request([]chat1.ConversationID{unboxConvA, unboxConvB})
 	done := make(chan struct{})
 	go func() {
 		u.run(context.Background(), start)
 		close(done)
 	}()
 	rec.waitCalled(t)
-	u.request([]chat1.ConversationID{unboxConvA}, true)
-	u.request([]chat1.ConversationID{unboxConvB}, false)
+	u.request([]chat1.ConversationID{unboxConvA})
 	rec.gate <- struct{}{}
 	rec.waitCalled(t)
 	rec.gate <- struct{}{}
@@ -115,7 +108,7 @@ func TestInboxUnboxerRunRerunsForcedConvs(t *testing.T) {
 	calls := rec.getCalls()
 	require.Len(t, calls, 2)
 	require.Equal(t, []chat1.ConversationID{unboxConvA}, calls[1])
-	require.Equal(t, []chat1.ConversationID{unboxConvA}, u.request([]chat1.ConversationID{unboxConvA}, false))
+	require.Equal(t, []chat1.ConversationID{unboxConvA}, u.request([]chat1.ConversationID{unboxConvA}))
 }
 
 func localizedResult(convID chat1.ConversationID) types.AsyncInboxResult {
@@ -133,13 +126,13 @@ type collectResult struct {
 	err         error
 }
 
-func startCollect(ctx context.Context, clock clockwork.Clock, localizeCb chan types.AsyncInboxResult,
-	want ...chat1.ConversationID,
+func startCollect(ctx context.Context, clock clockwork.Clock, timeout time.Duration,
+	localizeCb chan types.AsyncInboxResult, want ...chat1.ConversationID,
 ) chan collectResult {
 	ch := make(chan collectResult, 1)
 	go func() {
 		var res collectResult
-		res.undelivered, res.err = collectLocalized(ctx, clock, inboxUnboxLocalizeTimeout, localizeCb, want,
+		res.undelivered, res.err = collectLocalized(ctx, clock, timeout, localizeCb, want,
 			func(conv chat1.ConversationLocal) { res.localized = append(res.localized, conv.GetConvID()) })
 		ch <- res
 	}()
@@ -163,7 +156,8 @@ func TestCollectLocalizedReturnsOnceEveryConvIsLocalized(t *testing.T) {
 	localizeCb <- localizedResult(unboxConvA)
 	localizeCb <- localizedResult(unboxConvB)
 	// left open: the job may still be localizing convs nobody asked for
-	res := waitCollect(t, startCollect(context.Background(), clockwork.NewFakeClock(), localizeCb, unboxConvA, unboxConvB))
+	res := waitCollect(t, startCollect(context.Background(), clockwork.NewFakeClock(), inboxUnboxLocalizeTimeout,
+		localizeCb, unboxConvA, unboxConvB))
 	require.NoError(t, res.err)
 	require.Equal(t, []chat1.ConversationID{unboxConvA, unboxConvB}, res.localized)
 	require.Empty(t, res.undelivered)
@@ -173,7 +167,7 @@ func TestCollectLocalizedGivesUpOnASuspendedLocalizer(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	localizeCb := make(chan types.AsyncInboxResult, 2)
 	localizeCb <- localizedResult(unboxConvA)
-	ch := startCollect(context.Background(), clock, localizeCb, unboxConvA, unboxConvB)
+	ch := startCollect(context.Background(), clock, inboxUnboxLocalizeTimeout, localizeCb, unboxConvA, unboxConvB)
 	clock.BlockUntil(1)
 	clock.Advance(inboxUnboxLocalizeTimeout)
 	res := waitCollect(t, ch)
@@ -182,11 +176,31 @@ func TestCollectLocalizedGivesUpOnASuspendedLocalizer(t *testing.T) {
 	require.Equal(t, []chat1.ConversationID{unboxConvB}, res.undelivered)
 }
 
+// the big-team unbox waits on the localizer for as long as it takes
+func TestCollectLocalizedWithoutATimeoutWaitsForEveryConv(t *testing.T) {
+	clock := clockwork.NewFakeClock()
+	localizeCb := make(chan types.AsyncInboxResult, 2)
+	localizeCb <- localizedResult(unboxConvA)
+	ch := startCollect(context.Background(), clock, 0, localizeCb, unboxConvA, unboxConvB)
+	clock.Advance(time.Hour)
+	select {
+	case res := <-ch:
+		require.FailNow(t, "collectLocalized gave up", "undelivered: %v", res.undelivered)
+	case <-time.After(100 * time.Millisecond):
+	}
+	localizeCb <- localizedResult(unboxConvB)
+	res := waitCollect(t, ch)
+	require.NoError(t, res.err)
+	require.Equal(t, []chat1.ConversationID{unboxConvA, unboxConvB}, res.localized)
+	require.Empty(t, res.undelivered)
+}
+
 func TestCollectLocalizedReturnsTheConvsAClosedChannelNeverDelivered(t *testing.T) {
 	// what a localizer that isn't running leaves: the channel closed with nothing on it
 	localizeCb := make(chan types.AsyncInboxResult)
 	close(localizeCb)
-	res := waitCollect(t, startCollect(context.Background(), clockwork.NewFakeClock(), localizeCb, unboxConvA))
+	res := waitCollect(t, startCollect(context.Background(), clockwork.NewFakeClock(), inboxUnboxLocalizeTimeout,
+		localizeCb, unboxConvA))
 	require.NoError(t, res.err)
 	require.Empty(t, res.localized)
 	require.Equal(t, []chat1.ConversationID{unboxConvA}, res.undelivered)
@@ -194,7 +208,8 @@ func TestCollectLocalizedReturnsTheConvsAClosedChannelNeverDelivered(t *testing.
 
 func TestCollectLocalizedStopsWhenSessionEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	ch := startCollect(ctx, clockwork.NewFakeClock(), make(chan types.AsyncInboxResult), unboxConvA)
+	ch := startCollect(ctx, clockwork.NewFakeClock(), inboxUnboxLocalizeTimeout,
+		make(chan types.AsyncInboxResult), unboxConvA)
 	cancel()
 	require.ErrorIs(t, waitCollect(t, ch).err, context.Canceled)
 }
@@ -206,12 +221,12 @@ func TestInboxUnboxerStopsWhenSessionEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		u.run(ctx, u.request([]chat1.ConversationID{unboxConvA}, false))
+		u.run(ctx, u.request([]chat1.ConversationID{unboxConvA}))
 		close(done)
 	}()
 	rec.waitCalled(t)
 	// would get a pass of its own if the session were still on
-	u.request([]chat1.ConversationID{unboxConvA}, true)
+	u.request([]chat1.ConversationID{unboxConvA})
 	cancel()
 	rec.gate <- struct{}{}
 	waitDone(t, done)
@@ -293,9 +308,62 @@ func TestUIInboxLoaderUnboxJoinsConcurrentRequests(t *testing.T) {
 		require.NoError(t, loader.UnboxConvs(ctx, []chat1.ConversationID{conv.Id}, false))
 	}
 	tc.Context().InboxSource.Resume(ctx)
-	res := recvUnboxResults(t, chatUI, 1, 5*time.Second)
-	require.Len(t, res, 1)
-	require.NotNil(t, res[conv.Id.ConvIDStr()].ConvRes)
+	// the joined requests share one more pass, whose answer can land in the same batch as the first
+	var answers int
+	deadline := time.After(5 * time.Second)
+	for done := false; !done; {
+		select {
+		case r := <-chatUI.InboxCb:
+			require.Equal(t, conv.Id.ConvIDStr(), r.ConvID.ConvIDStr())
+			require.NotNil(t, r.ConvRes)
+			answers++
+		case <-deadline:
+			done = true
+		}
+	}
+	require.GreaterOrEqual(t, answers, 1)
+	require.LessOrEqual(t, answers, 2)
+}
+
+// A LoadNonblock result that arrives after the session it was read for has stopped is dropped, not
+// sent as the next session's.
+func TestUIInboxLoaderLoadNonblockDropsResultsOfAStoppedSession(t *testing.T) {
+	ctc := makeChatTestContext(t, "TestUIInboxLoaderLoadNonblockDropsResultsOfAStoppedSession", 2)
+	defer ctc.cleanup()
+	users := ctc.users()
+	conv := mustCreateConversationForTest(t, ctc, users[0], chat1.TopicType_CHAT,
+		chat1.ConversationMembersType_IMPTEAMNATIVE, users[1])
+	ctx, chatUI, loader := startUnboxLoader(t, ctc, users[0])
+	tc := ctc.world.Tcs[users[0].Username]
+	uid := gregor1.UID(users[0].GetUID().ToBytes())
+
+	// hold the localizer so the load's results arrive after the restart
+	tc.Context().InboxSource.Suspend(ctx)
+	loadDone := make(chan error, 1)
+	go func() {
+		loadDone <- loader.LoadNonblock(ctx, &chat1.GetInboxLocalQuery{ConvIDs: []chat1.ConversationID{conv.Id}},
+			nil, false)
+	}()
+	select {
+	case r := <-chatUI.InboxCb:
+		require.NotNil(t, r.InboxRes)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "no unverified inbox")
+	}
+	<-loader.Stop(ctx)
+	loader.Start(ctx, uid)
+	tc.Context().InboxSource.Resume(ctx)
+	select {
+	case err := <-loadDone:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "LoadNonblock did not return")
+	}
+	select {
+	case r := <-chatUI.InboxCb:
+		require.FailNow(t, "the stopped session's result reached the UI", "conv: %s", r.ConvID)
+	case <-time.After(2 * time.Second):
+	}
 }
 
 func TestUIInboxLoaderUnboxAnswersAFailedReadWithAFailure(t *testing.T) {

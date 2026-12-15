@@ -20,12 +20,12 @@ const inboxUnboxLocalizeTimeout = 30 * time.Second
 type inboxUnboxPass func(ctx context.Context, convIDs []chat1.ConversationID)
 
 // inboxUnboxer runs the UI's unbox requests for one session. A conv is unboxed by one pass at a time;
-// a request for a conv already being unboxed joins that pass, and a forced one gets one more pass
-// after it.
+// a request for a conv already being unboxed gets one more pass after it, since the running pass may
+// have answered that conv already.
 type inboxUnboxer struct {
 	sync.Mutex
 	pass inboxUnboxPass
-	// convs with a pass running; true when a forced request came in meanwhile
+	// convs with a pass running; true when a request came in meanwhile
 	running map[chat1.ConvIDStr]bool
 }
 
@@ -37,7 +37,7 @@ func newInboxUnboxer(pass inboxUnboxPass) *inboxUnboxer {
 }
 
 // request marks the convs that need a pass of their own as running and returns them.
-func (u *inboxUnboxer) request(convIDs []chat1.ConversationID, force bool) (start []chat1.ConversationID) {
+func (u *inboxUnboxer) request(convIDs []chat1.ConversationID) (start []chat1.ConversationID) {
 	u.Lock()
 	defer u.Unlock()
 	seen := make(map[chat1.ConvIDStr]bool, len(convIDs))
@@ -48,9 +48,7 @@ func (u *inboxUnboxer) request(convIDs []chat1.ConversationID, force bool) (star
 		}
 		seen[key] = true
 		if _, ok := u.running[key]; ok {
-			if force {
-				u.running[key] = true
-			}
+			u.running[key] = true
 			continue
 		}
 		u.running[key] = false
@@ -59,7 +57,7 @@ func (u *inboxUnboxer) request(convIDs []chat1.ConversationID, force bool) (star
 	return start
 }
 
-// finish ends the pass for convIDs and returns those forced meanwhile, which stay running.
+// finish ends the pass for convIDs and returns those requested meanwhile, which stay running.
 func (u *inboxUnboxer) finish(convIDs []chat1.ConversationID) (again []chat1.ConversationID) {
 	u.Lock()
 	defer u.Unlock()
@@ -75,7 +73,7 @@ func (u *inboxUnboxer) finish(convIDs []chat1.ConversationID) (again []chat1.Con
 	return again
 }
 
-// run unboxes convIDs, which request returned, until no forced request is left for them. It stops
+// run unboxes convIDs, which request returned, until no request is left for them. It stops
 // without finishing them when ctx ends: the session that owns this unboxer is over.
 func (u *inboxUnboxer) run(ctx context.Context, convIDs []chat1.ConversationID) {
 	for len(convIDs) > 0 {
@@ -87,8 +85,9 @@ func (u *inboxUnboxer) run(ctx context.Context, convIDs []chat1.ConversationID) 
 	}
 }
 
-// unboxMissedResponse answers a requested conv the inbox read gave no conversation for. It goes to
-// the UI as a transient failure, which keeps whatever the UI already shows for the conv.
+// unboxMissedResponse answers a requested conv that a pass has no conversation for: the read failed,
+// found nothing, or the localizer never delivered it. It goes to the UI as a transient failure, which
+// keeps whatever the UI already shows for the conv.
 type unboxMissedResponse struct {
 	ConvID  chat1.ConversationID
 	Message string
@@ -108,7 +107,7 @@ func (h *UIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.Conversa
 	if !h.started {
 		return storage.NewAbortedError()
 	}
-	start := h.unboxer.request(convIDs, force)
+	start := h.unboxer.request(convIDs)
 	h.Debug(ctx, "UnboxConvs: starting a pass for %d convs", len(start))
 	if len(start) == 0 {
 		return nil
@@ -127,7 +126,10 @@ func (h *UIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.Conversa
 	return nil
 }
 
-func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, convIDs []chat1.ConversationID) {
+// unboxPass waits up to localizeTimeout for the localizer, or until it is done when localizeTimeout is 0.
+func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, localizeTimeout time.Duration,
+	convIDs []chat1.ConversationID,
+) {
 	transmit := func(msg any) {
 		select {
 		case transmitCh <- msg:
@@ -170,7 +172,7 @@ func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, conv
 			notFound = append(notFound, convID)
 		}
 	}
-	undelivered, err := collectLocalized(ctx, h.clock, inboxUnboxLocalizeTimeout, localizeCb, want,
+	undelivered, err := collectLocalized(ctx, h.clock, localizeTimeout, localizeCb, want,
 		func(conv chat1.ConversationLocal) {
 			if conv.Error == nil {
 				transmit(conversationResponse{Conv: conv})
@@ -192,8 +194,9 @@ func (h *UIInboxLoader) unboxPass(ctx context.Context, transmitCh chan any, conv
 }
 
 // collectLocalized hands each conv of want to onLocalized as the localizer delivers it, until all are
-// delivered, the channel closes, or timeout passes, and returns the convs of want it gave up on. The
-// channel is buffered for every result, so leaving it unread never blocks the localizer.
+// delivered, the channel closes, or timeout passes (no timeout when 0), and returns the convs of want
+// it gave up on. The channel is buffered for every result, so leaving it unread never blocks the
+// localizer.
 func collectLocalized(ctx context.Context, clock clockwork.Clock, timeout time.Duration,
 	localizeCb <-chan types.AsyncInboxResult, want []chat1.ConversationID,
 	onLocalized func(chat1.ConversationLocal),
@@ -202,7 +205,10 @@ func collectLocalized(ctx context.Context, clock clockwork.Clock, timeout time.D
 	for _, convID := range want {
 		pending[convID.ConvIDStr()] = true
 	}
-	deadline := clock.After(timeout)
+	var deadline <-chan time.Time
+	if timeout > 0 {
+		deadline = clock.After(timeout)
+	}
 	for len(pending) > 0 {
 		select {
 		case res, ok := <-localizeCb:
