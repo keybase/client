@@ -1928,7 +1928,7 @@ func (h *Server) SetGlobalAppNotificationSettingsLocal(ctx context.Context,
 	if _, err = utils.AssertLoggedInUID(ctx, h.G()); err != nil {
 		return err
 	}
-	return setGlobalAppNotificationSettings(ctx, h.G(), h.remoteClient, strSettings)
+	return setGlobalAppNotificationSettings(ctx, h.G(), h.remoteClient, nil, strSettings)
 }
 
 func (h *Server) GetGlobalAppNotificationSettingsLocal(ctx context.Context) (res chat1.GlobalAppNotificationSettings, err error) {
