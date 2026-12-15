@@ -218,6 +218,36 @@ describe('the session comes from the service', () => {
     expect(useConfigState.getState().httpSrv).toEqual({address: '127.0.0.1:1234', token: 'tok'})
   })
 
+  // iOS restarts the HTTP server with a new token on every foreground and only announces it
+  const rotateHTTPSrv = async () => {
+    current = {...userA, httpSrvInfo: {address: '127.0.0.1:1234', token: 'old'}}
+    await useDaemonState.getState().dispatch.readSessionFromDaemon('test')
+    await settle()
+    await fake.push(
+      'keybase.1.NotifyService.HTTPSrvInfoUpdate',
+      {info: {address: '127.0.0.1:5678', token: 'new'}},
+      {oneway: true}
+    )
+    await settle()
+  }
+
+  test('a session sent after the HTTP server rotated keeps the new token', async () => {
+    await rotateHTTPSrv()
+    await send(userB)
+
+    expect(useCurrentUserState.getState().username).toBe('testuser2')
+    expect(useConfigState.getState().httpSrv).toEqual({address: '127.0.0.1:5678', token: 'new'})
+  })
+
+  test('the status applied again when a switch ends keeps the rotated token', async () => {
+    await rotateHTTPSrv()
+    useConfigState.getState().dispatch.setUserSwitching(true, 'testuser')
+    useConfigState.getState().dispatch.setUserSwitching(false)
+    await settle()
+
+    expect(useConfigState.getState().httpSrv).toEqual({address: '127.0.0.1:5678', token: 'new'})
+  })
+
   test('a session sent applies without reading the service', async () => {
     await send(userA)
 
