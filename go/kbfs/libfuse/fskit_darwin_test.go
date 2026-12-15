@@ -5,8 +5,11 @@
 package libfuse
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -48,7 +51,94 @@ func makeFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (*te
 		require.Eventually(t, func() bool { return m.Unmount() == nil }, 5*time.Second, 20*time.Millisecond, "unmount %s", dir)
 		m.Close()
 	}
-	return &testMount{Dir: dir, Close: closeMount, hasInvalidate: true}, filesys, cancel
+	return &testMount{Dir: dir, Close: closeMount, hasInvalidate: true, watchGrowth: watchGrowth}, filesys, cancel
+}
+
+// Wait for the kernel to report bytes beyond the old EOF. Polling the file
+// with stat or read could refresh the vnode and hide a missed invalidation.
+func watchGrowth(t *testing.T, f *os.File) func() {
+	t.Helper()
+	_, err := f.Seek(0, io.SeekEnd)
+	require.NoError(t, err)
+	kq, err := unix.Kqueue()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = unix.Close(kq) })
+	events := []unix.Kevent_t{{
+		Ident: uint64(f.Fd()), Filter: unix.EVFILT_READ, Flags: unix.EV_ADD | unix.EV_CLEAR,
+	}}
+	_, err = unix.Kevent(kq, events, nil, nil)
+	require.NoError(t, err)
+	return func() {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			timeout := unix.NsecToTimespec(max(0, time.Until(deadline).Nanoseconds()))
+			n, err := unix.Kevent(kq, nil, events, &timeout)
+			if err == unix.EINTR {
+				continue
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, n, "no read event after local write")
+			require.Positive(t, events[0].Data)
+			return
+		}
+	}
+}
+
+func TestFSKitTailAcrossMounts(t *testing.T) {
+	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		t.Skip("requires a mounted FSKit volume")
+	}
+	ctx := libcontext.BackgroundContextWithCancellationDelayer()
+	defer testCleanupDelayer(ctx, t)
+	writer := libkbfs.MakeTestConfigOrBust(t, "alice")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, writer)
+	mnt1, _, cancel1 := makeFS(ctx, t, writer)
+	defer mnt1.Close()
+	defer cancel1()
+	reader := libkbfs.ConfigAsUser(writer, "alice")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, reader)
+	mnt2, fs2, cancel2 := makeFS(ctx, t, reader)
+	defer mnt2.Close()
+	defer cancel2()
+
+	name := filepath.Join(PrivateName, "alice", "log")
+	path := filepath.Join(mnt1.Dir, name)
+	require.NoError(t, os.WriteFile(path, []byte("ready\n"), 0o600))
+	syncFolderToServer(t, "alice", fs2)
+
+	// Only tail may touch the reader's file. Even stat can wake it up.
+	tailCtx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	cmd := exec.CommandContext(tailCtx, "/usr/bin/tail", "-f", filepath.Join(mnt2.Dir, name))
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() {
+		stop()
+		_ = cmd.Wait()
+	}()
+	lines := bufio.NewReader(stdout)
+	expectLine := func(want string) {
+		t.Helper()
+		line, err := lines.ReadString('\n')
+		require.NoError(t, err, "waiting for tail to print %q", want)
+		require.Equal(t, want, line)
+	}
+	expectLine("ready\n")
+	for _, line := range []string{"first\n", "second\n"} {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+		require.NoError(t, err)
+		_, err = f.WriteString(line)
+		syncAndClose(t, f)
+		require.NoError(t, err)
+		syncFolderToServer(t, "alice", fs2)
+		expectLine(line)
+	}
+	stop()
+	extra, err := io.ReadAll(lines)
+	require.NoError(t, err)
+	require.Empty(t, extra, "tail printed duplicate data")
 }
 
 func TestFSKitFolderListPermissions(t *testing.T) {

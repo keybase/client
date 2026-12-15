@@ -46,6 +46,7 @@ type testMount struct {
 	Dir           string
 	Close         func()
 	hasInvalidate bool
+	watchGrowth   func(*testing.T, *os.File) func()
 }
 
 func makeFuseFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (
@@ -508,16 +509,17 @@ func TestReaddirPublicFailedIdentifyViaOSCall(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
+	// Fail identifies before u2 creates the folder. Otherwise an edit history
+	// notification can populate u1's identify cache before the first ls.
+	config1.SetKeybaseService(kbserviceBrokenIdentify{
+		KeybaseService: config1.KeybaseService(),
+	})
+
 	// Create a shared folder via u2.
 	p := path.Join(mnt2.Dir, PrivateName, "u1,u2", "mydir")
 	if err := ioutil.Mkdir(p, 0o755); err != nil {
 		require.NoError(t, err)
 	}
-
-	// Make u1 get failures for every identify call.
-	config1.SetKeybaseService(kbserviceBrokenIdentify{
-		KeybaseService: config1.KeybaseService(),
-	})
 
 	// A private non-existing home folder, with write permissions, fails.
 	err := exec.Command("ls", path.Join(mnt1.Dir, PublicName, "u1")).Run() //nolint:gosec // G204: Test command with known args
@@ -2568,6 +2570,12 @@ func TestInvalidateDataOnLocalWrite(t *testing.T) {
 		require.Equal(t, e, g, "wrong content: %q != %q", g, e)
 	}
 
+	// FSKit processes invalidations asynchronously in another process.
+	// Arm the watcher before the write so we can't miss the wakeup.
+	var waitForGrowth func()
+	if mnt.watchGrowth != nil {
+		waitForGrowth = mnt.watchGrowth(t, f)
+	}
 	const input2 = "second round of content"
 	{
 		ctx := libcontext.BackgroundContextWithCancellationDelayer()
@@ -2582,9 +2590,13 @@ func TestInvalidateDataOnLocalWrite(t *testing.T) {
 		}
 	}
 
-	// The Write above is a local change, and thus we can just do a
-	// local wait without syncing to the server.
+	// Flush the direct KBFS write only after checking the local read.
+	// Syncing the read-only FSKit descriptor won't flush this writer.
+	defer syncAll(t, "jdoe", tlf.Private, fs)
 	fs.NotificationGroupWait()
+	if waitForGrowth != nil {
+		waitForGrowth()
+	}
 
 	{
 		buf := make([]byte, 4096)
