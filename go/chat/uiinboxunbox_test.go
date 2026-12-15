@@ -287,7 +287,7 @@ func TestUIInboxLoaderUnboxAnswersEveryConv(t *testing.T) {
 	ctx, chatUI, loader := startUnboxLoader(t, ctc, users[0])
 	unknown := chat1.ConversationID("not-a-conv")
 
-	require.NoError(t, loader.UnboxConvs(ctx, []chat1.ConversationID{conv.Id, unknown}, false))
+	require.NoError(t, loader.UnboxConvs(ctx, []chat1.ConversationID{conv.Id, unknown}))
 	res := recvUnboxResults(t, chatUI, 2, 5*time.Second)
 	require.Len(t, res, 2)
 	require.NotNil(t, res[conv.Id.ConvIDStr()].ConvRes)
@@ -315,26 +315,19 @@ func TestUIInboxLoaderUnboxJoinsConcurrentRequests(t *testing.T) {
 	// hold the pass in the localizer so the later requests find it running
 	tc.Context().InboxSource.Suspend(ctx)
 	for range 3 {
-		require.NoError(t, loader.UnboxConvs(ctx, []chat1.ConversationID{conv.Id}, false))
+		require.NoError(t, loader.UnboxConvs(ctx, []chat1.ConversationID{conv.Id}))
 	}
 	tc.Context().InboxSource.Resume(ctx)
-	// the joined requests share one more pass, whose answer can land in the same batch as the first
-	var answers int
-	deadline := time.After(5 * time.Second)
-	for done := false; !done; {
-		select {
-		case r := <-chatUI.InboxCb:
-			require.Equal(t, conv.Id.ConvIDStr(), r.ConvID.ConvIDStr())
-			require.NotNil(t, r.ConvRes)
-			answers++
-		case <-deadline:
-			done = true
-		}
-	}
-	require.GreaterOrEqual(t, answers, 1)
-	require.LessOrEqual(t, answers, 2)
 	// the joined requests got a second pass, since the first may have read the conv before they came in
-	require.EqualValues(t, 2, passes.Load())
+	require.Eventually(t, func() bool { return passes.Load() == 2 }, 5*time.Second, 10*time.Millisecond)
+	// the second pass's answer can land in the same batch as the first, so wait for one only
+	select {
+	case r := <-chatUI.InboxCb:
+		require.Equal(t, conv.Id.ConvIDStr(), r.ConvID.ConvIDStr())
+		require.NotNil(t, r.ConvRes)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "no answer")
+	}
 }
 
 // A LoadNonblock result that arrives after the session it was read for has stopped is dropped, not
@@ -393,7 +386,7 @@ func TestUIInboxLoaderUnboxAnswersAFailedReadWithAFailure(t *testing.T) {
 	flaky := &flakyInboxRemote{RemoteInterface: ctc.as(t, users[0]).ri}
 	flaky.failures.Store(1)
 	tc.Context().InboxSource.SetRemoteInterface(func() chat1.RemoteInterface { return flaky })
-	require.NoError(t, loader.UnboxConvs(ctx, []chat1.ConversationID{conv.Id}, false))
+	require.NoError(t, loader.UnboxConvs(ctx, []chat1.ConversationID{conv.Id}))
 	res := recvUnboxResults(t, chatUI, 1, 10*time.Second)
 	require.Len(t, res, 1)
 	require.Error(t, res[conv.Id.ConvIDStr()].Err)

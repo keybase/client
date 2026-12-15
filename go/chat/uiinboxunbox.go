@@ -97,8 +97,8 @@ type unboxMissedResponse struct {
 
 // UnboxConvs sends the UI a final result for each of convIDs: a conversation, or a failure (see
 // inboxUnboxer). The work runs on the loader's session, not on ctx, so it outlives the request.
-func (h *UIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID, force bool) (err error) {
-	defer h.Trace(ctx, &err, "UnboxConvs: convs: %d force: %v", len(convIDs), force)()
+func (h *UIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID) (err error) {
+	defer h.Trace(ctx, &err, "UnboxConvs: convs: %d", len(convIDs))()
 	if _, err := h.sessionUID(ctx); err != nil {
 		return err
 	}

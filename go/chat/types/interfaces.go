@@ -610,7 +610,7 @@ type UIInboxLoader interface {
 	UpdateLayoutFromSubteamRename(ctx context.Context, convs []RemoteConversation)
 	UpdateLayoutFromSmallIncrease(ctx context.Context)
 	UpdateLayoutFromSmallReset(ctx context.Context)
-	UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID, force bool) error
+	UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID) error
 	LoadNonblock(ctx context.Context, query *chat1.GetInboxLocalQuery, maxUnbox *int, skipUnverified bool) error
 }
 

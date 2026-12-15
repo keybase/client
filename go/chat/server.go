@@ -177,7 +177,7 @@ func (h *Server) RequestInboxUnbox(ctx context.Context, arg chat1.RequestInboxUn
 		h.GetPerfLog().CDebugf(ctx, "RequestInboxUnbox: queuing unbox for: %s", convID)
 		h.Debug(ctx, "RequestInboxUnbox: queuing unbox for: %s", convID)
 	}
-	return h.G().UIInboxLoader.UnboxConvs(ctx, arg.ConvIDs, arg.Force)
+	return h.G().UIInboxLoader.UnboxConvs(ctx, arg.ConvIDs)
 }
 
 func (h *Server) RequestInboxSmallIncrease(ctx context.Context) (err error) {

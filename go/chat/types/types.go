@@ -752,7 +752,7 @@ func (d DummyUIInboxLoader) UpdateShownLayout(ctx context.Context, reselectMode 
 	return false
 }
 
-func (d DummyUIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID, force bool) error {
+func (d DummyUIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID) error {
 	return nil
 }
 
