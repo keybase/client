@@ -768,20 +768,24 @@ const advance = async (ms: number) => {
 }
 const useFreshDevices = () => useRpcData(listRpc, undefined, {select: toNames, staleMs: 60_000})
 
-test('debounced notices that never stop still reload, every max wait', async () => {
+test('debounced notices that keep coming reload once, after they stop', async () => {
   await fakeClock(async () => {
     fake.answer(listMethod, () => [device('laptop')])
     renderHook(useDevices)
     await flush()
     expect(listCalls()).toBe(1)
 
-    // one a second for 10 seconds, never 2 seconds apart
-    for (let i = 0; i < 10; i++) {
+    // one a second for 20 seconds, never 2 seconds apart
+    for (let i = 0; i < 20; i++) {
       act(() => refreshRpc(listRpc, 2000))
       await flush()
       await advance(1000)
     }
-    // the first at once, and the held ones a max wait (5 debounces) after it, at 10s
+    // the first at once, and nothing while they kept coming
+    expect(listCalls()).toBe(2)
+    await advance(1000)
+    expect(listCalls()).toBe(3)
+    await advance(10_000)
     expect(listCalls()).toBe(3)
   })
 })
