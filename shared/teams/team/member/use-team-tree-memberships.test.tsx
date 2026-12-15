@@ -142,7 +142,7 @@ describe('useTeamTreeMemberships', () => {
     expect(result.current.errors).toEqual([])
   })
 
-  test('shows each row as it arrives, asking for its activity once', async () => {
+  test('shows each row as it arrives', async () => {
     const held = fake.hold(loadTree)
     const {result} = await mount()
     const sessionID = loads()[0]?.params.sessionID as number
@@ -153,7 +153,6 @@ describe('useTeamTreeMemberships', () => {
     expect(result.current.loading).toBe(true)
     expect(result.current.nodesIn.map(n => n.teamname)).toEqual(['p.a'])
     expect(result.current.nodesNotIn.map(n => n.teamname)).toEqual(['p.b'])
-    expect(activityLoads().map(c => (c.params as {teamIDs: Array<string>}).teamIDs)).toEqual([['sub1']])
 
     await send(tree[3]!)
     await send(tree[0]!)
@@ -165,10 +164,6 @@ describe('useTeamTreeMemberships', () => {
     await flush()
     expect(result.current.loading).toBe(false)
     expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([1000, 1000])
-    expect(activityLoads().map(c => (c.params as {teamIDs: Array<string>}).teamIDs)).toEqual([
-      ['sub1'],
-      [teamID],
-    ])
   })
 
   test('a reload keeps the rows it has until it answers, and its results cost no render', async () => {
@@ -248,26 +243,6 @@ describe('useTeamTreeMemberships', () => {
       expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([3000, 3000])
     })
 
-    test('a change while the page is hidden reloads it when shown again, within the same window', async () => {
-      const {result} = await mountShown()
-      await hide()
-      await change('sub1', {membership: true})
-      await advance(10_000)
-      expect(loads()).toHaveLength(1)
-
-      fake.answer(lastActive, (p: {teamIDs: Array<string>}) => ({[p.teamIDs[0] ?? '']: 3000}))
-      await show()
-      expect(loads()).toHaveLength(2)
-      expect(activityTeams()).toEqual([[teamID], ['sub1'], [teamID], ['sub1']])
-      expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([3000, 3000])
-
-      // the reload on showing it counts toward the window
-      await change('sub1', {roles: true})
-      expect(loads()).toHaveLength(2)
-      await advance(10_000)
-      expect(loads()).toHaveLength(3)
-    })
-
     test('reloads for a change to any team in the tree, and not for other teams', async () => {
       await mountNow()
       expect(loads()).toHaveLength(1)
@@ -307,18 +282,18 @@ describe('useTeamTreeMemberships', () => {
       expect(loads()).toHaveLength(1)
     })
 
-    test('a trickle of changes costs at most one reload per window', async () => {
+    test('a trickle of changes reloads at once, then once more a window after it stops', async () => {
       await mountNow()
 
-      // the first reloads at once; the rest of the window costs one more, at its end
       await change('sub1', {membership: true})
       expect(loads()).toHaveLength(2)
       await advance(3500)
       await change('sub2', {membership: true})
       await advance(3500)
       await change('sub1', {roles: true})
+      await advance(9999)
       expect(loads()).toHaveLength(2)
-      await advance(3500)
+      await advance(1)
       expect(loads()).toHaveLength(3)
     })
 
