@@ -177,6 +177,24 @@ test('a mounted list refetches under the new name after a rename', async () => {
   expect(channelsCallNames().slice(calls)).toEqual(['renamedteam'])
 })
 
+// a different team has a different name; that is not a rename, so its fresh list is not refetched
+test('switching a mounted list to another team does not refetch that team', async () => {
+  const {rerender} = renderHook(({id, name}) => useLoadedTeamChannels(id, name), {
+    initialProps: {id: teamID, name: 'testteam'},
+  })
+  renderHook(() => useLoadedTeamChannels(otherTeamID, 'otherteam'))
+  await act(async () => {
+    await flush()
+  })
+  const calls = channelsCalls()
+
+  rerender({id: otherTeamID, name: 'otherteam'})
+  await act(async () => {
+    await flush()
+  })
+  expect(channelsCalls()).toBe(calls)
+})
+
 test('leaving the team while no list is mounted drops the cached list', async () => {
   const first = await mountChannels()
   first.unmount()

@@ -150,11 +150,11 @@ const useLoadedTeamChannelsRaw = (
   )
   // A rename: a load under the old name (on the wire, or just landed) holds the old metas, so load
   // again under the new one, after any load on the wire
-  const lastTeamname = React.useRef(teamnameToLoad)
+  const lastTeam = React.useRef({teamID: teamIDToLoad, teamname: teamnameToLoad})
   React.useEffect(() => {
-    const renamedFrom = lastTeamname.current
-    lastTeamname.current = teamnameToLoad
-    if (canLoad && renamedFrom && renamedFrom !== teamnameToLoad) {
+    const last = lastTeam.current
+    lastTeam.current = {teamID: teamIDToLoad, teamname: teamnameToLoad}
+    if (canLoad && last.teamID === teamIDToLoad && last.teamname && last.teamname !== teamnameToLoad) {
       refreshLoad(loadedTeamChannelsLoad, teamIDToLoad)
     }
   }, [canLoad, teamIDToLoad, teamnameToLoad])
