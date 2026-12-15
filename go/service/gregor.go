@@ -207,9 +207,10 @@ type gregorHandler struct {
 	resetSeq     uint64
 
 	// the pinned conversations the shown inbox layout was last rebuilt for, and the read they came from
-	pinsMu      sync.Mutex
-	lastPins    []chat1.ConvIDStr
-	lastPinsSeq uint64
+	pinsMu        sync.Mutex
+	lastPins      []chat1.ConvIDStr
+	lastPinsKnown bool
+	lastPinsSeq   uint64
 
 	badger       *badges.Badger
 	reachability *reachability
@@ -638,10 +639,10 @@ func (g *gregorHandler) pushStateOnce(r keybase1.PushReason) {
 // updateLayoutOnPinsChange rebuilds the shown inbox layout when the pinned list in the state
 // differs from the one it was last rebuilt for. It diffs state rather than reacting to in-band
 // messages because a dismissal synced while offline is consumed before replay, so no handler
-// ever sees it. lastPins only moves when a rebuild is queued. Before a layout is shown (headless,
-// or the GUI hasn't loaded the inbox) nothing is rebuilt; the first push after one is shown then
-// rebuilds once if the pins differ from lastPins, which covers a change made while that first
-// layout was being built.
+// ever sees it. lastPins only moves when a rebuild is queued, and is unknown until then and after
+// Reset. Before a layout is shown (headless, or the GUI hasn't loaded the inbox) nothing is rebuilt;
+// the first push after one is shown then rebuilds once, since the pins it was built with aren't
+// known here.
 func (g *gregorHandler) updateLayoutOnPinsChange(ctx context.Context, s gregor1.State, read gregorStateRead) {
 	pins := pinnedConvsFromState(s)
 	g.pinsMu.Lock()
@@ -650,12 +651,13 @@ func (g *gregorHandler) updateLayoutOnPinsChange(ctx context.Context, s gregor1.
 		return
 	}
 	g.lastPinsSeq = read.seq
-	if slices.Equal(pins, g.lastPins) {
+	if g.lastPinsKnown && slices.Equal(pins, g.lastPins) {
 		return
 	}
 	loader := g.G().UIInboxLoader
 	if loader != nil && loader.UpdateShownLayout(ctx, chat1.InboxLayoutReselectMode_DEFAULT, "pinned convs changed") {
 		g.lastPins = pins
+		g.lastPinsKnown = true
 	}
 }
 
@@ -1458,6 +1460,7 @@ func (g *gregorHandler) Reset() error {
 	g.stateReadMu.Unlock()
 	g.pinsMu.Lock()
 	g.lastPins = nil
+	g.lastPinsKnown = false
 	g.pinsMu.Unlock()
 	return nil
 }
