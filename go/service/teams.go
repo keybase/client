@@ -947,7 +947,15 @@ func (h *TeamsHandler) LoadTeamTreeMemberships(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	return loader.Load(mctx)
+	ui := h.getTeamsUI(arg.SessionID)
+	return loader.Load(mctx, func(membership keybase1.TeamTreeMembership) {
+		// the answer carries every result, so a lost one only shows later
+		if err := ui.TeamTreeMembershipsPartial(ctx, keybase1.TeamTreeMembershipsPartialArg{
+			Membership: membership,
+		}); err != nil {
+			mctx.Debug("LoadTeamTreeMemberships: failed to send %s: %s", membership.TeamName, err)
+		}
+	})
 }
 
 func (h *TeamsHandler) GetInviteLinkDetails(ctx context.Context, inviteID keybase1.TeamInviteID) (details keybase1.InviteLinkDetails, err error) {

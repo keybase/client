@@ -3,4 +3,7 @@ protocol teamsUi {
   boolean confirmRootTeamDelete(int sessionID, string teamName);
   boolean confirmSubteamDelete(int sessionID, string teamName);
   boolean confirmInviteLinkAccept(int sessionID, InviteLinkDetails details);
+  // one team's result of a loadTeamTreeMemberships call, sent as soon as it has loaded; the call
+  // returns them all
+  void teamTreeMembershipsPartial(int sessionID, TeamTreeMembership membership);
 }

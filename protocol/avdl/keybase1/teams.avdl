@@ -1816,6 +1816,9 @@ protocol teams {
   // adminship: if Alice is an admin of A and loads A.C.E, she would get a OK result for A, but a
   // HIDDEN result for A.C. This is a limitation that can be fixed, but is not critical since the
   // more natural flow would be for Alice to start her load from A.
+  //
+  // While it loads, it sends each result to teamsUi.teamTreeMembershipsPartial as soon as that team
+  // has loaded, in no particular order.
   array<TeamTreeMembership> loadTeamTreeMemberships(int sessionID, TeamID teamID, string username);
 
   // Given a list of assertions, check which ones are already in the team either
