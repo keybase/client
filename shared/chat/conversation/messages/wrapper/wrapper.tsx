@@ -1016,9 +1016,7 @@ const useStyles = Kb.Styles.createStyleHook(
         common: {
           marginLeft: isMobile ? 48 : 56,
         },
-        isElectron: {
-          ...Kb.Styles.marginV(0),
-        },
+        isElectron: {height: 21, paddingTop: 5},
         isMobile: {marginTop: 8},
       }),
       authorContainerHidden: Kb.Styles.platformStyles({
@@ -1026,10 +1024,7 @@ const useStyles = Kb.Styles.createStyleHook(
           marginLeft: isMobile ? 48 : 56,
           opacity: 0,
         },
-        isElectron: {
-          ...Kb.Styles.marginV(0),
-          visibility: 'hidden',
-        },
+        isElectron: {height: 21, paddingTop: 5, visibility: 'hidden'},
         isMobile: {marginTop: 8},
       }),
       avatar: Kb.Styles.platformStyles({
