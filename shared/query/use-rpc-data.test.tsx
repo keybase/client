@@ -12,7 +12,7 @@ import {useWaitingState} from '@/stores/waiting'
 import {fakeError, installFakeEngine, type FakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
 import {resetAllStores} from '@/util/zustand'
-import {getEntry, refreshMethod, reuseEqual, stableKey} from './cache'
+import {getEntry, reuseEqual, stableKey} from './cache'
 import {
   dropLoad,
   forgetLoad,
@@ -803,30 +803,6 @@ test('debounced notices that keep coming reload once, after they stop', async ()
     expect(listCalls()).toBe(3)
     await advance(10_000)
     expect(listCalls()).toBe(3)
-  })
-})
-
-test('a notice reload queued behind a load counts its wait from when it starts, not when it was queued', async () => {
-  await fakeClock(async () => {
-    const held = fake.hold(listMethod)
-    renderHook(useDevices)
-    await flush()
-    act(() => refreshMethod(listMethod, undefined, 2000, 2000))
-    await flush()
-    await advance(1500)
-    held[0]!.reply([device('laptop')])
-    await flush()
-    // the queued notice reload starts now
-    expect(held).toHaveLength(2)
-    await advance(100)
-    act(() => refreshMethod(listMethod, undefined, 2000, 2000))
-    await flush()
-    held[1]!.reply([device('laptop')])
-    await flush()
-    await advance(400)
-    expect(held).toHaveLength(2)
-    await advance(1500)
-    expect(held).toHaveLength(3)
   })
 })
 

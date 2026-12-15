@@ -64,8 +64,9 @@ const toTeamTree = (memberships: ReadonlyArray<Membership> | null | undefined) =
 // of the tree. A subteam made or deleted under a team of the tree comes as that team's settings.
 const changesTree = (kinds: T.RPCGen.TeamChangedKinds) =>
   kinds.deleted || kinds.exited || kinds.membership || kinds.renamed || kinds.roles || kinds.settings
-// A tree load polls the server for every team in it, so changes reload at most once per window,
-// long enough that a team changing steadily cannot keep the page polling the whole tree
+// A tree load polls the server for every team in it, so changes reload at most once per window:
+// the first at once, and the rest once they stop for a window, so a team changing steadily cannot
+// keep the page polling the whole tree
 const refreshWindowMs = 10_000
 
 export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: string) => {
@@ -89,20 +90,10 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     }
   )
 
-  // each row's activity is asked for once per load: as its result streams in, or else when the
-  // load answers
-  const requested = React.useRef<{run?: object; teamIDs: Set<T.Teams.TeamID>}>({teamIDs: new Set()})
   // one call per team, so a team whose activity fails to load costs only that team's row
-  const loadActivity = React.useEffectEvent((run: object | undefined, tree: TeamTree) => {
-    if (requested.current.run !== run) {
-      requested.current = {run, teamIDs: new Set()}
-    }
+  const loadActivity = React.useEffectEvent((tree: TeamTree) => {
     const forKey = key
     for (const {teamID} of tree.nodesIn) {
-      if (requested.current.teamIDs.has(teamID)) {
-        continue
-      }
-      requested.current.teamIDs.add(teamID)
       C.ignorePromise(
         T.RPCChat.localGetLastActiveAtMultiLocalRpcPromise(
           {teamIDs: [teamID], username},
@@ -120,22 +111,18 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
   })
 
   const params = {teamID: targetTeamID, username}
-  // the newest load, and whether its results would show (they are hidden once anything has loaded)
-  const currentRun = React.useRef<object | undefined>(undefined)
+  // a load's results show only while nothing has loaded
   const showStreamed = React.useRef(true)
   const load = async (signal: AbortSignal) => {
     const run = {}
-    currentRun.current = run
-    const rows: Array<Membership> = []
     if (showStreamed.current) {
       setStreamed({key, rows: [], run})
     }
     return T.RPCGen.teamsLoadTeamTreeMembershipsRpcListener({
       incomingCallMap: {
         'keybase.1.teamsUi.teamTreeMembershipsPartial': ({membership}) => {
-          rows.push(membership)
-          if (currentRun.current === run && showStreamed.current) {
-            setStreamed({key, rows: [...rows], run})
+          if (showStreamed.current) {
+            setStreamed(prev => (prev.run === run ? {...prev, rows: [...prev.rows, membership]} : prev))
           }
         },
       },
@@ -162,12 +149,7 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     showStreamed.current = !data && !error
   }, [data, error])
 
-  React.useEffect(() => {
-    if (streamedTree) {
-      loadActivity(streamed.run, streamedTree)
-    }
-  }, [streamed.run, streamedTree])
-
+  // each load's rows get their activity, including the load every mount makes
   const lastLoadCount = React.useRef(loadCount)
   React.useEffect(() => {
     if (lastLoadCount.current === loadCount) {
@@ -175,38 +157,9 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     }
     lastLoadCount.current = loadCount
     if (data && !error) {
-      loadActivity(currentRun.current, data)
+      loadActivity(data)
     }
   }, [data, error, loadCount])
-
-  // The cache throttles these (debounce and max wait are both the window): a lone change (an edit
-  // made on this page) shows at once, and the rest wait for the window to end
-  const refreshSoon = () => refreshLoad(teamTreeLoad, params, refreshWindowMs, refreshWindowMs)
-
-  // While the page is hidden a change only marks the tree changed: showing it again refreshes it,
-  // within the same throttle. Chat activity sends no teamChanged, so it is asked for again too. Not
-  // on the focus that comes with the mount: the mount's load brings both.
-  const hidden = React.useRef(false)
-  const changedWhileHidden = React.useRef(false)
-  const focusedBefore = React.useRef(false)
-  const onShown = React.useEffectEvent(() => {
-    hidden.current = false
-    if (!focusedBefore.current) {
-      focusedBefore.current = true
-    } else if (changedWhileHidden.current) {
-      changedWhileHidden.current = false
-      refreshSoon()
-    } else if (data && !error) {
-      loadActivity({}, data)
-    }
-  })
-  const [onFocus] = React.useState(() => () => {
-    onShown()
-    return () => {
-      hidden.current = true
-    }
-  })
-  C.Router2.useSafeFocusEffect(onFocus)
 
   const watchedTeamIDs = React.useMemo(() => new Set([targetTeamID, ...tree.teamIDs]), [targetTeamID, tree])
   useTeamChanged(watchedTeamIDs, (kinds, changedTeamID) => {
@@ -215,13 +168,25 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
       forgetLoad(teamTreeLoad, params)
       reload()
     } else if (changesTree(kinds)) {
-      if (hidden.current) {
-        changedWhileHidden.current = true
-      } else {
-        refreshSoon()
-      }
+      refreshLoad(teamTreeLoad, params, refreshWindowMs)
     }
   })
+
+  // chat activity sends no teamChanged, so refresh it when the page shows again. Not on the focus
+  // that comes with the mount: the mount's load brings it.
+  const focusedBefore = React.useRef(false)
+  const refreshActivity = React.useEffectEvent(() => {
+    if (!focusedBefore.current) {
+      focusedBefore.current = true
+      return
+    }
+    if (data && !error) loadActivity(data)
+  })
+  const [onFocus] = React.useState(() => () => {
+    refreshActivity()
+    return undefined
+  })
+  C.Router2.useSafeFocusEffect(onFocus)
 
   const lastActivity = activity.key === key ? activity.byTeam : noActivity
   const nodesIn = React.useMemo(

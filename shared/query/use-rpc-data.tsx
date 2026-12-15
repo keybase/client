@@ -150,8 +150,8 @@ export const useLoadData = <RAW, DATA = RAW>(
 /** the service's data behind this rpc changed (after a write, or on a notice): reload it wherever it is shown */
 export const refreshRpc = (rpc: AnyRpc, debounceMs?: number) => refreshMethod(rpc.method, undefined, debounceMs)
 /** refreshRpc for a useLoadData name; with a key (not undefined) for just that one */
-export const refreshLoad = (name: string, key?: unknown, debounceMs?: number, maxWaitMs?: number) =>
-  refreshMethod(name, key === undefined ? undefined : stableKey(name, key), debounceMs, maxWaitMs)
+export const refreshLoad = (name: string, key?: unknown, debounceMs?: number) =>
+  refreshMethod(name, key === undefined ? undefined : stableKey(name, key), debounceMs)
 
 /**
  * refreshLoad for one key that also undoes forgetLoad: for a notice that names this data (a team

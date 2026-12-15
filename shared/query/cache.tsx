@@ -54,7 +54,7 @@ export type Entry = {
   // the last change notice counted for it, and when
   lastNotice: number
   lastNoticeAt: number
-  // when a notice reload last started (one queued behind the load on the wire counts once it starts)
+  // when a notice last reloaded it (or queued a reload behind the load on the wire)
   noticeLoadAt: number
   noticeTimer?: ReturnType<typeof setTimeout>
   retryTimer?: ReturnType<typeof setTimeout>
@@ -199,7 +199,6 @@ const start = (e: Entry) => {
     e.queued = again
     update(e, {...patch, loading: again})
     if (again) {
-      e.noticeLoadAt = Date.now()
       start(e)
     }
     // last: whatever the handler does, the entry is already settled
@@ -470,10 +469,10 @@ const refreshEntry = (e: Entry) => {
   if (!e.loaders) {
     return
   }
+  e.noticeLoadAt = Date.now()
   if (e.inFlight) {
     e.queued = true
   } else {
-    e.noticeLoadAt = Date.now()
     start(e)
   }
 }
@@ -483,11 +482,10 @@ const refreshEntry = (e: Entry) => {
  * answer, so it finishes and one more follows it: a burst of notices costs at most two loads.
  * Entries no screen is loading reload when one next mounts. `key` narrows it to one entry.
  * debounceMs is for notices that keep coming (one per message in a busy team): the first reloads
- * at once, and the rest reload once, debounceMs after the last of them, or, if maxWaitMs is given,
- * at most maxWaitMs (never less than debounceMs) after the reload before if they never stop. Two
- * notice reloads are never closer than debounceMs.
+ * at once, and the rest reload once, debounceMs after the last of them. Two notice reloads are never
+ * closer than debounceMs.
  */
-export const refreshMethod = (method: string, key?: string, debounceMs = 0, maxWaitMs?: number) => {
+export const refreshMethod = (method: string, key?: string, debounceMs = 0) => {
   const notice = currentNotice()
   const now = Date.now()
   const keyed = key === undefined ? undefined : entries.get(key)
@@ -503,12 +501,7 @@ export const refreshMethod = (method: string, key?: string, debounceMs = 0, maxW
       continue
     }
     clearTimeout(e.noticeTimer)
-    e.noticeTimer = setTimeout(
-      () => refreshEntry(e),
-      maxWaitMs === undefined
-        ? debounceMs
-        : Math.max(0, Math.min(debounceMs, e.noticeLoadAt + Math.max(debounceMs, maxWaitMs) - now))
-    )
+    e.noticeTimer = setTimeout(() => refreshEntry(e), debounceMs)
   }
 }
 

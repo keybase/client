@@ -247,9 +247,7 @@ func (l *Treeloader) ProcessSigchainState(mctx libkb.MetaContext, teamName keyba
 		}
 	}
 	var memberCount *int
-	// A team loaded through Load (the target and its subteams) has its count cached. An ancestor,
-	// mapped from the raw chain, may miss and be counted here; where the viewer is not an admin of
-	// it, its stubbed invite links are left out, so that count can be low.
+	// the team load counted it already; count here only if that cache missed
 	if count, ok := mctx.G().TeamMemberCountCache.Get(s.Id); ok {
 		memberCount = &count
 	} else if count, err := (TeamSigChainState{inner: *s}).memberCount(); err != nil {
