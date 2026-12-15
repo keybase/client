@@ -84,6 +84,18 @@ func TestSetNotificationSettingsStopsOnAccountSwitch(t *testing.T) {
 	tc.G.API = &subscribeAPI{onPost: func() { setActiveUserForTest(t, tc, "testuser2") }}
 	require.Error(t, setNotificationSettings(context.TODO(), g, ri, uid, arg))
 	require.Len(t, remote.saved, 1, "testuser's chat settings were written while testuser2 was active")
+
+	// the account switches to testuser2 and back while the subscriptions save
+	ctx := globals.CtxStampChatSession(context.TODO(), g)
+	tc.G.API = &subscribeAPI{onPost: func() {
+		for _, username := range []libkb.NormalizedUsername{"testuser2", "testuser"} {
+			g.BeginChatLogout()
+			setActiveUserForTest(t, tc, username)
+			g.MarkChatReady()
+		}
+	}}
+	require.Error(t, setNotificationSettings(ctx, g, ri, uid, arg))
+	require.Len(t, remote.saved, 1, "chat settings were written after a switch away and back")
 }
 
 func TestNotificationSubscriptionGroupsFromServer(t *testing.T) {

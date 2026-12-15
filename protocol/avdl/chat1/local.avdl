@@ -1157,9 +1157,10 @@ protocol local {
   }
   NotificationSettingsLocal getNotificationSettingsLocal();
   // Saves the subscriptions, then the chat settings. Nothing is rolled back:
-  // if the subscriptions save fails nothing is written, but if the chat
-  // settings save fails (or the account changed in between, which skips it)
-  // the subscriptions stay saved and the call still fails.
+  // if the subscriptions save fails nothing is written. If the account changed
+  // in between, the chat settings are skipped; if their save fails, some of
+  // them may be written. Either way the subscriptions stay saved and the call
+  // still fails.
   void setNotificationSettingsLocal(array<NotificationSubscriptionGroup> subscriptions, map<string, bool> chatGlobal);
 
   // Unpack message from a push notification
