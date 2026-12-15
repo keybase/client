@@ -13,13 +13,14 @@ g.isMobile = true
 g.isIOS = false
 g.isElectron = false
 
-type HostProps = {children?: unknown; onLongPress?: () => void; onPress?: () => void; testID?: string}
+type HostProps = {children?: unknown; onLongPress?: () => void; onPress?: () => void}
 let mockPressables: Array<HostProps> = []
 // emit is native sending the player an event
 type FakePlayer = {emit: (event: string) => void; loop: boolean; pause: jest.Mock; play: jest.Mock; replay: jest.Mock}
 let mockPlayers: Array<FakePlayer> = []
 let mockPlayerReleased = false
 let mockMountedVideoViews = 0
+let mockVideoViewProps: {fullscreenOptions?: {enable?: boolean}} | undefined
 
 jest.mock('react-native', () => {
   const actual = jest.requireActual<Record<string, unknown>>('react-native')
@@ -46,7 +47,8 @@ jest.mock('expo-video', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const {useEffect, useState} = require('react') as typeof React
   return {
-    VideoView: () => {
+    VideoView: (p: {fullscreenOptions?: {enable?: boolean}}) => {
+      mockVideoViewProps = p
       useEffect(() => {
         mockMountedVideoViews++
         return () => {
@@ -117,8 +119,7 @@ const message = Message.makeMessageAttachment({
   videoDuration: '0:05',
 })
 
-const renderVideo = (openFullscreen?: () => void) =>
-  render(<VideoImpl allowPlay={true} message={message} openFullscreen={openFullscreen} showPopup={() => {}} />)
+const renderVideo = () => render(<VideoImpl allowPlay={true} message={message} showPopup={() => {}} />)
 
 const press = (pred: (p: HostProps) => boolean) => {
   const target = mockPressables.findLast(pred)
@@ -128,8 +129,6 @@ const press = (pred: (p: HostProps) => boolean) => {
   })
 }
 const pressPoster = () => press(p => !!p.onLongPress)
-const pressFullscreen = () => press(p => p.testID === 'video-fullscreen')
-const hasFullscreenButton = () => mockPressables.some(p => p.testID === 'video-fullscreen')
 const lastPlayer = () => mockPlayers.at(-1)
 
 afterEach(() => {
@@ -138,10 +137,11 @@ afterEach(() => {
   mockPlayers = []
   mockPlayerReleased = false
   mockMountedVideoViews = 0
+  mockVideoViewProps = undefined
 })
 
 test('the poster plays the video inline, once', () => {
-  renderVideo(jest.fn())
+  renderVideo()
 
   pressPoster()
 
@@ -155,47 +155,23 @@ test('the poster plays the video inline, once', () => {
   expect(player.play).toHaveBeenCalledTimes(1)
 })
 
-test('the fullscreen button on the poster opens fullscreen without playing inline', () => {
-  const openFullscreen = jest.fn()
-  renderVideo(openFullscreen)
-
-  pressFullscreen()
-
-  expect(openFullscreen).toHaveBeenCalledTimes(1)
-  expect(mockPlayers).toEqual([])
-})
-
-test('the fullscreen button over the playing video opens fullscreen and stops the inline one', () => {
-  const openFullscreen = jest.fn()
-  renderVideo(openFullscreen)
+// Fullscreen is the player's own control, as on desktop: nothing of ours sits over the video.
+test('the playing video offers its own fullscreen control', () => {
+  renderVideo()
   const poster = mockPressables.findLast(p => !!p.onLongPress)!
   // only what the playing video renders
   mockPressables = []
   act(() => {
     poster.onPress?.()
   })
+
   expect(mockMountedVideoViews).toBe(1)
-  const button = mockPressables.findLast(p => p.testID === 'video-fullscreen')
-  if (!button) throw new Error('no fullscreen button over the playing video')
-  // what renders from here on
-  mockPressables = []
-
-  act(() => {
-    button.onPress?.()
-  })
-
-  expect(openFullscreen).toHaveBeenCalledTimes(1)
-  expect(mockMountedVideoViews).toBe(0)
-  expect(mockPressables.some(p => !!p.onLongPress)).toBe(true)
-})
-
-test('no fullscreen button until the message is sent', () => {
-  renderVideo(undefined)
-  expect(hasFullscreenButton()).toBe(false)
+  expect(mockVideoViewProps?.fullscreenOptions?.enable).not.toBe(false)
+  expect(mockPressables).toEqual([])
 })
 
 test('a player released under a frozen screen does not throw from its setup', () => {
   mockPlayerReleased = true
-  renderVideo(jest.fn())
+  renderVideo()
   expect(() => pressPoster()).not.toThrow()
 })

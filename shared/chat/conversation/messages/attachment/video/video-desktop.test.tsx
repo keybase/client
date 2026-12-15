@@ -17,16 +17,14 @@ const message = Message.makeMessageAttachment({
   videoDuration: '0:05',
 })
 
-const renderVideo = (openFullscreen?: () => void) =>
-  render(<VideoImpl allowPlay={true} message={message} openFullscreen={openFullscreen} />)
+const renderVideo = () => render(<VideoImpl allowPlay={true} message={message} />)
 
 const video = () => document.querySelector('video')
-const fullscreenButton = () => screen.queryByTestId('video-fullscreen')
 
 afterEach(cleanup)
 
 test('the poster plays the video inline, once', () => {
-  renderVideo(jest.fn())
+  renderVideo()
   expect(video()).toBeNull()
 
   fireEvent.click(screen.getByText('0:05'))
@@ -35,23 +33,12 @@ test('the poster plays the video inline, once', () => {
   expect(video()?.loop).toBe(false)
 })
 
-// Fullscreen is the player's own control: no corner button, and a double-click is left to Chromium.
+// Fullscreen is the player's own control, and a double-click is left to Chromium.
 test('the playing video offers its own fullscreen control', () => {
-  renderVideo(jest.fn())
-  expect(fullscreenButton()).toBeNull()
+  renderVideo()
   fireEvent.click(screen.getByText('0:05'))
 
-  expect(fullscreenButton()).toBeNull()
   expect(video()?.getAttribute('controlsList')).not.toMatch(/nofullscreen/)
-})
-
-test('a double-click on the playing video does not open the attachment view', () => {
-  const openFullscreen = jest.fn()
-  renderVideo(openFullscreen)
-  fireEvent.click(screen.getByText('0:05'))
-
   fireEvent.doubleClick(video()!)
-
-  expect(openFullscreen).not.toHaveBeenCalled()
   expect(video()).not.toBeNull()
 })

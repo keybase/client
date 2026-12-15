@@ -25,7 +25,7 @@ import {isAttemptOver} from '../gate/attempt-binding-lib'
 import {currentCallSeq, waitForUiCall} from '../gate/recorder'
 import {requireSecondNotBlocked} from '../gate/blocks'
 import {step} from '../gate/step'
-import {closeInfoPanel, closeMessageMenu, deletePhase, elementInRow, expectPersists, galleryListing, hideKeyboard, infoPanelShown, openConversation, openHeaderMenuItem, openMessageMenu, ordinalsWithText, scrollRowIntoView, storedAttachment, tapTextIn, type StoredAttachment, typeInComposer, videoFullscreenButton, waitForComposerText, waitForRow, waitForThreadStable} from '../helpers/chat'
+import {closeInfoPanel, closeMessageMenu, deletePhase, elementInRow, expectPersists, galleryListing, hideKeyboard, infoPanelShown, openConversation, openHeaderMenuItem, openMessageMenu, ordinalsWithText, scrollRowIntoView, storedAttachment, tapTextIn, type StoredAttachment, typeInComposer, waitForComposerText, waitForRow, waitForThreadStable} from '../helpers/chat'
 import {check, chooseMenuItem} from '../helpers/menus'
 import {expectCli, secondSender} from '../helpers/chat-host'
 import {el} from '../helpers/elements'
@@ -176,9 +176,10 @@ describe('chat attachments', function () {
     await step('Back in the thread from the image', {card: true})
   })
 
-  it('a video the second account attaches shows inline and its corner button opens it fullscreen', async function () {
-    // worst case (s): peer 70, attach 60, open 100, landed 120, the check 1, view 30, the button 15
-    // (videoFullscreenButton), step 2, full 26, step 2 = 426
+  // Fullscreen is the player's own control, which the screenshot shows over the playing video.
+  it('a video the second account attaches shows inline and plays inline from its row', async function () {
+    // worst case (s): peer 70, attach 60, open 100, landed 120, the check 1, view 30, the row 2, the
+    // tap 1, step 2 = 386
     this.timeout(440_000)
     const title = e2eMarker('attach-video')
     await attachIncoming('e2e-c.mp4', title)
@@ -186,10 +187,14 @@ describe('chat attachments', function () {
     const {a, ordinal} = await waitForAttachment(title, 'attachment:video')
     expectFromSecond(a)
     await scrollRowIntoView(ordinal)
-    const corner = await videoFullscreenButton(title, ordinal)
-    await step('The incoming video playing inline, with its corner button')
-    await openFullscreen(corner, a, 'video')
-    await step('Back in the thread from the video', {card: true})
+    // the poster is a Pressable, which iOS accessibility makes one element: the row's own label
+    const row = await elementInRow(
+      `-ios predicate string:type == "XCUIElementTypeOther" AND label CONTAINS ", ${title}, "`,
+      ordinal,
+      'the video row'
+    )
+    await row.click()
+    await step('The incoming video playing inline', {card: true})
   })
 
   // The phone has no collapse control on an attachment (desktop's caret is desktop-only); /collapse

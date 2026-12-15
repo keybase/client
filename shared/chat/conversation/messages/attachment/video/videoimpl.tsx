@@ -1,11 +1,9 @@
 import * as Kb from '@/common-adapters'
-import * as TestIDs from '@/tests/e2e/shared/test-ids'
 import * as React from 'react'
 import type * as T from '@/constants/types'
 import {getAttachmentPreviewSize, ShowToastAfterSaving, maxHeight, maxWidth} from '../shared'
 
 type Props = {
-  openFullscreen?: () => void
   showPopup?: () => void
   allowPlay: boolean
   message: T.Chat.MessageAttachment
@@ -19,25 +17,6 @@ const usePosterState = (url: string) => {
     setShowPoster(true)
   }
   return {reveal: () => setShowPoster(false), showPoster}
-}
-
-// The video's own surface belongs to its player controls (a tap shows the controls on iOS), so
-// fullscreen is this button in the corner the player leaves free. Desktop uses the player's own.
-const FullscreenButton = ({onClick}: {onClick: () => void}) => {
-  const sharedStyles = useSharedStyles()
-  const theme = Kb.Styles.useTheme()
-  return (
-    <Kb.Box2 direction="vertical" style={sharedStyles.fullscreenButton}>
-      <Kb.Icon
-        type="iconfont-app-maximize"
-        color={theme.white}
-        padding="xtiny"
-        hint="Open fullscreen"
-        onClick={onClick}
-        testID={TestIDs.CHAT_VIDEO_FULLSCREEN}
-      />
-    </Kb.Box2>
-  )
 }
 
 const useSharedStyles = Kb.Styles.createStyleHook(
@@ -56,13 +35,6 @@ const useSharedStyles = Kb.Styles.createStyleHook(
         color: theme.white,
         paddingLeft: 3,
         paddingRight: 3,
-      },
-      fullscreenButton: {
-        backgroundColor: theme.black_50,
-        borderRadius: 2,
-        left: Kb.Styles.globalMargins.tiny,
-        position: 'absolute',
-        top: Kb.Styles.globalMargins.tiny,
       },
       playButton: {
         left: '50%',
@@ -118,7 +90,6 @@ const DesktopVideoImpl = (p: Props) => {
 // video message in the list caused CoreMedia to initialize a player per
 // message, spawning dozens of network threads and exhausting VM memory.
 type NativeActiveVideoProps = {
-  fullscreenButton: React.ReactNode
   sourceUri: string
   height: number
   width: number
@@ -126,7 +97,7 @@ type NativeActiveVideoProps = {
 
 const NativeActiveVideo = (p: NativeActiveVideoProps) => {
   const nativeStyles = useNativeStyles()
-  const {fullscreenButton, sourceUri, height, width} = p
+  const {sourceUri, height, width} = p
   const player = useVideoPlayer(sourceUri, pl => {
     // a player released while its screen was frozen throws from every call
     try {
@@ -134,27 +105,17 @@ const NativeActiveVideo = (p: NativeActiveVideoProps) => {
       pl.play()
     } catch {}
   })
-  // the player's own fullscreen is off: fullscreen is the app's attachment view
   return (
-    <Kb.Box2 direction="vertical" relative={true} style={nativeStyles.video}>
-      <VideoView
-        player={player}
-        nativeControls={true}
-        fullscreenOptions={nativeFullscreenOptions}
-        contentFit="cover"
-        style={{height, width}}
-      />
-      {fullscreenButton}
+    <Kb.Box2 direction="vertical" style={nativeStyles.video}>
+      <VideoView player={player} nativeControls={true} contentFit="cover" style={{height, width}} />
     </Kb.Box2>
   )
 }
 
-const nativeFullscreenOptions = {enable: false}
-
 const NativeVideoImpl = (p: Props) => {
   const nativeStyles = useNativeStyles()
   const sharedStyles = useSharedStyles()
-  const {allowPlay, message, openFullscreen, showPopup} = p
+  const {allowPlay, message, showPopup} = p
   const {fileURL: url, transferState, videoDuration} = message
   const {previewURL, height, width} = getAttachmentPreviewSize(message)
   const [playerActive, setPlayerActive] = React.useState(false)
@@ -164,26 +125,12 @@ const NativeVideoImpl = (p: Props) => {
     setPlayerActive(false)
   }
   const sourceUri = `${url}&contentforce=true`
-  // the fullscreen view plays it, so the inline one goes back to its poster
-  const fullscreenButton = openFullscreen ? (
-    <FullscreenButton
-      onClick={() => {
-        setPlayerActive(false)
-        openFullscreen()
-      }}
-    />
-  ) : null
 
   return (
     <>
       <ShowToastAfterSaving transferState={transferState} />
       {playerActive && url ? (
-        <NativeActiveVideo
-          fullscreenButton={fullscreenButton}
-          sourceUri={sourceUri}
-          height={height}
-          width={width}
-        />
+        <NativeActiveVideo sourceUri={sourceUri} height={height} width={width} />
       ) : (
         <Pressable
           onPress={() => {
@@ -203,7 +150,6 @@ const NativeVideoImpl = (p: Props) => {
                 {videoDuration}
               </Kb.Text>
             </Kb.Box2>
-            {fullscreenButton}
           </Kb.Box2>
         </Pressable>
       )}

@@ -132,8 +132,6 @@ export const CHAT_MESSAGE_MENU_BUTTON  = 'chat-message-menu-button'
 // a suggestion row carries the _SELECTED id while it is the highlighted one
 export const CHAT_SUGGESTION_ROW          = 'chat-suggestion-row'
 export const CHAT_SUGGESTION_ROW_SELECTED = 'chat-suggestion-row-selected'
-// the video attachment's corner fullscreen button; its unit tests match the literal value
-export const CHAT_VIDEO_FULLSCREEN    = 'video-fullscreen'
 // a conversation result in the send-to-chat picker (Files > Share to Chat)
 export const CHAT_SEND_TO_CHAT_ROW    = 'chat-send-to-chat-row'
 // the phone composer's exploding timer, left of the input (it opens the explode-after sheet)
