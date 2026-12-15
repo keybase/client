@@ -97,7 +97,6 @@ type NativeActiveVideoProps = {
 }
 
 const NativeActiveVideo = (p: NativeActiveVideoProps) => {
-  const nativeStyles = useNativeStyles()
   const {sourceUri, boxHeight, height, width} = p
   const player = useVideoPlayer(sourceUri, pl => {
     // a player released while its screen was frozen throws from every call
@@ -107,19 +106,17 @@ const NativeActiveVideo = (p: NativeActiveVideoProps) => {
     } catch {}
   })
   return (
-    <Kb.Box2 direction="vertical" style={nativeStyles.video}>
-      <VideoView
-        player={player}
-        nativeControls={true}
-        contentFit={boxHeight > height ? 'contain' : 'cover'}
-        style={{height: boxHeight, width}}
-      />
-    </Kb.Box2>
+    <VideoView
+      player={player}
+      nativeControls={true}
+      contentFit={boxHeight > height ? 'contain' : 'cover'}
+      style={{alignSelf: 'center', height: boxHeight, width}}
+    />
   )
 }
 
-// The native player drops its fullscreen button below 178pt tall (measured on iOS 26), so a wide
-// video is letterboxed into a box at least this tall.
+// The iOS player drops its fullscreen button below 178pt tall (measured on iOS 26), so a wide video
+// is letterboxed into a box at least this tall. Android uses the same floor.
 const minPlayerHeight = 180
 
 const NativeVideoImpl = (p: Props) => {
@@ -206,9 +203,6 @@ const useNativeStyles = Kb.Styles.createStyleHook(
       pressable: {
         position: 'relative',
         width: '100%',
-      },
-      video: {
-        alignSelf: 'center',
       },
     }) as const
 )
