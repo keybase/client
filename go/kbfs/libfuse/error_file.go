@@ -7,7 +7,10 @@
 package libfuse
 
 import (
+	"context"
 	"time"
+
+	"bazil.org/fuse"
 
 	"github.com/keybase/client/go/kbfs/libfs"
 )
@@ -17,4 +20,40 @@ import (
 func NewErrorFile(fs *FS, entryValid *time.Duration) *SpecialReadFile {
 	*entryValid = 0
 	return &SpecialReadFile{read: libfs.GetEncodedErrors(fs.config)}
+}
+
+// FSKit caps reads at the size advertised by Attr. Keep the same JSON
+// through the last close, even if another lookup reports a new error.
+// The FSKit bridge serializes operations on this node.
+type errorSnapshot struct {
+	encode func(context.Context) ([]byte, time.Time, error)
+	data   []byte
+	mtime  time.Time
+}
+
+func (f *errorSnapshot) ReadAll(ctx context.Context) ([]byte, error) {
+	if f.data == nil {
+		data, mtime, err := f.encode(ctx)
+		if err != nil {
+			return nil, err
+		}
+		f.data, f.mtime = data, mtime
+	}
+	return f.data, nil
+}
+
+func (f *errorSnapshot) Attr(ctx context.Context, a *fuse.Attr) error {
+	data, err := f.ReadAll(ctx)
+	if err != nil {
+		return err
+	}
+	a.Mode = 0o444
+	a.Size = uint64(len(data))
+	a.Mtime, a.Ctime = f.mtime, f.mtime
+	return nil
+}
+
+func (f *errorSnapshot) Release(context.Context, *fuse.ReleaseRequest) error {
+	f.data = nil
+	return nil
 }

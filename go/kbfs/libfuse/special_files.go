@@ -18,6 +18,10 @@ import (
 func handleCommonSpecialFile(
 	name string, fs *FS, entryValid *time.Duration,
 ) fs.Node {
+	if name == libfs.ErrorFileName && fs.invalidateFSKit != nil {
+		*entryValid = 0
+		return &errorSnapshot{encode: libfs.GetEncodedErrors(fs.config)}
+	}
 	if name == libfs.ResetCachesFileName {
 		return &ResetCachesFile{fs}
 	}

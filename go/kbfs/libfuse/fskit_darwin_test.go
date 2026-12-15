@@ -7,6 +7,8 @@ package libfuse
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -18,6 +20,7 @@ import (
 	"github.com/keybase/client/go/kbfs/libcontext"
 	"github.com/keybase/client/go/kbfs/libfs"
 	"github.com/keybase/client/go/kbfs/libkbfs"
+	"github.com/keybase/client/go/kbfs/tlf"
 	"github.com/keybase/client/go/logger"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -139,6 +142,38 @@ func TestFSKitTailAcrossMounts(t *testing.T) {
 	extra, err := io.ReadAll(lines)
 	require.NoError(t, err)
 	require.Empty(t, extra, "tail printed duplicate data")
+}
+
+func TestFSKitErrorFileSnapshot(t *testing.T) {
+	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		t.Skip("requires a mounted FSKit volume")
+	}
+	ctx := libcontext.BackgroundContextWithCancellationDelayer()
+	defer testCleanupDelayer(ctx, t)
+	config := libkbfs.MakeTestConfigOrBust(t, "alice")
+	config.SetReporter(libkbfs.NewReporterSimple(config.Clock(), 0))
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
+	mnt, _, cancel := makeFS(ctx, t, config)
+	defer mnt.Close()
+	defer cancel()
+
+	name := filepath.Join(mnt.Dir, libfs.ErrorFileName)
+	later := errors.New("reported after stat")
+	func() {
+		f, err := os.Open(name)
+		require.NoError(t, err)
+		defer f.Close()
+		before, err := f.Stat()
+		require.NoError(t, err)
+		config.Reporter().ReportErr(ctx, "", tlf.Private, libkbfs.ReadMode, later)
+		data, err := io.ReadAll(f)
+		require.NoError(t, err)
+		require.Equal(t, before.Size(), int64(len(data)))
+		require.True(t, json.Valid(data))
+		require.NotContains(t, string(data), later.Error())
+	}()
+	// Reopening must refresh both the bytes and the kernel's file size.
+	testForErrorText(t, name, later, "root")
 }
 
 func TestFSKitFolderListPermissions(t *testing.T) {

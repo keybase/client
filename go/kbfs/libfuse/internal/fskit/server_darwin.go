@@ -287,6 +287,10 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if r.DeleteChild {
 			return s.checkDeleteChild(ctx, item)
 		}
+	case "release":
+		if h, ok := n.(fs.HandleReleaser); ok {
+			return h.Release(ctx, &fuse.ReleaseRequest{})
+		}
 	case "refresh":
 		names, err := s.pathComponents(r.ID)
 		if err != nil {

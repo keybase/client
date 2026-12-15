@@ -9,11 +9,13 @@ private final class Item: FSItem {
     let number: UInt64
     let type: ItemType
     private let isKBFSControlFile: Bool
+    let isErrorFile: Bool
     var isOpen = false // Protected by Volume.lock.
 
     init(_ entry: Entry) {
         number = entry.id
         type = entry.type
+        isErrorFile = entry.type == .file && entry.name == ".kbfs_error"
         isKBFSControlFile = entry.type == .file && entry.name.hasPrefix(".kbfs_")
         super.init()
     }
@@ -342,6 +344,10 @@ extension Volume: FSVolume.DataCacheHandler {
     func close(_ item: FSItem, context: FSContext) async {
         guard let file = item as? Item else { return }
         lock.withLock { file.isOpen = false }
+        if file.isErrorFile {
+            _ = try? bridge.call(Request(op: "release", id: file.number))
+            invalidate(file.number)
+        }
     }
 
     private func invalidate(_ id: UInt64) {
