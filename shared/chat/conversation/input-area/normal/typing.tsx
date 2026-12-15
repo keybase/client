@@ -1,7 +1,8 @@
 import * as C from '@/constants'
 import * as Kb from '@/common-adapters'
 import * as InputState from '../input-state'
-import {useConversationThreadSelector} from '@/chat/conversation/thread-context'
+import {useConversationThreadID} from '@/chat/conversation/thread-context'
+import {useInboxTypingState} from '@/chat/inbox/typing-state'
 import * as TestIDs from '@/tests/e2e/shared/test-ids'
 
 const Names = (props: {names?: ReadonlySet<string>}) => {
@@ -47,7 +48,8 @@ const emptySet = new Set<string>()
 
 const Typing = function Typing() {
   const styles = useStyles()
-  const threadTyping = useConversationThreadSelector(s => (s.typing.size === 0 ? emptySet : s.typing))
+  const conversationIDKey = useConversationThreadID()
+  const threadTyping = useInboxTypingState(s => s.typing.get(conversationIDKey)) ?? emptySet
   const {showCommandMarkdown, showGiphySearch} = InputState.useConversationInput(
     C.useShallow(s => ({
       showCommandMarkdown: !!s.commandMarkdown,

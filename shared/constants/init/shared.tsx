@@ -22,6 +22,7 @@ import { ignorePromise, timeoutPromise } from "../utils";
 import { isPhone, serverConfigFileName } from "../platform";
 import { useAvatarState } from "@/common-adapters/avatar/store";
 import { useInboxLayoutState } from "@/chat/inbox/layout-state";
+import { useInboxTypingState } from "@/chat/inbox/typing-state";
 import { getPinnedConvIDs } from "@/chat/inbox/pinned-convs";
 import { useConfigState } from "@/stores/config";
 import { useCurrentUserState } from "@/stores/current-user";
@@ -546,6 +547,8 @@ export const onEngineDisconnected = () => {
   };
   ignorePromise(f());
   useDaemonState.getState().dispatch.setError(new Error("Disconnected"));
+  // a "stopped typing" sent while we are disconnected never reaches us
+  useInboxTypingState.getState().dispatch.resetState();
 };
 
 export const initSharedSubscriptions = (

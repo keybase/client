@@ -82,7 +82,6 @@ export type ConversationThreadState = {
   // carry a queued delete, so they cannot tell a delete waiting to go out from one that failed.
   pendingDeleteMap: Map<T.Chat.OutboxID, T.Chat.Ordinal>
   pendingOutboxToOrdinal: Map<T.Chat.OutboxID, T.Chat.Ordinal>
-  typing: Set<string>
   unfurlPrompt: Map<T.Chat.MessageID, Set<string>>
 }
 
@@ -170,7 +169,6 @@ export type ConversationThreadActions = {
   setMessageErrored: (outboxID: T.Chat.OutboxID, reason: string, errorTyp?: number) => void
   setMessageSubmitState: (ordinal: T.Chat.Ordinal, submitState: T.Chat.Message['submitState']) => void
   setMarkAsUnread: (readMsgID?: T.Chat.MessageID) => void
-  setTyping: (typing: ReadonlySet<string>) => void
   showUnfurlPrompt: (messageID: T.Chat.MessageID, domain: string) => void
   addOptimisticReaction: (outboxID: T.Chat.OutboxID, reaction: OptimisticReaction) => void
   // outboxID: the delete's own
@@ -215,18 +213,6 @@ export type ThreadStore = {
   store: StoreApi<ConversationThreadState>
 }
 
-const sameStringSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => {
-  if (a.size !== b.size) {
-    return false
-  }
-  for (const value of a) {
-    if (!b.has(value)) {
-      return false
-    }
-  }
-  return true
-}
-
 const makeEmptyThreadState = (): ConversationThreadState =>
   produce(
     {
@@ -244,7 +230,6 @@ const makeEmptyThreadState = (): ConversationThreadState =>
       optimisticReactionMap: new Map<T.Chat.OutboxID, OptimisticReaction>(),
       pendingDeleteMap: new Map<T.Chat.OutboxID, T.Chat.Ordinal>(),
       pendingOutboxToOrdinal: new Map<T.Chat.OutboxID, T.Chat.Ordinal>(),
-      typing: new Set<string>(),
       unfurlPrompt: new Map<T.Chat.MessageID, Set<string>>(),
     },
     () => {}
@@ -759,14 +744,6 @@ export const makeThreadStore = (
     setMessageSubmitState: (ordinal, submitState) => {
       updateThreadState(s => {
         setMessageSubmitStateInThreadState(s, ordinal, submitState)
-      })
-    },
-    setTyping: typing => {
-      updateThreadState(s => {
-        if (sameStringSet(s.typing, typing)) {
-          return
-        }
-        s.typing = new Set(typing)
       })
     },
     showUnfurlPrompt: (messageID, domain) => {

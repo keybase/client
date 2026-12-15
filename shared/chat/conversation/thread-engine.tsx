@@ -260,9 +260,6 @@ export const applyThreadNotification = (
     case 'coinFlipStatuses':
       threadActions.updateCoinFlipStatuses(notification.statuses)
       return
-    case 'typing':
-      threadActions.setTyping(new Set(notification.typers?.map(typer => typer.username)))
-      return
     case 'attachmentDownloadProgress':
       threadActions.updateAttachmentDownloadProgress(
         notification.msgID,

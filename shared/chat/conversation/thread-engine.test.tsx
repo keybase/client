@@ -475,23 +475,11 @@ describe('applyThreadNotification', () => {
     ({
       ...makeActions(),
       completeAttachmentDownload: jest.fn(),
-      setTyping: jest.fn(),
       showUnfurlPrompt: jest.fn(),
       updateAttachmentDownloadProgress: jest.fn(),
       updateAttachmentUploadProgress: jest.fn(),
       updateCoinFlipStatuses: jest.fn(),
     }) as unknown as Actions
-
-  test('typing replaces the typers with the named usernames', () => {
-    const a = makeAllActions()
-    applyThreadNotification(
-      conversationIDKey,
-      {type: 'typing', typers: [{deviceID: 'd', uid: 'u', username: 'testuser-mac'}]},
-      asActions(a)
-    )
-    applyThreadNotification(conversationIDKey, {type: 'typing', typers: null}, asActions(a))
-    expect(a.setTyping.mock.calls).toEqual([[new Set(['testuser-mac'])], [new Set()]])
-  })
 
   test('an upload start reports progress with no bytes', () => {
     const a = makeAllActions()
