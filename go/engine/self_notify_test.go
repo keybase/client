@@ -4,11 +4,14 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
 
+	"github.com/keybase/client/go/gregor"
 	"github.com/keybase/client/go/libkb"
+	gregor1 "github.com/keybase/client/go/protocol/gregor1"
 	keybase1 "github.com/keybase/client/go/protocol/keybase1"
 	"github.com/stretchr/testify/require"
 )
@@ -84,15 +87,74 @@ func TestFollowSendsOneTrackingChangedForThem(t *testing.T) {
 	require.Equal(t, []keybase1.UID{alice.GetUID()}, listener.trackingChangedUIDs())
 }
 
-// An ignore is a local expiring track, not a follow.
-func TestIgnoreSendsNoTrackingChanged(t *testing.T) {
+// An ignore is announced so open views of the user reload.
+func TestIgnoreSendsTrackingChanged(t *testing.T) {
 	tc, fu, listener := setupSelfNotifyTest(t, "ignore_notify")
 	defer tc.Cleanup()
 
-	sv := keybase1.SigVersion(libkb.KeybaseSignatureV2)
-	_, _, err := runTrackWithOptions(tc, fu, "t_alice", keybase1.TrackOptions{BypassConfirm: true, ExpiringLocal: true, SigVersion: &sv}, fu.NewSecretUI(), false)
+	alice, err := libkb.LoadUser(libkb.NewLoadUserByNameArg(tc.G, "t_alice"))
 	require.NoError(t, err)
-	require.Empty(t, listener.trackingChangedUIDs())
+
+	sv := keybase1.SigVersion(libkb.KeybaseSignatureV2)
+	_, _, err = runTrackWithOptions(tc, fu, "t_alice", keybase1.TrackOptions{BypassConfirm: true, ExpiringLocal: true, SigVersion: &sv}, fu.NewSecretUI(), false)
+	require.NoError(t, err)
+	require.Equal(t, []keybase1.UID{alice.GetUID()}, listener.trackingChangedUIDs())
+}
+
+// The ignore notice carries the follow state the ignore left as it was.
+func TestTrackTokenFollowsThemRemotely(t *testing.T) {
+	tc, fu, _ := setupSelfNotifyTest(t, "follows_remotely")
+	defer tc.Cleanup()
+
+	alice, err := libkb.LoadUser(libkb.NewLoadUserByNameArg(tc.G, "t_alice"))
+	require.NoError(t, err)
+	follows := func() bool {
+		me, err := libkb.LoadMe(libkb.NewLoadUserArg(tc.G).WithForcePoll(true))
+		require.NoError(t, err)
+		e := &TrackToken{arg: &TrackTokenArg{Me: me}, them: alice}
+		return e.followsThemRemotely()
+	}
+
+	require.False(t, follows())
+	trackAlice(tc, fu, libkb.KeybaseSignatureV2)
+	require.True(t, follows())
+	untrackAlice(tc, fu, libkb.KeybaseSignatureV2)
+	require.False(t, follows())
+}
+
+type failingDismissGregorState struct {
+	libkb.FakeGregorState
+}
+
+func (f *failingDismissGregorState) DismissItem(context.Context, gregor1.IncomingInterface, gregor.MsgID) error {
+	return errors.New("gregor not connected")
+}
+
+// A follow the server took is announced even when a later step fails.
+func TestFollowAnnouncedWhenGregorDismissFails(t *testing.T) {
+	tc, fu, listener := setupSelfNotifyTest(t, "follow_dismiss_fails")
+	defer tc.Cleanup()
+	tc.G.GregorState = &failingDismissGregorState{}
+
+	alice, err := libkb.LoadUser(libkb.NewLoadUserByNameArg(tc.G, "t_alice"))
+	require.NoError(t, err)
+
+	idUI := &FakeIdentifyUI{}
+	uis := libkb.UIs{LogUI: tc.G.UI.GetLogUI(), IdentifyUI: idUI, SecretUI: fu.NewSecretUI()}
+	m := NewMetaContextForTest(tc).WithUIs(uis)
+	ieng := NewResolveThenIdentify2(tc.G, &keybase1.Identify2Arg{
+		UserAssertion:    "t_alice",
+		NeedProofSet:     true,
+		IdentifyBehavior: keybase1.TLFIdentifyBehavior_CLI,
+	})
+	ieng.SetResponsibleGregorItem(&gregor1.ItemAndMetadata{Md_: &gregor1.Metadata{MsgID_: gregor1.MsgID("follow_item")}})
+	require.NoError(t, RunEngine2(m, ieng))
+
+	sv := keybase1.SigVersion(libkb.KeybaseSignatureV2)
+	teng := NewTrackToken(tc.G, &TrackTokenArg{Token: idUI.Token, Options: keybase1.TrackOptions{BypassConfirm: true, SigVersion: &sv}})
+	require.Error(t, RunEngine2(m, teng))
+	assertTracking(tc, "t_alice")
+	require.Equal(t, []keybase1.UID{alice.GetUID()}, listener.trackingChangedUIDs())
 }
 
 // lostResponseAPI lets the server take a post to endpoint and then fails the
@@ -114,8 +176,9 @@ func loseResponsesFrom(tc libkb.TestContext, endpoint string) {
 	tc.G.API = &lostResponseAPI{API: tc.G.API, endpoint: endpoint}
 }
 
-// The server may hold the link, so both users' caches go, but the app is not
-// told a follow happened that it cannot know of.
+// The server may hold the link, so both users' caches go, but no follow is
+// announced: the engine does not know it happened, and the next self load
+// does not announce a link signed by this device.
 func TestFollowWithLostResponseBustsCachesWithoutTrackingChanged(t *testing.T) {
 	tc, fu, listener := setupSelfNotifyTest(t, "follow_lost_notify")
 	defer tc.Cleanup()

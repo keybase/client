@@ -100,20 +100,27 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 
 	// Once the link may be stored, both users' cached copies are stale on
 	// every exit: the server can accept it even when the post or a later step
-	// errors. The follow itself is announced only once it is known to have
-	// happened (the self load that finds a link signed by this device does not
-	// announce it); an ignore is not a follow.
-	// whether the link may be stored, locally or on the server
+	// errors. The track is announced once it is stored, even if a later step
+	// errors, since the self load that finds a link signed by this device does
+	// not announce it. A post whose outcome is unknown is not announced.
 	stored := false
+	announce := false
 	defer func() {
 		if !stored {
 			return
 		}
 		m.G().UserChanged(m.Ctx(), e.them.GetUID())
 		m.G().UserChanged(m.Ctx(), e.arg.Me.GetUID())
-		if err == nil && !e.arg.Options.ExpiringLocal {
-			m.G().NotifyRouter.HandleTrackingChanged(e.them.GetUID(), e.them.GetNormalizedName(), true)
+		if !announce {
+			return
 		}
+		following := true
+		if e.arg.Options.ExpiringLocal {
+			// An ignore leaves the follow as it was; the notice is still sent so
+			// open views of them reload.
+			following = e.followsThemRemotely()
+		}
+		m.G().NotifyRouter.HandleTrackingChanged(e.them.GetUID(), e.them.GetNormalizedName(), following)
 	}()
 
 	if err = e.isTrackTokenStale(m, outcome); err != nil {
@@ -142,9 +149,11 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 		m.Debug("| Local")
 		err = e.storeLocalTrack(m)
 		stored = err == nil
+		announce = stored
 	} else {
 		stored = true
 		err = e.storeRemoteTrack(m, signingKeyPub.GetKID())
+		announce = err == nil
 		if err == nil {
 			// if the remote track succeeded, remove local tracks
 			// (this also removes any snoozes)
@@ -173,6 +182,15 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 	}
 
 	return err
+}
+
+func (e *TrackToken) followsThemRemotely() bool {
+	idt := e.arg.Me.IDTable()
+	if idt == nil {
+		return false
+	}
+	link, err := idt.TrackChainLinkFor(e.them.GetNormalizedName(), e.them.GetUID())
+	return err == nil && link != nil
 }
 
 func (e *TrackToken) isTrackTokenStale(m libkb.MetaContext, o *libkb.IdentifyOutcome) (err error) {
