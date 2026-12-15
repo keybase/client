@@ -188,12 +188,12 @@ export const startRecoverPassword = ({
                     navigateUp()
                   })
                 )
+                // Only the screen leaving (use-cancel-on-leave) cancels, so it is already going.
                 setHandle(
                   slots.cancel,
                   wrapErrors(() => {
                     clear()
                     response.result(T.RPCGen.ResetPromptResponse.nothing)
-                    navigateUp()
                   })
                 )
               } else {

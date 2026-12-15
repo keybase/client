@@ -184,6 +184,7 @@ export const newRoutes = defineRouteMap({
   recoverPasswordPromptResetPassword: {
     getOptions: (p: {route: {params: {username: string}}}) => ({
       ...recoverPasswordGetOptions,
+      gestureEnabled: false,
       ...(isIOS
         ? recoverBackItems(() =>
             startRecoverPassword({replaceRoute: true, username: p.route.params.username})
