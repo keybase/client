@@ -1427,9 +1427,9 @@ func (idt *IdentityTable) populate(m MetaContext) (err error) {
 		tcl.insertIntoTable(idt)
 		if link.isOwnNewLinkFromServer {
 			link.isOwnNewLinkFromServer = false
-			// The engine announces a successful post from this device itself (a
-			// post whose outcome is unknown is not announced); this is for links
-			// posted from other devices.
+			// The engine that posted a link from this device announces it once
+			// the server accepts the post (a post whose outcome is unknown is not
+			// announced); this is for links posted from other devices.
 			if !idt.signedByActiveDevice(link) {
 				tcl.DoOwnNewLinkFromServerNotifications(idt.G())
 			}
