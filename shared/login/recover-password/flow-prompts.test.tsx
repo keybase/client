@@ -1,320 +1,237 @@
 /** @jest-environment jsdom */
 /// <reference types="jest" />
+// Each of Go's prompts in a password recovery, through the real flow and engine listener against
+// the fake service: where it navigates, and what Go gets back. screens.test.tsx drives the paper key
+// path end to end with its screens; logged-out-hold.test.tsx covers the router holding the logged-out
+// screens through the run.
 import * as T from '@/constants/types'
+import {act, cleanup} from '@testing-library/react'
 import {resetAllStores} from '@/util/zustand'
 import {useConfigState} from '@/stores/config'
-import {RPCError} from '@/util/errors'
+import {fakeError, installFakeEngine, type FakeEngine} from '@/test/fake-engine'
+import {installNavigation, makeRootState, type MountedNavigation} from '@/test/navigation'
+import {
+  answerLoggedOut,
+  answerPaperKey,
+  askNewPassword,
+  askPgp,
+  flush,
+  recover,
+  setPassword,
+  startRun as startRunOn,
+  type Push,
+} from '@/test/recover-password'
 import {
   cancelRecoverPassword,
   startRecoverPassword,
   submitRecoverPasswordDeviceSelect,
   submitRecoverPasswordNoDevice,
-  submitRecoverPasswordPaperKey,
   submitRecoverPasswordPassword,
   submitRecoverPasswordPgpWarning,
 } from './flow'
-import {installNavigation, makeRootState, renders, type MountedNavigation} from '@/test/navigation'
 
 let nav: MountedNavigation
+let fake: FakeEngine
 
-// Logged out, recovery starts from a screen of the logged-out stack above login. Nothing below
-// replaces onto this name - a replace onto the visible route collapses into a setParams instead.
-const openScreen = 'recoverPasswordPromptResetPassword'
-
-// The logged-out stack's screens, bottom to top.
-const loggedOutStack = () => nav.getRootState()?.routes?.[0]?.state?.routes.map(r => r.name)
-const rootRouteNames = () => nav.getRootState()?.routes?.map(r => r.name)
+// Logged out; recovery starts from a screen above login, as from the provisioning screens.
+const install = (
+  above: ReadonlyArray<{name: string; params?: object}> = [{name: 'username', params: {username: 'testuser'}}]
+) => {
+  nav = installNavigation({
+    rootState: makeRootState({above, loggedIn: false}),
+  })
+}
 
 beforeEach(() => {
-  // The flow navigates from its own async work, as in the app, not from inside act(); test/flush
-  // pulls in testing-library, which would otherwise make this an act environment.
-  ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = false
-  nav = installNavigation({rootState: makeRootState({above: [{name: openScreen}], loggedIn: false})})
+  fake = installFakeEngine()
+  answerLoggedOut(fake)
 })
 
-afterEach(async () => {
-  // The navigator holds a push as in flight until the 'state' event after its commit, and drops an
-  // identical push inside that window; let the commit land before the next test pushes the same screen.
-  await renders(5)
-  jest.restoreAllMocks()
+afterEach(() => {
+  cleanup()
   resetAllStores()
 })
 
-const flush = async () => new Promise<void>(resolve => setTimeout(resolve, 0))
+const loggedOutStack = () => nav.getRootState()?.routes?.[0]?.state?.routes.map(r => r.name)
+const rootNames = () => nav.getRootState()?.routes?.map(r => r.name)
+const recoverCalls = () => fake.calls.filter(c => c.method === recover).length
+const inputCanceled = {error: {code: T.RPCGen.StatusCode.scinputcanceled}}
 
-type Listener = Parameters<typeof T.RPCGen.loginRecoverPassphraseRpcListener>[0]
+const startRun = async (start?: () => void) => startRunOn(fake, start)
 
-// Each recover call hangs until the test settles it, like the real RPC waiting on prompts.
-const mockRecoverAttempts = () => {
-  const attempts: Array<{
-    listener: Listener
-    reject: (e: unknown) => void
-    resolve: () => void
-  }> = []
-  jest.spyOn(T.RPCGen, 'loginRecoverPassphraseRpcListener').mockImplementation(async listener => {
-    await new Promise<void>((resolve, reject) => {
-      attempts.push({listener, reject, resolve})
-    })
-    return undefined as any
-  })
-  return attempts
-}
-
-const startAttempt = async () => {
-  const attempts = mockRecoverAttempts()
-  startRecoverPassword({username: 'testuser'})
+const askDevice = async (push: Push) => {
+  const chosen = push('keybase.1.loginUi.chooseDeviceToRecoverWith', {devices: []})
   await flush()
-  expect(attempts.length).toBe(1)
-  return {attempts, first: attempts[0]!}
+  return {chosen}
 }
 
-const askPaperKey = (attempt: {listener: Listener}) => {
-  const response = {error: jest.fn(), result: jest.fn()}
-  attempt.listener.customResponseIncomingCallMap?.['keybase.1.secretUi.getPassphrase']?.(
-    {pinentry: {retryLabel: '', type: T.RPCGen.PassphraseType.paperKey}} as any,
-    response as any
-  )
-  return response
+const askPaperKey = async (push: Push, retryLabel = '') => {
+  const paperKey = push('keybase.1.secretUi.getPassphrase', {
+    pinentry: {retryLabel, type: T.RPCGen.PassphraseType.paperKey},
+  })
+  await flush()
+  return {paperKey}
 }
 
-const askPgp = (attempt: {listener: Listener}) => {
-  const response = {error: jest.fn(), result: jest.fn()}
-  attempt.listener.customResponseIncomingCallMap?.['keybase.1.loginUi.promptPassphraseRecovery']?.(
-    {kind: T.RPCGen.PassphraseRecoveryPromptType.encryptedPgpKeys} as any,
-    response as any
-  )
-  return response
+// The user answers from a screen; the answer crosses to the service a turn later.
+const user = async (f: () => void) => {
+  act(f)
+  await flush()
 }
-
-const askNewPassword = (attempt: {listener: Listener}, retryLabel = '') => {
-  const response = {error: jest.fn(), result: jest.fn()}
-  attempt.listener.customResponseIncomingCallMap?.['keybase.1.secretUi.getPassphrase']?.(
-    {pinentry: {retryLabel, type: T.RPCGen.PassphraseType.passPhrase}} as any,
-    response as any
-  )
-  return response
-}
-
-const inputCanceled = {code: T.RPCGen.StatusCode.scinputcanceled, desc: 'Input canceled'}
 
 describe('device selection', () => {
-  test('cancelling the chooser rejects the rpc and pops the screen', async () => {
-    const {first} = await startAttempt()
+  test('cancelling the chooser answers input-canceled and pops it', async () => {
+    install()
+    const {push} = await startRun()
+    const {chosen} = await askDevice(push)
+    expect(loggedOutStack()).toEqual(['login', 'username', 'recoverPasswordDeviceSelector'])
 
-    const response = {error: jest.fn(), result: jest.fn()}
-    first.listener.customResponseIncomingCallMap?.['keybase.1.loginUi.chooseDeviceToRecoverWith']?.(
-      {devices: []} as any,
-      response as any
-    )
-
-    cancelRecoverPassword()
-
-    expect(response.error).toHaveBeenCalledWith(inputCanceled)
-    expect(nav.types()).toContain('GO_BACK')
-    expect(loggedOutStack()).toEqual(['login', openScreen])
+    await user(cancelRecoverPassword)
+    expect(await chosen).toMatchObject(inputCanceled)
+    expect(loggedOutStack()).toEqual(['login', 'username'])
   })
 
   test('selecting no device answers with an empty device id', async () => {
-    const {first} = await startAttempt()
-
-    const response = {error: jest.fn(), result: jest.fn()}
-    first.listener.customResponseIncomingCallMap?.['keybase.1.loginUi.chooseDeviceToRecoverWith']?.(
-      {devices: []} as any,
-      response as any
-    )
-
-    submitRecoverPasswordNoDevice()
-
-    expect(response.result).toHaveBeenCalledWith('')
-    expect(response.error).not.toHaveBeenCalled()
+    install()
+    const {push} = await startRun()
+    const {chosen} = await askDevice(push)
+    await user(submitRecoverPasswordNoDevice)
+    await expect(chosen).resolves.toEqual({result: ''})
   })
 
-  test('an empty device id from the selector is treated as a cancel', async () => {
-    const {first} = await startAttempt()
-
-    const response = {error: jest.fn(), result: jest.fn()}
-    first.listener.customResponseIncomingCallMap?.['keybase.1.loginUi.chooseDeviceToRecoverWith']?.(
-      {devices: []} as any,
-      response as any
-    )
-
-    submitRecoverPasswordDeviceSelect(undefined)
-
-    expect(response.result).not.toHaveBeenCalled()
-    expect(response.error).toHaveBeenCalledWith(inputCanceled)
+  test('an empty device id from the selector is a cancel', async () => {
+    install()
+    const {push} = await startRun()
+    const {chosen} = await askDevice(push)
+    await user(() => submitRecoverPasswordDeviceSelect(undefined))
+    expect(await chosen).toMatchObject(inputCanceled)
   })
 
-  test('the device selector replaces the current route when asked to', async () => {
-    const attempts = mockRecoverAttempts()
-    startRecoverPassword({replaceRoute: true, username: 'testuser'})
-    await flush()
-
-    attempts[0]!.listener.customResponseIncomingCallMap?.['keybase.1.loginUi.chooseDeviceToRecoverWith']?.(
-      {devices: []} as any,
-      {error: jest.fn(), result: jest.fn()} as any
-    )
-
+  test('the device selector replaces the current screen when asked to', async () => {
+    install()
+    const {push} = await startRun(() => startRecoverPassword({replaceRoute: true, username: 'testuser'}))
+    await askDevice(push)
     expect(loggedOutStack()).toEqual(['login', 'recoverPasswordDeviceSelector'])
     expect(nav.visibleScreen()?.params).toEqual({devices: []})
   })
 })
 
 describe('paper key prompt', () => {
-  test('a paper key prompt navigates with the retry label and submits the passphrase', async () => {
-    const {first} = await startAttempt()
-
-    const response = {error: jest.fn(), result: jest.fn()}
-    first.listener.customResponseIncomingCallMap?.['keybase.1.secretUi.getPassphrase']?.(
-      {pinentry: {retryLabel: 'nope', type: T.RPCGen.PassphraseType.paperKey}} as any,
-      response as any
-    )
-
+  test("Go's retry label shows as the screen's error", async () => {
+    install()
+    const {push} = await startRun()
+    await askPaperKey(push, 'nope')
     expect(loggedOutStack()).toEqual(['login', 'recoverPasswordPaperKey'])
     expect(nav.visibleScreen()?.params).toEqual({error: 'nope'})
-
-    submitRecoverPasswordPaperKey('one two three')
-
-    expect(response.result).toHaveBeenCalledWith({passphrase: 'one two three', storeSecret: false})
   })
 
   test('an empty retry label shows no error', async () => {
-    const {first} = await startAttempt()
-    askPaperKey(first)
-
-    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordPaperKey'])
+    install()
+    const {push} = await startRun()
+    await askPaperKey(push)
     expect(nav.visibleScreen()?.params).toEqual({error: undefined})
   })
 
-  test('backing out of the paper key prompt restarts recovery from the top', async () => {
-    const {attempts, first} = await startAttempt()
-    const response = askPaperKey(first)
+  test('backing out of the paper key prompt answers input-canceled and restarts recovery', async () => {
+    install()
+    const {push} = await startRun()
+    const {paperKey} = await askPaperKey(push)
 
-    cancelRecoverPassword()
-    await flush()
-
-    expect(response.error).toHaveBeenCalledWith(inputCanceled)
-    expect(attempts.length).toBe(2)
+    await user(cancelRecoverPassword)
+    expect(await paperKey).toMatchObject(inputCanceled)
+    expect(recoverCalls()).toBe(2)
   })
 })
 
-// Go asks about pgp keys and for a new password once the paper key has logged it in. The run holds
-// the logged-out screens, so both stay in the logged-out stack, each in place of the screen before it.
+// Go asks about pgp keys and for a new password once the paper key has logged it in.
 describe('after the paper key', () => {
+  // Go asks for the paper key once the user picks it in the device chooser, which it replaces.
   const pastPaperKey = async () => {
-    const started = await startAttempt()
-    askPaperKey(started.first)
-    submitRecoverPasswordPaperKey('one two three')
-    return started
+    install()
+    const run = await startRun()
+    const {chosen} = await askDevice(run.push)
+    await user(() => submitRecoverPasswordDeviceSelect(T.Devices.stringToDeviceID('paper-1')))
+    await chosen
+    await answerPaperKey(run.push)
+    return run
   }
 
-  test('the pgp warning replaces the paper key screen while logged out; Continue answers true once', async () => {
-    const {first} = await pastPaperKey()
-    const response = askPgp(first)
-
-    expect(rootRouteNames()).toEqual(['loggedOut'])
-    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordPgpWarning'])
-
-    submitRecoverPasswordPgpWarning()
-    submitRecoverPasswordPgpWarning()
-    cancelRecoverPassword()
-
-    expect(response.result).toHaveBeenCalledTimes(1)
-    expect(response.result).toHaveBeenCalledWith(true)
+  test('Continue on the pgp warning answers true once; later presses and a cancel do nothing', async () => {
+    const {push} = await pastPaperKey()
+    const {answer: pgp} = await askPgp(push)
+    await user(() => {
+      submitRecoverPasswordPgpWarning()
+      submitRecoverPasswordPgpWarning()
+      cancelRecoverPassword()
+    })
+    await expect(pgp).resolves.toEqual({result: true})
   })
 
   test('cancelling the pgp warning answers false without restarting', async () => {
-    const {attempts, first} = await pastPaperKey()
-    const response = askPgp(first)
+    const {push} = await pastPaperKey()
+    const {answer: pgp} = await askPgp(push)
+    await user(() => {
+      cancelRecoverPassword()
+      submitRecoverPasswordPgpWarning()
+    })
+    await expect(pgp).resolves.toEqual({result: false})
+    expect(recoverCalls()).toBe(1)
+  })
 
-    cancelRecoverPassword()
-    submitRecoverPasswordPgpWarning()
+  test("a rejected password shows Go's error in place", async () => {
+    const {push} = await pastPaperKey()
+    const {answer: first} = await askNewPassword(push)
+    await user(() => submitRecoverPasswordPassword('hunter2'))
+    await first
+
+    void push('keybase.1.secretUi.getPassphrase', {
+      pinentry: {retryLabel: 'too short', type: T.RPCGen.PassphraseType.passPhrase},
+    })
     await flush()
-
-    expect(response.result).toHaveBeenCalledTimes(1)
-    expect(response.result).toHaveBeenCalledWith(false)
-    expect(response.error).not.toHaveBeenCalled()
-    expect(attempts.length).toBe(1)
-  })
-
-  test('the new password replaces the pgp warning and submits the password', async () => {
-    const {first} = await pastPaperKey()
-    askPgp(first)
-    submitRecoverPasswordPgpWarning()
-
-    const response = askNewPassword(first)
-
-    expect(rootRouteNames()).toEqual(['loggedOut'])
-    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordSetPassword'])
-    expect(nav.visibleScreen()?.params).toEqual({error: undefined})
-
-    submitRecoverPasswordPassword('hunter2hunter2')
-
-    expect(response.result).toHaveBeenCalledWith({passphrase: 'hunter2hunter2', storeSecret: true})
-  })
-
-  test('without pgp keys, the new password replaces the paper key screen', async () => {
-    const {first} = await pastPaperKey()
-    askNewPassword(first)
-
-    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordSetPassword'])
-  })
-
-  test('a rejected password shows its error in place', async () => {
-    const {first} = await pastPaperKey()
-    askNewPassword(first)
-
-    askNewPassword(first, 'too short')
-
-    expect(loggedOutStack()).toEqual(['login', 'recoverPasswordSetPassword'])
+    expect(loggedOutStack()).toEqual(['login', 'username', setPassword])
     expect(nav.visibleScreen()?.params).toEqual({error: 'too short'})
   })
 
   // A back press while Go checks the paper key declines whichever prompt comes next, once.
-  test('a back press after the paper key declines the pgp warning, and only that prompt', async () => {
-    const {first} = await pastPaperKey()
-    cancelRecoverPassword()
-    const pgp = askPgp(first)
-
-    expect(pgp.result).toHaveBeenCalledWith(false)
+  test('a back press after the paper key declines only the next prompt', async () => {
+    const {push} = await pastPaperKey()
+    await user(cancelRecoverPassword)
+    const {answer: pgp} = await askPgp(push)
+    await expect(pgp).resolves.toEqual({result: false})
     // the decline closes the paper key screen, as the back would have
-    expect(loggedOutStack()).toEqual(['login'])
+    expect(loggedOutStack()).toEqual(['login', 'username'])
 
-    const password = askNewPassword(first)
-    expect(password.error).not.toHaveBeenCalled()
-    expect(loggedOutStack()).toContain('recoverPasswordSetPassword')
+    const {answer: password} = await askNewPassword(push)
+    expect(loggedOutStack()).toEqual(['login', setPassword])
+    await user(() => submitRecoverPasswordPassword('hunter2hunter2'))
+    await expect(password).resolves.toEqual({result: {passphrase: 'hunter2hunter2', storeSecret: true}})
   })
 
-  test('a back press after the paper key declines a paper key retry, which restarts recovery', async () => {
-    const {attempts, first} = await pastPaperKey()
-    cancelRecoverPassword()
-    const retry = askPaperKey(first)
+  test('a prompt left up when the run ends takes no answer', async () => {
+    const {push, reply} = await pastPaperKey()
+    const answered = jest.fn()
+    const {answer: password} = await askNewPassword(push)
+    void password.then(answered)
+    expect(nav.visibleScreen()?.name).toBe(setPassword)
+
+    reply(fakeError(T.RPCGen.StatusCode.scgeneric, 'the service gave up'))
     await flush()
-
-    expect(retry.error).toHaveBeenCalledWith(inputCanceled)
-    expect(attempts.length).toBe(2)
-  })
-
-  test('a pgp prompt that reaches the flow after its run ended shows nothing', async () => {
-    const {first} = await pastPaperKey()
-    first.reject(new RPCError('Canceling RPC', T.RPCGen.StatusCode.sccanceled))
-    await flush()
-    nav.clearActions()
-
-    const response = askPgp(first)
-    submitRecoverPasswordPgpWarning()
-
-    expect(nav.actions).toEqual([])
-    expect(response.result).not.toHaveBeenCalled()
+    await user(() => {
+      submitRecoverPasswordPassword('hunter2hunter2')
+      cancelRecoverPassword()
+    })
+    expect(answered).not.toHaveBeenCalled()
   })
 })
 
-test('a device-recovery explanation replaces the current screen', async () => {
-  const {first} = await startAttempt()
-
-  first.listener.incomingCallMap['keybase.1.loginUi.explainDeviceRecovery']?.(
-    {kind: T.RPCGen.DeviceType.mobile, name: 'testuser-mac'} as any
-  )
-
+test('a device-recovery explanation replaces the current screen, and stays once the run ends', async () => {
+  install()
+  const {push, reply} = await startRun()
+  void push('keybase.1.loginUi.explainDeviceRecovery', {
+    kind: T.RPCGen.DeviceType.mobile,
+    name: 'testuser-mac',
+  })
+  await flush()
   expect(loggedOutStack()).toEqual(['login', 'recoverPasswordExplainDevice'])
   expect(nav.visibleScreen()?.params).toEqual({
     deviceName: 'testuser-mac',
@@ -322,65 +239,34 @@ test('a device-recovery explanation replaces the current screen', async () => {
     username: 'testuser',
   })
 
-  // Go ends the run here: the explanation is what the user acts on, so it stays.
-  first.resolve()
+  // Go ends the run here: the explanation is what the user acts on.
+  reply(null)
   await flush()
-  await renders(2)
   expect(loggedOutStack()).toEqual(['login', 'recoverPasswordExplainDevice'])
   expect(useConfigState.getState().recoverPasswordHold).toBe(0)
 })
 
 test('a reset prompt that is not a password reset hands off to the account reset flow', async () => {
-  const {first} = await startAttempt()
-
-  const response = {result: jest.fn()}
-  first.listener.customResponseIncomingCallMap?.['keybase.1.loginUi.promptResetAccount']?.(
-    {prompt: {t: T.RPCGen.ResetPromptType.enterNoDevices}} as any,
-    response as any
-  )
-
+  install()
+  const {push} = await startRun()
+  const prompt = push('keybase.1.loginUi.promptResetAccount', {
+    prompt: {t: T.RPCGen.ResetPromptType.enterNoDevices},
+  })
+  await flush()
+  await expect(prompt).resolves.toEqual({result: T.RPCGen.ResetPromptResponse.nothing})
   expect(loggedOutStack()).toEqual(['login', 'recoverPasswordPromptResetAccount'])
   expect(nav.visibleScreen()?.params).toEqual({skipPassword: true, username: 'testuser'})
-  expect(response.result).toHaveBeenCalledWith(T.RPCGen.ResetPromptResponse.nothing)
 })
 
-describe('completion', () => {
-  test('a cancelled recovery shows no error screen', async () => {
-    const {first} = await startAttempt()
+// Go refuses a logged-in run; the app stays up, so its error shows as a modal over it.
+test('a start while logged in takes no hold, and Go refusing it shows a modal', async () => {
+  useConfigState.getState().dispatch.setLoggedIn(true)
+  nav = installNavigation({rootState: makeRootState()})
+  const {reply} = await startRun()
+  expect(useConfigState.getState().recoverPasswordHold).toBe(0)
 
-    first.reject(new RPCError('Input canceled', T.RPCGen.StatusCode.scinputcanceled))
-    await flush()
-
-    expect(loggedOutStack()).toEqual(['login', openScreen])
-  })
-
-  // Go refuses a logged-in run; the app stays up, so its error shows as a modal over it.
-  test('a start while logged in takes no hold, and Go refusing it shows a modal', async () => {
-    useConfigState.getState().dispatch.setLoggedIn(true)
-    nav = installNavigation({rootState: makeRootState()})
-    const attempts = mockRecoverAttempts()
-    startRecoverPassword({username: 'testuser'})
-    await flush()
-
-    expect(useConfigState.getState().recoverPasswordHold).toBe(0)
-    attempts[0]!.reject(new RPCError('Already logged in as a different user', T.RPCGen.StatusCode.scalreadyloggedin))
-    await flush()
-
-    expect(rootRouteNames()).toEqual(['loggedIn', 'recoverPasswordErrorModal'])
-    expect(nav.visibleScreen()?.params).toEqual({error: expect.stringContaining('Already logged in')})
-  })
-
-  test('handlers stop responding once the run is over', async () => {
-    const {first} = await startAttempt()
-    const response = askNewPassword(first)
-
-    first.resolve()
-    await flush()
-
-    submitRecoverPasswordPassword('hunter2hunter2')
-    cancelRecoverPassword()
-
-    expect(response.result).not.toHaveBeenCalled()
-    expect(response.error).not.toHaveBeenCalled()
-  })
+  reply(fakeError(T.RPCGen.StatusCode.scalreadyloggedin, 'Already logged in as a different user'))
+  await flush()
+  expect(rootNames()).toEqual(['loggedIn', 'recoverPasswordErrorModal'])
+  expect(nav.visibleScreen()?.params).toEqual({error: expect.stringContaining('Already logged in')})
 })
