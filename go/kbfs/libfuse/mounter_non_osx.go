@@ -13,6 +13,8 @@ import (
 	"github.com/keybase/client/go/logger"
 )
 
+var startMounting = startFuseMounting
+
 func getPlatformSpecificMountOptions(dir string, platformParams PlatformParams) ([]fuse.MountOption, error) {
 	options := []fuse.MountOption{}
 	options = append(options, fuse.MaxReadahead(500*1024))

@@ -129,6 +129,9 @@ func (fl *FolderList) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (_ fs.N
 func (fl *FolderList) Lookup(ctx context.Context, req *fuse.LookupRequest, resp *fuse.LookupResponse) (node fs.Node, err error) {
 	fl.fs.vlog.CLogf(ctx, libkb.VLog1, "FL Lookup %s", req.Name)
 	defer func() {
+		if fl.fs.isSidecarMiss(req.Name, err) {
+			return
+		}
 		err = fl.processError(ctx, libkbfs.ReadMode,
 			tlf.CanonicalName(req.Name), err)
 	}()
@@ -318,6 +321,11 @@ func (fl *FolderList) updateTlfName(ctx context.Context, oldName string,
 		return true
 	}()
 	if !ok {
+		return
+	}
+
+	if fl.fs.invalidateFSKit != nil {
+		fl.fs.invalidateFSKit(fl)
 		return
 	}
 

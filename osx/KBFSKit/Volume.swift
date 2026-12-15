@@ -1,0 +1,360 @@
+// Copyright 2026 Keybase Inc. All rights reserved.
+// Use of this source code is governed by a BSD
+// license that can be found in the LICENSE file.
+
+import Foundation
+import FSKit
+
+private final class Item: FSItem {
+    let number: UInt64
+    let type: ItemType
+    private let isKBFSControlFile: Bool
+    var isOpen = false // Protected by Volume.lock.
+
+    init(_ entry: Entry) {
+        number = entry.id
+        type = entry.type
+        isKBFSControlFile = entry.type == .file && entry.name.hasPrefix(".kbfs_")
+        super.init()
+    }
+
+    // Virtual KBFS files can change between opens without an inode notification.
+    func coherency(for mode: FSVolume.DataCacheMode) -> FSVolume.KernelCacheCoherencyType {
+        isKBFSControlFile || mode == .none ? .noCache : .readCache
+    }
+}
+
+private extension FSItem {
+    func item() throws -> Item {
+        guard let item = self as? Item else { throw POSIXError(.ESTALE) }
+        return item
+    }
+}
+
+private extension FSFileName {
+    func text() throws -> String {
+        guard let string else { throw POSIXError(.EILSEQ) }
+        return string
+    }
+}
+
+private extension Entry {
+    var type: FSItem.ItemType {
+        switch kind {
+        case "directory": return .directory
+        case "symlink": return .symlink
+        default: return .file
+        }
+    }
+
+    var attributes: FSItem.Attributes {
+        func timestamp(_ ns: Int64) -> timespec {
+            let (seconds, nanos) = Int(ns).quotientAndRemainder(dividingBy: 1_000_000_000)
+            if nanos < 0 { return timespec(tv_sec: seconds - 1, tv_nsec: nanos + 1_000_000_000) }
+            return timespec(tv_sec: seconds, tv_nsec: nanos)
+        }
+        let a = FSItem.Attributes()
+        a.fileID = FSItem.Identifier(id)
+        a.parentID = FSItem.Identifier(parent)
+        a.type = type
+        a.mode = mode
+        a.uid = getuid()
+        a.gid = getgid()
+        a.linkCount = type == .directory ? 2 : 1
+        a.size = size
+        a.allocSize = size
+        a.flags = 0
+        a.modifyTime = timestamp(mtime)
+        a.changeTime = timestamp(ctime)
+        a.accessTime = a.modifyTime
+        a.birthTime = a.changeTime
+        return a
+    }
+}
+
+final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations {
+    private let bridge: Bridge
+    private let lock = NSLock()
+    private var items = [UInt64: Item]()
+    private let root = FSItem.Identifier.rootDirectory.rawValue
+
+    init(id: FSVolume.Identifier, bridge: Bridge) {
+        self.bridge = bridge
+        super.init(volumeID: id, volumeName: FSFileName(string: "Keybase"))
+        bridge.observeChanges { [weak self] id in self?.invalidate(id) }
+    }
+
+    // Lookups of a live inode must return the same FSItem.
+    private func resolve(_ request: Request) throws -> Item {
+        try lock.withLock {
+            let entry = try bridge.call(request).entry()
+            if let item = items[entry.id] { return item }
+            let item = Item(entry)
+            items[entry.id] = item
+            return item
+        }
+    }
+
+    func activate(options: FSTaskOptions) async throws -> FSItem {
+        try resolve(Request(op: "getattr", id: root))
+    }
+
+    func mount(options: FSTaskOptions) async throws {}
+    func unmount() async { bridge.close() }
+    func deactivate(options: FSDeactivateOptions) async throws { bridge.close() }
+
+    // Every successful mutation is already synced by the Go side.
+    func synchronize(flags: FSSyncFlags) async throws {}
+
+    func reclaimItem(_ item: FSItem) async throws {
+        let number = try item.item().number
+        lock.withLock {
+            _ = item.tryReclaim { self.items[number] = nil }
+        }
+    }
+
+    var volumeStatistics: FSStatFSResult {
+        let result = FSStatFSResult(fileSystemTypeName: "kbfs")
+        let stats = try? bridge.call(Request(op: "statfs", id: root)).stats
+        result.blockSize = stats?.Bsize ?? 4096
+        result.ioSize = 128 * 1024
+        result.totalBlocks = stats?.Blocks ?? 0
+        result.freeBlocks = stats?.Bfree ?? 0
+        result.availableBlocks = stats?.Bavail ?? 0
+        return result
+    }
+
+    var supportedVolumeCapabilities: FSVolume.SupportedCapabilities {
+        let capabilities = FSVolume.SupportedCapabilities()
+        capabilities.caseFormat = .sensitive
+        capabilities.supports64BitObjectIDs = true
+        capabilities.supportsSymbolicLinks = true
+        capabilities.doesNotSupportImmutableFiles = true
+        return capabilities
+    }
+
+    var maximumFileSizeInBits: Int { Int64.bitWidth }
+    var maximumXattrSize: Int { 8 << 20 }
+    var maximumLinkCount: Int { 1 }
+    var maximumNameLength: Int { 255 }
+    var restrictsOwnershipChanges: Bool { true }
+    var truncatesLongNames: Bool { false }
+
+    func lookupItem(named name: FSFileName, inDirectory directory: FSItem) async throws -> (FSItem, FSFileName) {
+        let request = try Request(op: "lookup", id: directory.item().number, name: name.text())
+        return (try resolve(request), name)
+    }
+
+    func attributes(_ desired: FSItem.GetAttributesRequest, of item: FSItem) async throws -> FSItem.Attributes {
+        try bridge.call(Request(op: "getattr", id: item.item().number)).entry().attributes
+    }
+
+    func setAttributes(_ attrs: FSItem.SetAttributesRequest, on item: FSItem) async throws -> FSItem.Attributes {
+        var request = try Request(op: "setattr", id: item.item().number)
+        var consumed: FSItem.Attribute = []
+        if attrs.isValid(.mode) {
+            request.mode = attrs.mode
+            consumed.insert(.mode)
+        }
+        if attrs.isValid(.size) {
+            request.size = attrs.size
+            consumed.insert(.size)
+        }
+        if attrs.isValid(.modifyTime) {
+            let t = attrs.modifyTime
+            let ns = Int128(t.tv_sec) * 1_000_000_000 + Int128(t.tv_nsec)
+            guard let mtime = Int64(exactly: ns) else { throw POSIXError(.EOVERFLOW) }
+            request.mtime = mtime
+            consumed.insert(.modifyTime)
+        }
+        let result = try bridge.call(request).entry()
+        attrs.consumedAttributes = consumed
+        return result.attributes
+    }
+
+    func enumerateDirectory(_ directory: FSItem, startingAt cookie: FSDirectoryCookie,
+                            verifier: FSDirectoryVerifier, attributes: FSItem.GetAttributesRequest?,
+                            packer: FSDirectoryEntryPacker) async throws -> FSDirectoryVerifier {
+        let id = try directory.item().number
+        let reply = try bridge.call(Request(op: "readdir", id: id))
+        let entries = reply.entries ?? []
+        let dots = attributes == nil ? 2 : 0
+        let end = entries.count + dots
+        guard cookie.rawValue <= end else { throw FSError(.invalidDirectoryCookie) }
+        var hash = Hasher()
+        for entry in entries {
+            hash.combine(entry.id)
+            hash.combine(entry.name)
+        }
+        let version = FSDirectoryVerifier(UInt64(truncatingIfNeeded: hash.finalize()) | 1)
+        if cookie != .initial && verifier != .initial && verifier != version {
+            throw FSError(.invalidDirectoryCookie)
+        }
+        for index in Int(cookie.rawValue)..<end {
+            let next = FSDirectoryCookie(UInt64(index + 1))
+            if index < dots {
+                let parent = id == root ? root : reply.parent ?? root
+                guard packer.packEntry(name: FSFileName(string: index == 0 ? "." : ".."),
+                                       itemType: .directory, itemID: FSItem.Identifier(index == 0 ? id : parent),
+                                       nextCookie: next, attributes: nil) else { break }
+            } else {
+                let e = entries[index - dots]
+                guard packer.packEntry(name: FSFileName(string: e.name), itemType: e.type,
+                                       itemID: FSItem.Identifier(e.id), nextCookie: next,
+                                       attributes: attributes == nil ? nil : e.attributes) else { break }
+            }
+        }
+        return version
+    }
+
+    func createItem(named name: FSFileName, type: FSItem.ItemType, inDirectory directory: FSItem,
+                    attributes attrs: FSItem.SetAttributesRequest) async throws -> (FSItem, FSFileName) {
+        guard type == .file || type == .directory else { throw POSIXError(.ENOTSUP) }
+        let mode = attrs.isValid(.mode) ? attrs.mode : (type == .directory ? 0o700 : 0o600)
+        let request = try Request(op: type == .directory ? "mkdir" : "create",
+                                  id: directory.item().number, name: name.text(), mode: mode)
+        let item = try resolve(request)
+        if attrs.isValid(.mode) { attrs.consumedAttributes = .mode }
+        return (item, name)
+    }
+
+    func removeItem(_ item: FSItem, named name: FSFileName, fromDirectory directory: FSItem) async throws {
+        let op = try item.item().type == .directory ? "rmdir" : "remove"
+        _ = try bridge.call(Request(op: op, id: directory.item().number, name: name.text()))
+    }
+
+    func renameItem(_ item: FSItem, inDirectory source: FSItem, named name: FSFileName,
+                    to newName: FSFileName, inDirectory destination: FSItem, overItem: FSItem?) async throws -> FSFileName {
+        _ = try bridge.call(Request(op: "rename", id: source.item().number, name: name.text(),
+                                    newName: newName.text(), newParent: destination.item().number))
+        return newName
+    }
+
+    func createLink(to item: FSItem, named name: FSFileName, inDirectory directory: FSItem) async throws -> FSFileName {
+        throw POSIXError(.ENOTSUP)
+    }
+
+    func createSymbolicLink(named name: FSFileName, inDirectory directory: FSItem,
+                            attributes: FSItem.SetAttributesRequest, linkContents contents: FSFileName)
+        async throws -> (FSItem, FSFileName) {
+        let request = try Request(op: "symlink", id: directory.item().number, name: name.text(),
+                                  target: contents.text(), mode: 0o700)
+        return (try resolve(request), name)
+    }
+
+    func readSymbolicLink(_ item: FSItem) async throws -> FSFileName {
+        guard let target = try bridge.call(Request(op: "readlink", id: item.item().number)).target else {
+            throw POSIXError(.EIO)
+        }
+        return FSFileName(string: target)
+    }
+
+    func read(from item: FSItem, at offset: off_t, length: Int, into buffer: FSMutableFileDataBuffer) async throws -> Int {
+        let reply = try bridge.call(Request(op: "read", id: item.item().number, offset: offset, length: length))
+        let data = reply.data ?? Data()
+        guard data.count <= length, data.count <= buffer.length else { throw POSIXError(.EIO) }
+        return buffer.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+    }
+
+    func write(contents: Data, to item: FSItem, at offset: off_t) async throws -> Int {
+        let reply = try bridge.call(Request(op: "write", id: item.item().number, offset: offset, data: contents))
+        return reply.count ?? 0
+    }
+}
+
+extension Volume: FSVolume.XattrHandler {
+    func xattr(named name: FSFileName, of item: FSItem, context: FSContext) async throws -> FSGetXattrResult {
+        let request = try Request(op: "getxattr", id: item.item().number, xattr: name.text())
+        // The Go encoder omits an empty byte string. Absent attributes return ENOATTR.
+        let value = try bridge.call(request).data ?? Data()
+        guard let result = FSGetXattrResult(xattrValue: value) else { throw POSIXError(.EIO) }
+        return result
+    }
+
+    func setXattr(named name: FSFileName, to value: Data?, on item: FSItem,
+                  policy: FSVolume.SetXattrPolicy, context: FSContext) async throws -> FSSetXattrResult {
+        let operation: String
+        switch policy {
+        case .alwaysSet: operation = "set"
+        case .mustCreate: operation = "create"
+        case .mustReplace: operation = "replace"
+        case .delete: operation = "delete"
+        @unknown default: throw POSIXError(.EINVAL)
+        }
+        guard (value?.count ?? 0) <= maximumXattrSize else { throw POSIXError(.E2BIG) }
+        _ = try bridge.call(Request(op: "setxattr", id: item.item().number, data: value,
+                                    xattr: name.text(), policy: operation))
+        guard let result = FSSetXattrResult(freeSpace: nil) else { throw POSIXError(.EIO) }
+        return result
+    }
+
+    func xattrs(of item: FSItem, context: FSContext) async throws -> FSListXattrsResult {
+        let names = try bridge.call(Request(op: "listxattr", id: item.item().number)).xattrs ?? []
+        guard let result = FSListXattrsResult(xattrNames: names.map({ FSFileName(string: $0) })) else {
+            throw POSIXError(.EIO)
+        }
+        return result
+    }
+}
+
+extension Volume: FSVolume.AccessCheckHandler {
+    func checkAccess(to item: FSItem, requestedAccess access: FSVolume.AccessMask,
+                     context: FSContext) async throws -> FSCheckAccessResult {
+        // KBFS serves a single local user. Finder can also issue requests as root.
+        guard context.effectiveUserID == getuid() || context.effectiveUserID == 0 else {
+            throw POSIXError(.EACCES)
+        }
+        guard !access.contains(.takeOwnership) else { throw POSIXError(.EPERM) }
+
+        // Keep deletion separate from writing. A favorite can be removed from
+        // a read-only folder list without granting permission to create files.
+        var mask: UInt32 = 0
+        if access.contains(.readData) { mask |= UInt32(R_OK) }
+        if !access.isDisjoint(with: [.writeData, .appendData]) { mask |= UInt32(W_OK) }
+        if access.contains(.execute) { mask |= UInt32(X_OK) }
+        let deleteItem = access.contains(.delete)
+        let deleteChild = access.contains(.deleteChild)
+        if mask != 0 || deleteItem || deleteChild {
+            _ = try bridge.call(Request(op: "access", id: item.item().number, mode: mask,
+                                        deleteItem: deleteItem, deleteChild: deleteChild))
+        }
+        guard let result = FSCheckAccessResult(accessAllowed: true) else { throw POSIXError(.EIO) }
+        return result
+    }
+}
+
+extension Volume: FSVolume.DataCacheHandler {
+    // KBFS synchronizes every write. Allow cached reads until KBFS
+    // reports an external change to this file or directory.
+    func open(_ item: FSItem, modes: FSVolume.OpenModes, cacheMode: FSVolume.DataCacheMode,
+              context: FSContext) async throws -> FSOpenItemResult {
+        let file = try item.item()
+        lock.withLock { file.isOpen = true }
+        return FSOpenItemResult(grantedCoherency: file.coherency(for: cacheMode))
+    }
+
+    func upgrade(_ item: FSItem, cacheMode: FSVolume.DataCacheMode,
+                 context: FSContext) async throws -> FSUpgradeItemResult {
+        try FSUpgradeItemResult(grantedCoherency: item.item().coherency(for: cacheMode))
+    }
+
+    // DataCacheHandler gets one close when the last reference is released.
+    func close(_ item: FSItem, context: FSContext) async {
+        guard let file = item as? Item else { return }
+        lock.withLock { file.isOpen = false }
+    }
+
+    private func invalidate(_ id: UInt64) {
+        // The kernel can call back into the volume during setCacheState.
+        // Never hold the item lock or the request pipe lock across it.
+        guard let item = lock.withLock({ items[id] }) else { return }
+        if let error = setCacheState(for: item, cacheMode: .none, coherencyType: .noCache,
+                                     action: .pushInvalidate) {
+            NSLog("KBFS invalidation failed for %llu: %@", id, error.localizedDescription)
+        } else if item.type == .file && lock.withLock({ item.isOpen }) {
+            // Invalidation alone leaves the vnode's size unchanged until the
+            // next stat. Wake readers waiting for growth, including tail -f.
+            _ = try? bridge.call(Request(op: "refresh", id: id))
+        }
+    }
+}

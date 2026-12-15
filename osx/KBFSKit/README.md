@@ -1,0 +1,77 @@
+# KeybaseFS on macOS
+
+KeybaseFS is an FSKit extension inside `Keybase.app`. It forwards file operations over two private named pipes to the existing KBFS Go callbacks. The FSKit mount uses Apple's `/sbin/mount -F -t kbfs`. It needs macOS 27 or later and uses no macFUSE library, mount helper, or kernel extension.
+
+KBFS sends changes from other clients and the local Keybase service over a third pipe. The extension uses `FSVolume.DataCacheHandler` and `setCacheState` with `.pushInvalidate` to clear cached data, attributes, and directory names for each affected item. Keeping notifications separate lets the kernel issue requests while a flush is in progress.
+
+For an open file, the extension then asks KBFS to queue a single `stat` through the mount. This updates the kernel's file size and wakes readers waiting in `kqueue` when the file grows. The lookup runs on the notification queue because it can call back into the extension.
+
+## Local extended attributes
+
+FSKit stores extended attributes on this Mac in `kbfs_fskit_xattrs` under the KBFS storage root. Reuse the same storage root across launches to preserve Finder tags and other metadata. KBFS's existing quarantine handler takes precedence on shared items. No extended attributes are added to the shared KBFS format, and existing `._` files are left untouched.
+
+The database uses the signed-in account and hashed path components as keys. Renames and removals through this mount move or remove the corresponding metadata. Changes made elsewhere can leave metadata at the old path, including when a different file replaces it. Attribute values are stored locally in the database in plaintext.
+
+## Building
+
+Build the `KeybaseFS` scheme in `KBFSKit.xcodeproj` with Xcode 27. The extension ID is `keybase.Electron.KeybaseFS`. The signing profile for that ID must authorize the FSKit Module capability. Use Apple Development for local testing and a Developer ID profile for direct distribution. See [Apple's provisioning guide](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles#Entitlements-on-macOS).
+
+From the repository root, build with an existing development profile. Add `-allowProvisioningUpdates` if Xcode needs to create one on the Keybase team.
+
+```sh
+build=$(mktemp -d /tmp/keybase-fskit-build.XXXXXXXX)
+xcodebuild -project osx/KBFSKit/KBFSKit.xcodeproj -scheme KeybaseFS \
+  -configuration Debug -destination 'platform=macOS' -derivedDataPath "$build" \
+  CODE_SIGN_IDENTITY='Apple Development' ENABLE_DEBUG_DYLIB=NO build
+export KBFSKIT_APPEX="$build/Build/Products/Debug/KeybaseFS.appex"
+```
+
+Pass the absolute path of the signed `KeybaseFS.appex` as `KBFSKIT_APPEX` to the [desktop packaging script](../../packaging/desktop/README.md) along with a newly built `kbfs`. The script preserves the extension's signature. On supported systems, the bundled `kbfs` selects FSKit automatically when the extension is present. Builds without the extension retain the existing mount behavior.
+
+## Testing
+
+Register the extension in the signed test copy of Keybase with `pluginkit -a "$app/Contents/Extensions/KeybaseFS.appex"`, where `app` is the absolute path to that Keybase.app. Enable KeybaseFS in **System Settings → General → Login Items & Extensions → File System Extensions**. The installer and launchd configuration are unchanged. An explicit `-mount-type=none` still skips mounting.
+
+To exercise the mount manually with an isolated in-memory account, run these commands from the repository root.
+
+```sh
+work=$(mktemp -d /tmp/keybase-fskit.XXXXXXXX)
+mkdir -p "$work/mnt" "$work/Library/Caches/KeybaseDevel"
+(cd go && go build -o "$work/kbfs" ./kbfs/kbfsfuse)
+HOME="$work" "$work/kbfs" -use-fskit -mount-type=required \
+  -localuser=max -local-fav-storage=memory -mdserver=memory -bserver=memory \
+  -storage-root="$work/data" -enable-journal=false "$work/mnt"
+```
+
+In another terminal, use the same `work` path. Write and read a file in `"$work/mnt/private/max"`, then run `/sbin/umount "$work/mnt"`. Data in this account disappears on exit.
+
+### Mounting a signed-in account
+
+With the Keybase service running and no other KBFS process, check `keybase whoami` first. These writes sync to the real account. From the signed test app, run the bundled KBFS with a separate cache and journaling disabled for the test.
+
+```sh
+cache=$(mktemp -d /tmp/keybase-fskit-cache.XXXXXXXX)
+"$app/Contents/SharedSupport/bin/kbfs" -mount-type=required \
+  -storage-root="$cache" -enable-journal=false
+```
+
+Without a mount path override, production KBFS uses `/Volumes/Keybase (<macOS username>)`. After eject, macOS can remove this directory. The next mount uses Keybase's existing helper to recreate it. The separate `/Volumes/Keybase` redirector still requires kbfuse and is outside this test. Use Finder's **Go to Folder** to open the per-user path. After leaving the volume in all terminals, run `/sbin/umount "/Volumes/Keybase ($(id -un))"` in another terminal.
+
+To check cache invalidation, read a test file through the mount, overwrite it with different bytes of the same length using `keybase fs write`, then read it again through the original file descriptor. Repeat from a second client to exercise server notifications.
+
+To check remote appends, run `tail -f file` on an existing test file through the mount. From another client, run `echo "TEXT" >> file` twice. Each line should appear once. Avoid inspecting the file on the reading Mac during this test, since a manual `stat` can wake `tail` and mask a missed notification.
+
+To test the Go transport and notification routing without signing or mounting, run `cd go && go test -race ./kbfs/libfuse/internal/fskit && go test -race -run TestFSKit ./kbfs/libfuse`.
+
+With the matching signed extension enabled, run the mount tests against FSKit from the repository root. Each test uses temporary mount points and fake KBFS accounts. Leaving `KBFS_TEST_FSKIT` unset keeps the existing FUSE test path.
+
+```sh
+cd go
+KBFS_TEST_FSKIT=1 go test -count=1 ./kbfs/libfuse
+```
+
+To focus on folder lists, add `-run 'Alias|FolderListPermissions|DeleteAndReaddFavorite|RemoveTLF|StatPrivate|StatPublic'`. Removing a favorite keeps its contents and local extended attributes. Removing an alias has no effect on the original folder.
+
+## Current limits
+
+Requests run serially. Writes sync through KBFS, and Go keeps node identities for the mount lifetime. Hard links are unsupported. Test in a disposable folder.

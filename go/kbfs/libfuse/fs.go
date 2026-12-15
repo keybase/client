@@ -53,6 +53,8 @@ type FS struct {
 	debugServer *http.Server
 
 	notifications *libfs.FSNotifications
+	// FSKit invalidates whole items, including cached names for directories.
+	invalidateFSKit func(fs.Node)
 
 	// remoteStatus is the current status of remote connections.
 	remoteStatus libfs.RemoteStatus
@@ -482,10 +484,21 @@ func (*Root) Attr(ctx context.Context, a *fuse.Attr) error {
 
 var _ fs.NodeRequestLookuper = (*Root)(nil)
 
+// macOS probes for AppleDouble files between stat and read. Reporting a
+// missing sidecar for .kbfs_error would grow the JSON as it is being read.
+// Keep the actual lookup and its result, including any existing sidecar.
+func (f *FS) isSidecarMiss(name string, err error) bool {
+	return f.invalidateFSKit != nil && err == fuse.ENOENT && strings.HasPrefix(name, "._.kbfs_")
+}
+
 // Lookup implements the fs.NodeRequestLookuper interface for Root.
 func (r *Root) Lookup(ctx context.Context, req *fuse.LookupRequest, resp *fuse.LookupResponse) (_ fs.Node, err error) {
 	r.private.fs.vlog.CLogf(ctx, libkb.VLog1, "FS Lookup %s", req.Name)
-	defer func() { err = r.private.fs.processError(ctx, libkbfs.ReadMode, err) }()
+	defer func() {
+		if !r.private.fs.isSidecarMiss(req.Name, err) {
+			err = r.private.fs.processError(ctx, libkbfs.ReadMode, err)
+		}
+	}()
 
 	specialNode := handleNonTLFSpecialFile(
 		req.Name, r.private.fs, &resp.EntryValid)

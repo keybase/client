@@ -1,0 +1,113 @@
+// Copyright 2026 Keybase Inc. All rights reserved.
+// Use of this source code is governed by a BSD
+// license that can be found in the LICENSE file.
+
+package fskit
+
+import (
+	"context"
+	"syscall"
+	"testing"
+
+	"bazil.org/fuse"
+	"github.com/stretchr/testify/require"
+)
+
+func TestLocalXattrs(t *testing.T) {
+	dir := t.TempDir()
+	user := "alice"
+	db, err := openXattrs(dir)
+	require.NoError(t, err)
+	s := server{
+		fs: testFS{}, attrs: db,
+		currentUser: func(context.Context) (string, error) { return user, nil },
+		nodes: map[uint64]*node{
+			3: {Node: testDir{}, parent: rootID, name: "dir"},
+			4: {Node: testFile{}, parent: 3, name: "file"},
+		},
+		ids: map[entry]uint64{{rootID, "dir"}: 3, {3, "file"}: 4},
+	}
+	defer func() { require.NoError(t, s.attrs.Close()) }()
+	call := func(op, policy string, data []byte, want syscall.Errno) response {
+		t.Helper()
+		var out response
+		r := request{Op: op, ID: 4, Xattr: "test", Policy: policy, Data: data}
+		require.Equal(t, want, errno(s.handle(t.Context(), r, &out)))
+		return out
+	}
+	call("getxattr", "", nil, syscall.ENOATTR)
+	call("setxattr", "replace", nil, syscall.ENOATTR)
+	call("setxattr", "create", []byte{}, 0)
+	call("setxattr", "create", []byte{}, syscall.EEXIST)
+	require.Empty(t, call("getxattr", "", nil, 0).Data)
+	value := []byte{0, 255, 1}
+	call("setxattr", "replace", value, 0)
+	require.Equal(t, []string{"test"}, call("listxattr", "", nil, 0).Xattrs)
+	user = "bob"
+	call("getxattr", "", nil, syscall.ENOATTR)
+	user = "alice"
+
+	src, err := s.xattrPath(t.Context(), 3)
+	require.NoError(t, err)
+	delete(s.ids, entry{rootID, "dir"})
+	s.nodes[3].name = "moved"
+	s.ids[entry{rootID, "moved"}] = 3
+	dst, err := s.xattrPath(t.Context(), 3)
+	require.NoError(t, err)
+	require.NoError(t, s.moveXattrs(src, dst))
+	require.NoError(t, s.attrs.Close())
+	s.attrs, err = openXattrs(dir)
+	require.NoError(t, err)
+	require.Equal(t, value, call("getxattr", "", nil, 0).Data)
+	call("setxattr", "delete", nil, 0)
+	call("setxattr", "delete", nil, syscall.ENOATTR)
+	call("setxattr", "set", value, 0)
+	require.NoError(t, s.moveXattrs(nil, dst))
+	call("getxattr", "", nil, syscall.ENOATTR)
+}
+
+type quarantinedFile struct {
+	testFile
+	value []byte
+}
+
+func (f *quarantinedFile) Getxattr(_ context.Context, _ *fuse.GetxattrRequest, out *fuse.GetxattrResponse) error {
+	if f.value == nil {
+		return fuse.ENOATTR
+	}
+	out.Xattr = f.value
+	return nil
+}
+
+func (f *quarantinedFile) Setxattr(_ context.Context, r *fuse.SetxattrRequest) error {
+	f.value = r.Xattr
+	return nil
+}
+
+func (f *quarantinedFile) Removexattr(context.Context, *fuse.RemovexattrRequest) error {
+	f.value = nil
+	return nil
+}
+
+func TestQuarantineUsesKBFS(t *testing.T) {
+	file := &quarantinedFile{value: []byte("original")}
+	db, err := openXattrs(t.TempDir())
+	require.NoError(t, err)
+	defer db.Close()
+	s := server{
+		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+		nodes: map[uint64]*node{rootID: {Node: file}},
+	}
+	ctx := t.Context()
+	var out response
+	require.NoError(t, s.handle(ctx, request{Op: "listxattr", ID: rootID}, &out))
+	require.Equal(t, []string{quarantine}, out.Xattrs)
+	r := request{Op: "setxattr", ID: rootID, Xattr: quarantine, Policy: "replace", Data: []byte("updated")}
+	require.NoError(t, s.handle(ctx, r, &response{}))
+	require.Equal(t, r.Data, file.value)
+	r.Policy = "delete"
+	require.NoError(t, s.handle(ctx, r, &response{}))
+	require.Nil(t, file.value)
+	r.Op = "getxattr"
+	require.Equal(t, syscall.ENOATTR, errno(s.handle(ctx, r, &response{})))
+}

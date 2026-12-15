@@ -147,6 +147,12 @@ package_app() { (
 	cp "$redirector_bin" "$shared_support_dir/bin"
 	cp "$kbfs_bin" "$shared_support_dir/bin"
 	cp "$updater_bin" "$shared_support_dir/bin"
+	if [ -n "${KBFSKIT_APPEX:-}" ]; then
+		# KeybaseFS carries its own FSKit entitlement and provisioning profile.
+		codesign --verify --strict "$KBFSKIT_APPEX"
+		mkdir -p "$out_dir/$app_name.app/Contents/Extensions"
+		ditto "$KBFSKIT_APPEX" "$out_dir/$app_name.app/Contents/Extensions/KeybaseFS.appex"
+	fi
 	mkdir -p "$resources_dir"
 	echo "Copying icons"
 	cp -R "$client_dir/media/icons/KeybaseFolder.icns" "$resources_dir/KeybaseFolder.icns"
