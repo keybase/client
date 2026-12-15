@@ -11,7 +11,7 @@ import {useConfigState} from '@/stores/config'
 import {useDaemonState} from '@/stores/daemon'
 import useRequestAutoInvite from '@/signup/use-request-auto-invite'
 import {useRoute} from '@react-navigation/native'
-import {cancelRecoverPassword, startRecoverPassword} from './recover-password/flow'
+import {cancelRecoverPassword, restartRecoverPassword, startRecoverPassword} from './recover-password/flow'
 
 // The login route is a state multiplexer (loading / relogin / join). Only the relogin mode wants a
 // header title + "Create account" action, so the desktop header reads the same state to decide.
@@ -56,7 +56,7 @@ const RecoverRestartLeft = () => {
   return (
     <Kb.HeaderLeftButton
       autoDetectCanGoBack={true}
-      onPress={() => startRecoverPassword({replaceRoute: true, username})}
+      onPress={() => restartRecoverPassword(username)}
     />
   )
 }
@@ -145,9 +145,7 @@ export const newRoutes = defineRouteMap({
     getOptions: (p: {route: {params: {username: string}}}) => ({
       ...recoverPasswordGetOptions,
       ...(isIOS
-        ? recoverBackItems(() =>
-            startRecoverPassword({replaceRoute: true, username: p.route.params.username})
-          )
+        ? recoverBackItems(() => restartRecoverPassword(p.route.params.username))
         : {headerLeft: () => <RecoverRestartLeft />}),
     }),
     screen: React.lazy(async () => import('./recover-password/explain-device')),
@@ -186,9 +184,7 @@ export const newRoutes = defineRouteMap({
       ...recoverPasswordGetOptions,
       gestureEnabled: false,
       ...(isIOS
-        ? recoverBackItems(() =>
-            startRecoverPassword({replaceRoute: true, username: p.route.params.username})
-          )
+        ? recoverBackItems(() => restartRecoverPassword(p.route.params.username))
         : {headerLeft: () => <RecoverRestartLeft />}),
     }),
     screen: React.lazy(async () => import('./recover-password/prompt-reset-password')),

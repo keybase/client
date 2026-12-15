@@ -25,6 +25,7 @@ import {
 } from '@/test/recover-password'
 import {
   cancelRecoverPassword,
+  restartRecoverPassword,
   startRecoverPassword,
   submitRecoverPasswordDeviceSelect,
   submitRecoverPasswordNoDevice,
@@ -287,6 +288,21 @@ test.each([
   reply(null)
   await flush()
   expect(useConfigState.getState().recoverPasswordHold).toBe(0)
+})
+
+// The header back on the reset-password screen starts over; the old run's prompt gets its answer.
+test('the reset-password back that restarts recovery answers Go first', async () => {
+  install()
+  const {push} = await startRun()
+  const prompt = push('keybase.1.loginUi.promptResetAccount', {
+    prompt: {t: T.RPCGen.ResetPromptType.enterResetPw},
+  })
+  await flush()
+  expect(nav.visibleScreen()?.name).toBe(resetPassword)
+
+  await user(() => restartRecoverPassword('testuser'))
+  await expect(prompt).resolves.toEqual({result: T.RPCGen.ResetPromptResponse.nothing})
+  expect(recoverCalls()).toBe(2)
 })
 
 // Go refuses a logged-in run; the app stays up, so its error shows as a modal over it.
