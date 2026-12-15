@@ -5,5 +5,5 @@ protocol teamsUi {
   boolean confirmInviteLinkAccept(int sessionID, InviteLinkDetails details);
   // one team's result of a loadTeamTreeMemberships call, sent as soon as it has loaded; the call
   // returns them all
-  void teamTreeMembershipsPartial(int sessionID, TeamTreeMembership membership);
+  void teamTreeMembershipsPartial(int sessionID, TeamTreeMembership membership) oneway;
 }

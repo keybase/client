@@ -53,7 +53,8 @@
           "type": "TeamTreeMembership"
         }
       ],
-      "response": null
+      "response": null,
+      "oneway": true
     }
   },
   "namespace": "keybase.1"

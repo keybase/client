@@ -54,7 +54,7 @@ export type Entry = {
   // the last change notice counted for it, and when
   lastNotice: number
   lastNoticeAt: number
-  // when a notice last reloaded it (or queued a reload behind the load on the wire)
+  // when a notice reload last started (one queued behind the load on the wire counts once it starts)
   noticeLoadAt: number
   noticeTimer?: ReturnType<typeof setTimeout>
   retryTimer?: ReturnType<typeof setTimeout>
@@ -199,6 +199,7 @@ const start = (e: Entry) => {
     e.queued = again
     update(e, {...patch, loading: again})
     if (again) {
+      e.noticeLoadAt = Date.now()
       start(e)
     }
     // last: whatever the handler does, the entry is already settled
@@ -469,10 +470,10 @@ const refreshEntry = (e: Entry) => {
   if (!e.loaders) {
     return
   }
-  e.noticeLoadAt = Date.now()
   if (e.inFlight) {
     e.queued = true
   } else {
+    e.noticeLoadAt = Date.now()
     start(e)
   }
 }
