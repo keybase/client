@@ -991,6 +991,10 @@ func participantChanges(uid gregor1.UID, membersRes types.MembershipUpdateRes) (
 		}
 	}
 	for _, c := range membersRes.UserJoinedConvs {
+		// UserJoinedConvs also holds channels the user is only previewing.
+		if c.Info.MemberStatus != chat1.ConversationMemberStatus_ACTIVE {
+			continue
+		}
 		add(c.GetConvID(), c.GetTopicType(), uid, true)
 	}
 	for _, cm := range membersRes.OthersJoinedConvs {
