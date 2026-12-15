@@ -818,10 +818,10 @@ protocol local {
     FORCE_1
   }
   void requestInboxLayout(InboxLayoutReselectMode reselectMode);
-  // While the session lasts, every requested conv gets a chatInboxConversation or a chatInboxFailed.
-  // A conv already being unboxed is not unboxed again unless force is set: then it gets one more
-  // pass after the current one, so data that changed meanwhile is not answered only by a read from
-  // before the change.
+  // While the session lasts, every requested conv gets a chatInboxConversation or a chatInboxFailed,
+  // unless sending it to the UI fails. A conv already being unboxed gets one more pass after the
+  // current one, which may have answered it already or read it before a change. The service does not
+  // use force.
   void requestInboxUnbox(array<ConversationID> convIDs, boolean force);
   void requestInboxSmallIncrease();
   void requestInboxSmallReset();
