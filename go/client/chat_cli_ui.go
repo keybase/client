@@ -125,11 +125,8 @@ func (n *ChatCLINotifications) ChatArchiveProgress(ctx context.Context,
 
 type ChatCLIUI struct {
 	libkb.Contextified
-	terminal libkb.TerminalUI
-	noOutput bool
-	// if we delegate the inbox search to the thread searcher, we don't want to
-	// duplicate output.
-	noThreadSearch   bool
+	terminal         libkb.TerminalUI
+	noOutput         bool
 	lastIndexPercent int
 	sessionID        int
 }
@@ -240,7 +237,7 @@ func (c *ChatCLIUI) renderSearchHit(ctx context.Context, searchHit chat1.ChatSea
 }
 
 func (c *ChatCLIUI) ChatSearchHit(ctx context.Context, arg chat1.ChatSearchHitArg) error {
-	if c.noOutput || c.noThreadSearch {
+	if c.noOutput {
 		return nil
 	}
 	return c.renderSearchHit(ctx, arg.SearchHit)
@@ -254,7 +251,7 @@ func (c *ChatCLIUI) simplePlural(count int, prefix string) string {
 }
 
 func (c *ChatCLIUI) ChatSearchDone(ctx context.Context, arg chat1.ChatSearchDoneArg) error {
-	if c.noOutput || c.noThreadSearch {
+	if c.noOutput {
 		return nil
 	}
 	w := c.terminal.ErrorWriter()
