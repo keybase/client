@@ -192,12 +192,10 @@ test.describe('inline video', () => {
     expect(later.currentTime).toBe(ended.currentTime)
   })
 
-  test('the playing video keeps its own fullscreen control and no corner button', async ({page}) => {
+  test('the playing video keeps its own fullscreen control', async ({page}) => {
     const row = videoRow(page)
-    await expect(row.getByTestId(T.CHAT_VIDEO_FULLSCREEN)).toHaveCount(0)
     await clickUnoccluded(poster(row))
     await expect(row.locator('video')).toHaveCount(1, {timeout: 5_000})
-    await expect(row.getByTestId(T.CHAT_VIDEO_FULLSCREEN)).toHaveCount(0)
     expect(await row.locator('video').getAttribute('controlslist')).not.toMatch(/nofullscreen/)
   })
 

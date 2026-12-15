@@ -1,8 +1,6 @@
 import * as React from 'react'
 import * as Kb from '@/common-adapters'
 import * as T from '@/constants/types'
-import {showAttachmentPreview} from '../../../attachment-actions'
-import {useConversationThreadID} from '../../../thread-context'
 import VideoImpl from './videoimpl'
 import {
   Title,
@@ -13,7 +11,6 @@ import {
   ShowToastAfterSaving,
   getAttachmentDisplayFileName,
 } from '../shared'
-import {Keyboard} from 'react-native'
 
 type Props = {
   message: T.Chat.MessageAttachment
@@ -25,16 +22,9 @@ function Video(p: Props) {
   const styles = useStyles()
   const {message, ordinal, showPopup} = p
   const {isCollapsed, submitState, title, transferProgress, transferState} = message
-  const conversationIDKey = useConversationThreadID()
   const hasMessageID = !!T.Chat.messageIDToNumber(message.id)
   const fileName = getAttachmentDisplayFileName(message)
   const showTitle = !!title
-  const openFullscreen = hasMessageID
-    ? () => {
-        Keyboard.dismiss()
-        showAttachmentPreview(conversationIDKey, message)
-      }
-    : undefined
   const collapseIcon = useCollapseIcon(ordinal, isCollapsed, false)
 
   const filename =
@@ -68,7 +58,6 @@ function Video(p: Props) {
           <ShowToastAfterSaving transferState={transferState} toastTargetRef={toastTargetRef} />
           <VideoImpl
             message={message}
-            openFullscreen={openFullscreen}
             showPopup={hasMessageID ? showPopup : undefined}
             allowPlay={transferState !== 'uploading' && submitState !== 'pending'}
           />

@@ -1468,25 +1468,6 @@ export const elementInRow = async (selector: string, ordinal: number, what: stri
   return inside[0]!
 }
 
-// The corner fullscreen button of the video at `ordinal`, titled `title`, in a row wholly in view.
-// The poster is a Pressable, which iOS accessibility makes one element, so the button on the poster
-// is not in the tree; a tap on the row plays the video inline, where the button is its own element.
-// Bound: the row 2, the tap 1, the button 10 and its read 2 = 15s.
-export const videoFullscreenButton = async (title: string, ordinal: number) => {
-  const row = await elementInRow(
-    `-ios predicate string:type == "XCUIElementTypeOther" AND label CONTAINS ", ${title}, "`,
-    ordinal,
-    'the video row'
-  )
-  await row.click()
-  await waitFor(
-    "the video's fullscreen button",
-    async () => ((await browser.$$(`~${T.CHAT_VIDEO_FULLSCREEN}`).length) > 0 ? true : undefined),
-    {interval: 500, timeout: 10_000}
-  )
-  return elementInRow(`~${T.CHAT_VIDEO_FULLSCREEN}`, ordinal, "the video's fullscreen button")
-}
-
 // The conversation's info panel, or its parts: beside a thread shown beside the inbox (an iPhone Duo
 // unfolded) its own box is not in the tree, only what it holds (its tabs, its menu button).
 const INFO_PANEL = `-ios predicate string:name == "${T.CHAT_INFO_PANEL}" OR name BEGINSWITH "${T.CHAT_INFO_PANEL}-"`

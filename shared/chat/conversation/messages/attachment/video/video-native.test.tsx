@@ -13,13 +13,15 @@ g.isMobile = true
 g.isIOS = false
 g.isElectron = false
 
-type HostProps = {children?: unknown; onLongPress?: () => void; onPress?: () => void; testID?: string}
+type HostProps = {children?: unknown; onLongPress?: () => void; onPress?: () => void}
 let mockPressables: Array<HostProps> = []
 // emit is native sending the player an event
 type FakePlayer = {emit: (event: string) => void; loop: boolean; pause: jest.Mock; play: jest.Mock; replay: jest.Mock}
 let mockPlayers: Array<FakePlayer> = []
 let mockPlayerReleased = false
 let mockMountedVideoViews = 0
+type VideoViewProps = {contentFit?: string; fullscreenOptions?: {enable?: boolean}; style?: {height: number; width: number}}
+let mockVideoViewProps: VideoViewProps | undefined
 
 jest.mock('react-native', () => {
   const actual = jest.requireActual<Record<string, unknown>>('react-native')
@@ -27,8 +29,12 @@ jest.mock('react-native', () => {
     if (p.onPress) mockPressables.push(p)
     return typeof p.children === 'function' ? null : (p.children ?? null)
   }
+  // a phone's window: the test environment's is 0 wide, which sizes every preview below zero
+  const dimensions = actual['Dimensions'] as object
+  const window = {fontScale: 1, height: 874, scale: 3, width: 402}
   return {
     ...actual,
+    Dimensions: {...dimensions, get: () => window},
     Image: mockHost,
     Keyboard: {dismiss: () => {}},
     Pressable: mockHost,
@@ -46,7 +52,8 @@ jest.mock('expo-video', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const {useEffect, useState} = require('react') as typeof React
   return {
-    VideoView: () => {
+    VideoView: (p: VideoViewProps) => {
+      mockVideoViewProps = p
       useEffect(() => {
         mockMountedVideoViews++
         return () => {
@@ -117,8 +124,7 @@ const message = Message.makeMessageAttachment({
   videoDuration: '0:05',
 })
 
-const renderVideo = (openFullscreen?: () => void) =>
-  render(<VideoImpl allowPlay={true} message={message} openFullscreen={openFullscreen} showPopup={() => {}} />)
+const renderVideo = (m = message) => render(<VideoImpl allowPlay={true} message={m} showPopup={() => {}} />)
 
 const press = (pred: (p: HostProps) => boolean) => {
   const target = mockPressables.findLast(pred)
@@ -128,8 +134,6 @@ const press = (pred: (p: HostProps) => boolean) => {
   })
 }
 const pressPoster = () => press(p => !!p.onLongPress)
-const pressFullscreen = () => press(p => p.testID === 'video-fullscreen')
-const hasFullscreenButton = () => mockPressables.some(p => p.testID === 'video-fullscreen')
 const lastPlayer = () => mockPlayers.at(-1)
 
 afterEach(() => {
@@ -138,10 +142,11 @@ afterEach(() => {
   mockPlayers = []
   mockPlayerReleased = false
   mockMountedVideoViews = 0
+  mockVideoViewProps = undefined
 })
 
 test('the poster plays the video inline, once', () => {
-  renderVideo(jest.fn())
+  renderVideo()
 
   pressPoster()
 
@@ -155,47 +160,45 @@ test('the poster plays the video inline, once', () => {
   expect(player.play).toHaveBeenCalledTimes(1)
 })
 
-test('the fullscreen button on the poster opens fullscreen without playing inline', () => {
-  const openFullscreen = jest.fn()
-  renderVideo(openFullscreen)
-
-  pressFullscreen()
-
-  expect(openFullscreen).toHaveBeenCalledTimes(1)
-  expect(mockPlayers).toEqual([])
-})
-
-test('the fullscreen button over the playing video opens fullscreen and stops the inline one', () => {
-  const openFullscreen = jest.fn()
-  renderVideo(openFullscreen)
+// Fullscreen is the player's own control, as on desktop: nothing of ours sits over the video.
+test('the playing video offers its own fullscreen control', () => {
+  renderVideo()
   const poster = mockPressables.findLast(p => !!p.onLongPress)!
   // only what the playing video renders
   mockPressables = []
   act(() => {
     poster.onPress?.()
   })
+
   expect(mockMountedVideoViews).toBe(1)
-  const button = mockPressables.findLast(p => p.testID === 'video-fullscreen')
-  if (!button) throw new Error('no fullscreen button over the playing video')
-  // what renders from here on
-  mockPressables = []
-
-  act(() => {
-    button.onPress?.()
-  })
-
-  expect(openFullscreen).toHaveBeenCalledTimes(1)
-  expect(mockMountedVideoViews).toBe(0)
-  expect(mockPressables.some(p => !!p.onLongPress)).toBe(true)
+  expect(mockVideoViewProps?.fullscreenOptions?.enable).not.toBe(false)
+  expect(mockPressables).toEqual([])
 })
 
-test('no fullscreen button until the message is sent', () => {
-  renderVideo(undefined)
-  expect(hasFullscreenButton()).toBe(false)
+// The native player drops its fullscreen button when it is too short and its play button when it is
+// too narrow, so such a video is letterboxed into a bigger box; one already big enough keeps its shape.
+test('a wide or thin video plays letterboxed in a box big enough for the player controls', () => {
+  renderVideo({...message, previewHeight: 1080, previewWidth: 2560})
+  pressPoster()
+  expect(mockVideoViewProps?.contentFit).toBe('contain')
+  expect(mockVideoViewProps?.style?.height).toBe(180)
+  cleanup()
+
+  renderVideo({...message, previewHeight: 2602, previewWidth: 1000})
+  pressPoster()
+  expect(mockVideoViewProps?.contentFit).toBe('contain')
+  expect(mockVideoViewProps?.style?.width).toBe(130)
+  expect(mockVideoViewProps?.style?.height).toBe(320)
+  cleanup()
+
+  renderVideo({...message, previewHeight: 1080, previewWidth: 1920})
+  pressPoster()
+  expect(mockVideoViewProps?.contentFit).toBe('cover')
+  expect(mockVideoViewProps?.style?.height).toBe(187)
 })
 
 test('a player released under a frozen screen does not throw from its setup', () => {
   mockPlayerReleased = true
-  renderVideo(jest.fn())
+  renderVideo()
   expect(() => pressPoster()).not.toThrow()
 })
