@@ -171,53 +171,25 @@ describe('useTeamTreeMemberships', () => {
     ])
   })
 
-  test('a reload keeps the rows it has until it answers', async () => {
-    const {result} = await mount()
+  test('a reload keeps the rows it has until it answers, and its results cost no render', async () => {
+    let renders = 0
+    const {result} = renderHook(() => {
+      renders++
+      return useTeamTreeMemberships(teamID, username)
+    })
+    await flush()
     const held = fake.hold(loadTree)
     act(() => result.current.reload())
     await flush()
+    const rendersBefore = renders
     await sendPartial(loads()[1]?.params.sessionID as number, tree[1]!)
+    expect(renders).toBe(rendersBefore)
     expect(result.current.nodesIn.map(n => n.teamname)).toEqual(['p', 'p.a'])
     expect(result.current.nodesNotIn.map(n => n.teamname)).toEqual(['p.b'])
 
     held[0]?.reply([ok('p', teamID, T.RPCGen.TeamRole.admin)])
     await flush()
     expect(result.current.nodesIn.map(n => n.teamname)).toEqual(['p'])
-  })
-
-  test('reloads the tree and its activity when the page is shown again, not for changes while hidden', async () => {
-    useConfigState.setState({loggedIn: true})
-    const {wrapper} = navigationWrapper({params: {teamID, username}, route: 'teamMember'})
-    const {result} = renderHook(() => useTeamTreeMemberships(teamID, username), {wrapper})
-    await flush()
-    expect(loads()).toHaveLength(1)
-    expect(activityLoads()).toHaveLength(2)
-
-    act(() => {
-      C.Router2.navigateAppend({name: 'chatNewChat', params: {namespace: 'chat', title: 'New chat'}})
-    })
-    await flush()
-    await pushTeamChanged(fake, 'sub1', {membership: true})
-    await flush()
-    expect(loads()).toHaveLength(1)
-
-    fake.answer(lastActive, (p: {teamIDs: Array<string>}) => ({[p.teamIDs[0] ?? '']: 3000}))
-    act(() => C.Router2.clearModals())
-    await flush()
-
-    expect(loads()).toHaveLength(2)
-    expect(activityLoads().map(c => (c.params as {teamIDs: Array<string>}).teamIDs)).toEqual([
-      [teamID],
-      ['sub1'],
-      [teamID],
-      ['sub1'],
-    ])
-    expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([3000, 3000])
-
-    // shown again, it listens again
-    await pushTeamChanged(fake, 'sub1', {membership: true})
-    await flush()
-    expect(loads()).toHaveLength(3)
   })
 
   describe('team changes', () => {
@@ -243,6 +215,58 @@ describe('useTeamTreeMemberships', () => {
       await advance(0)
       return hook
     }
+
+    const mountShown = async () => {
+      useConfigState.setState({loggedIn: true})
+      const {wrapper} = navigationWrapper({params: {teamID, username}, route: 'teamMember'})
+      const hook = renderHook(() => useTeamTreeMemberships(teamID, username), {wrapper})
+      await advance(0)
+      return hook
+    }
+    const hide = async () => {
+      act(() => {
+        C.Router2.navigateAppend({name: 'chatNewChat', params: {namespace: 'chat', title: 'New chat'}})
+      })
+      await advance(0)
+    }
+    const show = async () => {
+      act(() => C.Router2.clearModals())
+      await advance(0)
+    }
+    const activityTeams = () => activityLoads().map(c => (c.params as {teamIDs: Array<string>}).teamIDs)
+
+    test('showing the page again with nothing changed asks only for its activity', async () => {
+      const {result} = await mountShown()
+      expect(loads()).toHaveLength(1)
+      expect(activityLoads()).toHaveLength(2)
+
+      fake.answer(lastActive, (p: {teamIDs: Array<string>}) => ({[p.teamIDs[0] ?? '']: 3000}))
+      await hide()
+      await show()
+      expect(loads()).toHaveLength(1)
+      expect(activityTeams()).toEqual([[teamID], ['sub1'], [teamID], ['sub1']])
+      expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([3000, 3000])
+    })
+
+    test('a change while the page is hidden reloads it when shown again, within the same window', async () => {
+      const {result} = await mountShown()
+      await hide()
+      await change('sub1', {membership: true})
+      await advance(10_000)
+      expect(loads()).toHaveLength(1)
+
+      fake.answer(lastActive, (p: {teamIDs: Array<string>}) => ({[p.teamIDs[0] ?? '']: 3000}))
+      await show()
+      expect(loads()).toHaveLength(2)
+      expect(activityTeams()).toEqual([[teamID], ['sub1'], [teamID], ['sub1']])
+      expect(result.current.nodesIn.map(n => n.lastActivity)).toEqual([3000, 3000])
+
+      // the reload on showing it counts toward the window
+      await change('sub1', {roles: true})
+      expect(loads()).toHaveLength(2)
+      await advance(10_000)
+      expect(loads()).toHaveLength(3)
+    })
 
     test('reloads for a change to any team in the tree, and not for other teams', async () => {
       await mountNow()

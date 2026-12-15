@@ -125,6 +125,6 @@ func (c TeamsUiClient) ConfirmInviteLinkAccept(ctx context.Context, __arg Confir
 }
 
 func (c TeamsUiClient) TeamTreeMembershipsPartial(ctx context.Context, __arg TeamTreeMembershipsPartialArg) (err error) {
-	err = c.Cli.Call(ctx, "keybase.1.teamsUi.teamTreeMembershipsPartial", []any{__arg}, nil, 0*time.Millisecond)
+	err = c.Cli.Notify(ctx, "keybase.1.teamsUi.teamTreeMembershipsPartial", []any{__arg}, 0*time.Millisecond)
 	return
 }

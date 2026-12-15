@@ -26,7 +26,7 @@ type TeamTree = {
 }
 
 type Membership = T.RPCGen.TeamTreeMembership
-// the results the newest load has sent so far, shown while no load has answered
+// the results the newest load has sent so far, shown while nothing has loaded
 type Streamed = {key: string; rows: ReadonlyArray<Membership>; run?: object}
 
 const emptyTree: TeamTree = {errors: [], nodesIn: [], nodesNotIn: [], teamIDs: new Set()}
@@ -120,13 +120,23 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
   })
 
   const params = {teamID: targetTeamID, username}
+  // the newest load, and whether its results would show (they are hidden once anything has loaded)
+  const currentRun = React.useRef<object | undefined>(undefined)
+  const showStreamed = React.useRef(true)
   const load = async (signal: AbortSignal) => {
     const run = {}
-    setStreamed({key, rows: [], run})
+    currentRun.current = run
+    const rows: Array<Membership> = []
+    if (showStreamed.current) {
+      setStreamed({key, rows: [], run})
+    }
     return T.RPCGen.teamsLoadTeamTreeMembershipsRpcListener({
       incomingCallMap: {
         'keybase.1.teamsUi.teamTreeMembershipsPartial': ({membership}) => {
-          setStreamed(prev => (prev.run === run ? {...prev, rows: [...prev.rows, membership]} : prev))
+          rows.push(membership)
+          if (currentRun.current === run && showStreamed.current) {
+            setStreamed({key, rows: [...rows], run})
+          }
         },
       },
       onSessionCreated: cancel => {
@@ -139,16 +149,18 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     onError: error => {
       logger.warn(`Failed to load team tree memberships for ${targetTeamID}:${username}`, error)
     },
-    // rows that changed while the page was hidden (its team-change listener is off then)
-    reloadOnFocus: true,
     select: toTeamTree,
   })
   const streamedTree = React.useMemo(
     () => (streamed.key === key && streamed.run ? toTeamTree([...streamed.rows].sort(byTeamName)) : undefined),
     [key, streamed]
   )
-  // the newest load failed: its error replaces the rows of an older one
+  // The newest load failed: its error replaces the rows of an older one. A retry shows no streamed
+  // rows either, until it answers.
   const tree = (error ? undefined : (data ?? streamedTree)) ?? emptyTree
+  React.useEffect(() => {
+    showStreamed.current = !data && !error
+  }, [data, error])
 
   React.useEffect(() => {
     if (streamedTree) {
@@ -163,35 +175,53 @@ export const useTeamTreeMemberships = (targetTeamID: T.Teams.TeamID, username: s
     }
     lastLoadCount.current = loadCount
     if (data && !error) {
-      loadActivity(streamed.run, data)
+      loadActivity(currentRun.current, data)
     }
-  }, [data, error, loadCount, streamed.run])
+  }, [data, error, loadCount])
 
   // The cache throttles these (debounce and max wait are both the window): a lone change (an edit
   // made on this page) shows at once, and the rest wait for the window to end
   const refreshSoon = () => refreshLoad(teamTreeLoad, params, refreshWindowMs, refreshWindowMs)
 
-  const [focused, setFocused] = React.useState(true)
+  // While the page is hidden a change only marks the tree changed: showing it again refreshes it,
+  // within the same throttle. Chat activity sends no teamChanged, so it is asked for again too. Not
+  // on the focus that comes with the mount: the mount's load brings both.
+  const hidden = React.useRef(false)
+  const changedWhileHidden = React.useRef(false)
+  const focusedBefore = React.useRef(false)
+  const onShown = React.useEffectEvent(() => {
+    hidden.current = false
+    if (!focusedBefore.current) {
+      focusedBefore.current = true
+    } else if (changedWhileHidden.current) {
+      changedWhileHidden.current = false
+      refreshSoon()
+    } else if (data && !error) {
+      loadActivity({}, data)
+    }
+  })
   const [onFocus] = React.useState(() => () => {
-    setFocused(true)
-    return () => setFocused(false)
+    onShown()
+    return () => {
+      hidden.current = true
+    }
   })
   C.Router2.useSafeFocusEffect(onFocus)
 
   const watchedTeamIDs = React.useMemo(() => new Set([targetTeamID, ...tree.teamIDs]), [targetTeamID, tree])
-  useTeamChanged(
-    watchedTeamIDs,
-    (kinds, changedTeamID) => {
-      if (changedTeamID === targetTeamID && teamGone(kinds)) {
-        // the tree hangs off this team, so its rows are gone; the load says why
-        forgetLoad(teamTreeLoad, params)
-        reload()
-      } else if (changesTree(kinds)) {
+  useTeamChanged(watchedTeamIDs, (kinds, changedTeamID) => {
+    if (changedTeamID === targetTeamID && teamGone(kinds)) {
+      // the tree hangs off this team, so its rows are gone; the load says why
+      forgetLoad(teamTreeLoad, params)
+      reload()
+    } else if (changesTree(kinds)) {
+      if (hidden.current) {
+        changedWhileHidden.current = true
+      } else {
         refreshSoon()
       }
-    },
-    focused
-  )
+    }
+  })
 
   const lastActivity = activity.key === key ? activity.byTeam : noActivity
   const nodesIn = React.useMemo(
