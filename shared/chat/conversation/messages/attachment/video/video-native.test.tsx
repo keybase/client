@@ -175,13 +175,19 @@ test('the playing video offers its own fullscreen control', () => {
   expect(mockPressables).toEqual([])
 })
 
-// The native player drops its fullscreen button when it is too short, so a wide video is
-// letterboxed into a taller box; one already tall enough keeps its own shape.
-test('a wide video plays letterboxed in a box tall enough for the fullscreen control', () => {
+// The native player drops its fullscreen button when it is too short and its play button when it is
+// too narrow, so such a video is letterboxed into a bigger box; one already big enough keeps its shape.
+test('a wide or thin video plays letterboxed in a box big enough for the player controls', () => {
   renderVideo({...message, previewHeight: 1080, previewWidth: 2560})
   pressPoster()
   expect(mockVideoViewProps?.contentFit).toBe('contain')
   expect(mockVideoViewProps?.style?.height).toBe(180)
+  cleanup()
+
+  renderVideo({...message, previewHeight: 2602, previewWidth: 1000})
+  pressPoster()
+  expect(mockVideoViewProps?.contentFit).toBe('contain')
+  expect(mockVideoViewProps?.style?.width).toBe(130)
   cleanup()
 
   renderVideo({...message, previewHeight: 1080, previewWidth: 1920})

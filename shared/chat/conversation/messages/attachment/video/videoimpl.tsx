@@ -92,12 +92,12 @@ const DesktopVideoImpl = (p: Props) => {
 type NativeActiveVideoProps = {
   sourceUri: string
   boxHeight: number
-  height: number
-  width: number
+  boxWidth: number
+  letterboxed: boolean
 }
 
 const NativeActiveVideo = (p: NativeActiveVideoProps) => {
-  const {sourceUri, boxHeight, height, width} = p
+  const {sourceUri, boxHeight, boxWidth, letterboxed} = p
   const player = useVideoPlayer(sourceUri, pl => {
     // a player released while its screen was frozen throws from every call
     try {
@@ -109,15 +109,17 @@ const NativeActiveVideo = (p: NativeActiveVideoProps) => {
     <VideoView
       player={player}
       nativeControls={true}
-      contentFit={boxHeight > height ? 'contain' : 'cover'}
-      style={{alignSelf: 'center', height: boxHeight, width}}
+      contentFit={letterboxed ? 'contain' : 'cover'}
+      style={{alignSelf: 'center', height: boxHeight, width: boxWidth}}
     />
   )
 }
 
-// The iOS player drops its fullscreen button below 178pt tall (measured on iOS 26), so a wide video
-// is letterboxed into a box at least this tall. Android uses the same floor.
+// The iOS player drops its fullscreen button below 178pt tall and its play button below 128pt wide
+// (measured on iOS 26), so a video smaller than these is letterboxed into a box this big. Android
+// uses the same floors.
 const minPlayerHeight = 180
+const minPlayerWidth = 130
 
 const NativeVideoImpl = (p: Props) => {
   const nativeStyles = useNativeStyles()
@@ -133,12 +135,19 @@ const NativeVideoImpl = (p: Props) => {
   }
   const sourceUri = `${url}&contentforce=true`
   const boxHeight = Math.max(height, minPlayerHeight)
+  const boxWidth = Math.max(width, minPlayerWidth)
+  const letterboxed = boxHeight > height || boxWidth > width
 
   return (
     <>
       <ShowToastAfterSaving transferState={transferState} />
       {playerActive && url ? (
-        <NativeActiveVideo sourceUri={sourceUri} boxHeight={boxHeight} height={height} width={width} />
+        <NativeActiveVideo
+          sourceUri={sourceUri}
+          boxHeight={boxHeight}
+          boxWidth={boxWidth}
+          letterboxed={letterboxed}
+        />
       ) : (
         <Pressable
           onPress={() => {
@@ -150,10 +159,11 @@ const NativeVideoImpl = (p: Props) => {
           <Kb.Box2
             direction="vertical"
             justifyContent="center"
+            alignItems="center"
             style={Kb.Styles.collapseStyles([
               nativeStyles.posterContainer,
-              boxHeight > height && nativeStyles.letterbox,
-              {height: boxHeight, width},
+              letterboxed && nativeStyles.letterbox,
+              {height: boxHeight, width: boxWidth},
             ])}
           >
             <Kb.Image src={previewURL} style={Kb.Styles.collapseStyles([nativeStyles.poster, {height, width}])} />
