@@ -297,9 +297,13 @@ func TestParticipantChanges(t *testing.T) {
 	var joinedConv chat1.ConversationLocal
 	joinedConv.Info.Id = convB
 	joinedConv.Info.Triple.TopicType = chat1.TopicType_CHAT
+	joinedConv.Info.MemberStatus = chat1.ConversationMemberStatus_ACTIVE
+	previewConv := joinedConv
+	previewConv.Info.Id = chat1.ConversationID([]byte{13})
+	previewConv.Info.MemberStatus = chat1.ConversationMemberStatus_PREVIEW
 
 	changes := participantChanges(me, types.MembershipUpdateRes{
-		UserJoinedConvs: []chat1.ConversationLocal{joinedConv},
+		UserJoinedConvs: []chat1.ConversationLocal{joinedConv, previewConv},
 		OthersJoinedConvs: []chat1.ConversationMember{
 			member(other, convA, chat1.TopicType_CHAT),
 			member(other, devConv, chat1.TopicType_DEV),
@@ -310,6 +314,6 @@ func TestParticipantChanges(t *testing.T) {
 	require.Equal(t, []*participantChange{
 		{convID: convB, joined: []gregor1.UID{me}},
 		{convID: convA, joined: []gregor1.UID{other}, removed: []gregor1.UID{third}},
-	}, changes, "one change per chat conversation, resets and other topic types left out")
+	}, changes, "one change per chat conversation, resets, previews and other topic types left out")
 	require.Empty(t, participantChanges(me, types.MembershipUpdateRes{}))
 }
