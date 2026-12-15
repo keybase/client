@@ -101,7 +101,8 @@ func TestIgnoreSendsTrackingChanged(t *testing.T) {
 	require.Equal(t, []keybase1.UID{alice.GetUID()}, listener.trackingChangedUIDs())
 }
 
-// The ignore notice carries the follow state the ignore left as it was.
+// followsThemRemotely, which sets the ignore notice's follow state, tracks the
+// server's follow link as it is added and removed.
 func TestTrackTokenFollowsThemRemotely(t *testing.T) {
 	tc, fu, _ := setupSelfNotifyTest(t, "follows_remotely")
 	defer tc.Cleanup()
