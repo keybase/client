@@ -122,13 +122,14 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 	}
 	// a notification is [2, method, args, tags?]; a call is [0, seqid, method, args, tags?];
 	// a cancel is [3, seqid, method], which is passed on but not recorded
-	if isCancelFrame(frame) {
-		return c.Conn.Write(b)
-	}
 	if len(frame) > 1 {
 		if _, isMethod := frame[1].(string); !isMethod {
 			frame = append(frame[:1], frame[2:]...)
 		}
+	}
+	// with the seqid stripped, only a cancel is two elements long
+	if len(frame) == 2 {
+		return c.Conn.Write(b)
 	}
 	var method string
 	if len(frame) >= 3 {
@@ -141,17 +142,4 @@ func (c *recorderConn) Write(b []byte) (int, error) {
 	c.msgs = append(c.msgs, RecordedNotify{Method: method})
 	c.mu.Unlock()
 	return c.Conn.Write(b)
-}
-
-func isCancelFrame(frame []any) bool {
-	if len(frame) == 0 {
-		return false
-	}
-	switch t := frame[0].(type) {
-	case int64:
-		return rpc.MethodType(t) == rpc.MethodCancel
-	case uint64:
-		return rpc.MethodType(t) == rpc.MethodCancel
-	}
-	return false
 }
