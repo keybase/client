@@ -37,7 +37,8 @@ export type State = Store & {
     loadDaemonBootstrapStatus: () => Promise<void>
     /** reads the session afresh, superseding any read in flight; for hints that it changed */
     refreshSessionFromDaemon: (reason: string) => void
-    // refreshSessionFromDaemon for a caller that waits: settles once the read has applied, or failed
+    // refreshSessionFromDaemon for a caller that waits: settles once the read has applied, or failed,
+    // or without applying it when a newer handshake took over meanwhile
     readSessionFromDaemon: (reason: string) => Promise<void>
     resetState: () => void
     setBootstrapStatus: (bs: T.RPCGen.BootstrapStatus) => void
