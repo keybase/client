@@ -248,6 +248,17 @@ describe('the session comes from the service', () => {
     expect(useConfigState.getState().httpSrv).toEqual({address: '127.0.0.1:5678', token: 'new'})
   })
 
+  test('a read that sampled the token before it rotated does not put it back', async () => {
+    await rotateHTTPSrv()
+    // the service changed the session; the read answering it carries the token it saw before
+    current = {...userB, httpSrvInfo: {address: '127.0.0.1:1234', token: 'old'}}
+    await useDaemonState.getState().dispatch.readSessionFromDaemon('test')
+    await settle()
+
+    expect(useCurrentUserState.getState().username).toBe('testuser2')
+    expect(useConfigState.getState().httpSrv).toEqual({address: '127.0.0.1:5678', token: 'new'})
+  })
+
   test('a session sent applies without reading the service', async () => {
     await send(userA)
 
