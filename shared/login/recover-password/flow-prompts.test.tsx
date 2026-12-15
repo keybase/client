@@ -6,6 +6,8 @@
 // screens through the run.
 import * as T from '@/constants/types'
 import {act, cleanup} from '@testing-library/react'
+import {CommonActions, StackActions} from '@react-navigation/core'
+import {navigationRef} from '@/constants/navigator'
 import {resetAllStores} from '@/util/zustand'
 import {useConfigState} from '@/stores/config'
 import {fakeError, installFakeEngine, type FakeEngine} from '@/test/fake-engine'
@@ -29,9 +31,12 @@ import {
   submitRecoverPasswordPassword,
   submitRecoverPasswordPgpWarning,
 } from './flow'
+import PromptResetPassword from './prompt-reset-password'
 
 let nav: MountedNavigation
 let fake: FakeEngine
+
+const resetPassword = 'recoverPasswordPromptResetPassword'
 
 // Logged out; recovery starts from a screen above login, as from the provisioning screens.
 const install = (
@@ -39,6 +44,7 @@ const install = (
 ) => {
   nav = installNavigation({
     rootState: makeRootState({above, loggedIn: false}),
+    screen: r => (r.name === resetPassword ? <PromptResetPassword route={r as never} /> : null),
   })
 }
 
@@ -256,6 +262,31 @@ test('a reset prompt that is not a password reset hands off to the account reset
   await expect(prompt).resolves.toEqual({result: T.RPCGen.ResetPromptResponse.nothing})
   expect(loggedOutStack()).toEqual(['login', 'recoverPasswordPromptResetAccount'])
   expect(nav.visibleScreen()?.params).toEqual({skipPassword: true, username: 'testuser'})
+})
+
+// Go waits on the reset-password prompt, so the user taking its screen away has to answer it.
+test.each([
+  ['a back press', () => CommonActions.goBack()],
+  ['a pop', () => StackActions.pop()],
+] as const)('%s on the reset-password screen answers Go, and the run lets go of the hold', async (_, removal) => {
+  install()
+  const {push, reply} = await startRun()
+  const prompt = push('keybase.1.loginUi.promptResetAccount', {
+    prompt: {t: T.RPCGen.ResetPromptType.enterResetPw},
+  })
+  await flush()
+  expect(loggedOutStack()).toEqual(['login', 'username', resetPassword])
+  expect(useConfigState.getState().recoverPasswordHold).not.toBe(0)
+
+  await user(() => navigationRef.dispatch(removal()))
+  await expect(prompt).resolves.toEqual({result: T.RPCGen.ResetPromptResponse.nothing})
+  // the back alone took the screen away
+  expect(loggedOutStack()).toEqual(['login', 'username'])
+
+  // Go ends the run on that answer, and the hold on the logged-out screens goes with it.
+  reply(null)
+  await flush()
+  expect(useConfigState.getState().recoverPasswordHold).toBe(0)
 })
 
 // Go refuses a logged-in run; the app stays up, so its error shows as a modal over it.
