@@ -96,6 +96,14 @@ func TestSetNotificationSettingsStopsOnAccountSwitch(t *testing.T) {
 	}}
 	require.Error(t, setNotificationSettings(ctx, g, ri, uid, arg))
 	require.Len(t, remote.saved, 1, "chat settings were written after a switch away and back")
+
+	// a save stamped while chat was not ready yet writes nothing
+	g.BeginChatLogout()
+	ctx = globals.CtxStampChatSession(context.TODO(), g)
+	g.MarkChatReady()
+	tc.G.API = &subscribeAPI{onPost: func() { t.Fatal("posted subscriptions for a session stamped before chat was ready") }}
+	require.Error(t, setNotificationSettings(ctx, g, ri, uid, arg))
+	require.Len(t, remote.saved, 1)
 }
 
 func TestNotificationSubscriptionGroupsFromServer(t *testing.T) {

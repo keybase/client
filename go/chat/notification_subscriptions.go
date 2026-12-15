@@ -94,15 +94,19 @@ func getNotificationSettings(ctx context.Context, g *globals.Context, ri func() 
 
 // setNotificationSettings saves uid's subscriptions, then its chat settings.
 // Each write goes to whichever account is logged in when it runs, so the
-// account is checked again after the subscriptions post: a switch during it,
-// including a switch away and back, stops before the chat settings. A switch
-// in the moment between that check and the chat settings write is not caught.
+// account is checked before the subscriptions post and again after it: a
+// switch during the post, including a switch away and back, stops before the
+// chat settings. A switch after that second check, while the chat settings
+// make their up to three sequential writes, is not caught.
 func setNotificationSettings(ctx context.Context, g *globals.Context, ri func() chat1.RemoteInterface,
 	uid gregor1.UID, arg chat1.SetNotificationSettingsLocalArg,
 ) error {
 	if len(arg.Subscriptions) == 0 {
 		// a save is the whole set; an empty one means the settings never loaded
 		return errors.New("no notification settings to save")
+	}
+	if err := assertStillLoggedInAs(ctx, g, uid); err != nil {
+		return err
 	}
 	mctx := libkb.NewMetaContext(ctx, g.ExternalG())
 	if _, err := mctx.G().API.PostJSON(mctx, libkb.APIArg{
@@ -119,8 +123,9 @@ func setNotificationSettings(ctx context.Context, g *globals.Context, ri func() 
 }
 
 // assertStillLoggedInAs fails if uid is no longer logged in, or if the chat
-// session ctx was stamped with has ended: a switch away and back to uid ends
-// it, so the uid alone would not show it.
+// session ctx was stamped with has ended. Any chat re-ready ends it (a
+// MarkChatReady, which can run twice at startup, or an OnLogin), including a
+// switch away and back to uid, which the uid alone would not show.
 func assertStillLoggedInAs(ctx context.Context, g *globals.Context, uid gregor1.UID) error {
 	current, err := utils.AssertLoggedInUID(ctx, g)
 	if err != nil {
