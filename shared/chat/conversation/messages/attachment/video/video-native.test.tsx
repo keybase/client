@@ -13,8 +13,9 @@ g.isMobile = true
 g.isIOS = false
 g.isElectron = false
 
-type HostProps = {children?: unknown; onLongPress?: () => void; onPress?: () => void}
+type HostProps = {children?: unknown; onLongPress?: () => void; onPress?: () => void; style?: unknown}
 let mockPressables: Array<HostProps> = []
+let mockViews: Array<HostProps> = []
 // emit is native sending the player an event
 type FakePlayer = {emit: (event: string) => void; loop: boolean; pause: jest.Mock; play: jest.Mock; replay: jest.Mock}
 let mockPlayers: Array<FakePlayer> = []
@@ -39,7 +40,10 @@ jest.mock('react-native', () => {
     Keyboard: {dismiss: () => {}},
     Pressable: mockHost,
     Text: mockHost,
-    View: mockHost,
+    View: (p: HostProps) => {
+      mockViews.push(p)
+      return mockHost(p)
+    },
     useColorScheme: () => 'light',
   }
 })
@@ -139,6 +143,7 @@ const lastPlayer = () => mockPlayers.at(-1)
 afterEach(() => {
   cleanup()
   mockPressables = []
+  mockViews = []
   mockPlayers = []
   mockPlayerReleased = false
   mockMountedVideoViews = 0
@@ -195,6 +200,18 @@ test('a wide or thin video plays letterboxed in a box big enough for the player 
   pressPoster()
   expect(mockVideoViewProps?.contentFit).toBe('cover')
   expect(mockVideoViewProps?.style?.height).toBe(187)
+})
+
+// The poster sits where the player will: centered when the title makes the attachment wider.
+test('a letterboxed poster is centered like the player that replaces it', () => {
+  renderVideo({...message, previewHeight: 2602, previewWidth: 1000})
+  const flat = (style: unknown): Record<string, unknown> =>
+    Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : ((style as Record<string, unknown> | null) ?? {})
+  const posterBox = mockViews.map(v => flat(v.style)).findLast(s => s['width'] === 130 && s['height'] === 320)
+  expect(posterBox?.['alignSelf']).toBe('center')
+
+  pressPoster()
+  expect(mockVideoViewProps?.style).toMatchObject({alignSelf: 'center'})
 })
 
 test('a player released under a frozen screen does not throw from its setup', () => {

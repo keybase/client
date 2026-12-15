@@ -158,6 +158,7 @@ const NativeVideoImpl = (p: Props) => {
         >
           <Kb.Box2
             direction="vertical"
+            alignSelf="center"
             justifyContent="center"
             alignItems="center"
             style={Kb.Styles.collapseStyles([
