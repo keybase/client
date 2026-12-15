@@ -222,6 +222,31 @@ func TestGregorPinChangesWaitForAShownLayout(t *testing.T) {
 	require.Equal(t, []chat1.ConvIDStr{"c3"}, gh.lastPins)
 }
 
+// The layout was built before any rebuild was queued here, so its pins aren't known: removing the
+// last pin from another device must still rebuild it.
+func TestGregorRemoteUnpinOfLastPinUpdatesLayout(t *testing.T) {
+	tc, gh, _, set := setupLocalGregor(t)
+	defer tc.Cleanup()
+	layout := &layoutRecorder{}
+	gh.G().UIInboxLoader = layout
+	push := func() {
+		s, read, err := gh.readStateForPush(context.TODO())
+		require.NoError(t, err)
+		gh.updateLayoutOnPinsChange(context.TODO(), s, read)
+	}
+
+	set("chatPinnedConvs", `["a"]`)
+	push()
+	require.Equal(t, 0, layout.count())
+
+	layout.setShown(true)
+	set("chatPinnedConvs", `[]`)
+	push()
+	require.Equal(t, 1, layout.count())
+	push()
+	require.Equal(t, 1, layout.count())
+}
+
 // A pin change that arrives in a connect-time sync rebuilds the layout, including a
 // dismissal, which the state machine consumes before the in-band replay could see it.
 func TestGregorSyncedPinChangesUpdateLayout(t *testing.T) {
