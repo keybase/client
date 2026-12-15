@@ -1361,28 +1361,6 @@ test('mounted thread listener applies unfurl prompts and coin flip status for th
   expect(result.current.flipStatus?.gameID).toBe(gameID)
 })
 
-test('mounted thread listener applies typing updates for the active conversation', () => {
-  const {result} = renderHook(() => useConversationThreadSelector(s => s.typing), {wrapper})
-
-  act(() => {
-    routeChatNotification({
-      payload: {
-        params: {
-          typingUpdates: [
-            {
-              convID: T.Chat.keyToConversationID(convID),
-              typers: [{deviceID: 'device-id', uid: 'uid', username: 'bob'}],
-            },
-          ],
-        },
-      },
-      type: 'chat.1.NotifyChat.ChatTypingUpdate',
-    } as never)
-  })
-
-  expect([...result.current]).toEqual(['bob'])
-})
-
 test('mounted thread listener applies attachment download and upload progress', () => {
   const downloadMessage = makeAttachmentMessage({
     id: T.Chat.numberToMessageID(701),

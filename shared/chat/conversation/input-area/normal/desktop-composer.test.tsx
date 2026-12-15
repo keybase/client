@@ -9,6 +9,7 @@ import {act, cleanup, fireEvent, render} from '@testing-library/react'
 import {resetAllStores} from '@/util/zustand'
 import * as Meta from '@/constants/chat/meta'
 import {metasReceived, useInboxMetadataState} from '@/chat/inbox/metadata'
+import {updateInboxTyping} from '@/chat/inbox/typing-state'
 import {useCurrentUserState} from '@/stores/current-user'
 import * as Composer from '../composer'
 import {recordComposerAttaches} from '@/test/record-composer-attaches'
@@ -952,5 +953,26 @@ describe('editing and the draft', () => {
 
     expect(draftsSaved()).toEqual(['r', 're'])
     expect(inboxDraft()).toBe('re')
+  })
+})
+
+// Typing updates arrive only when the typers change, so a thread opened while someone is already
+// typing hears nothing new: it shows the typers the inbox already holds.
+describe('typing indicator', () => {
+  const typingIn = (username?: string) =>
+    updateInboxTyping([
+      {
+        convID: T.Chat.keyToConversationID(convID),
+        typers: username ? [{deviceID: 'd', uid: 'u', username}] : [],
+      },
+    ])
+
+  test('a thread opened while someone is typing shows them, and drops them when they stop', () => {
+    typingIn('testuser-mac')
+    const {utils} = renderComposer()
+    expect(utils.getByTestId(TestIDs.CHAT_TYPING)).toBeTruthy()
+    expect(utils.container.textContent).toContain('testuser-mac is typing')
+    act(() => typingIn())
+    expect(utils.queryByTestId(TestIDs.CHAT_TYPING)).toBeNull()
   })
 })

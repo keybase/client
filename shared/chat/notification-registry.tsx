@@ -31,7 +31,6 @@ export type ThreadNotification =
   | {type: 'paymentInfo'; info: T.RPCChat.UIPaymentInfo; msgID: number}
   | {type: 'promptUnfurl'; domain: string; msgID: number}
   | {type: 'coinFlipStatuses'; statuses: ReadonlyArray<T.RPCChat.UICoinFlipStatus>}
-  | {type: 'typing'; typers: ReadonlyArray<T.RPCChat.TyperInfo> | null | undefined}
   | {type: 'attachmentDownloadProgress'; bytesComplete: number; bytesTotal: number; msgID: number}
   | {type: 'attachmentDownloadComplete'; msgID: number}
   // no bytes: the upload just started

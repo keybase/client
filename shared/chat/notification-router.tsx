@@ -429,17 +429,8 @@ const stagesOf = (action: ChatNotification): Stages => {
       }
     case 'chat.1.chatUi.chatInboxConversation':
       return {inbox: () => onGetInboxConvsUnboxed(action)}
-    case 'chat.1.NotifyChat.ChatTypingUpdate': {
-      const {typingUpdates} = action.payload.params
-      return {
-        inbox: () => updateInboxTyping(typingUpdates),
-        thread: () =>
-          (typingUpdates ?? []).map(update => ({
-            conversationIDKey: T.Chat.conversationIDToKey(update.convID),
-            notification: {type: 'typing', typers: update.typers} as const,
-          })),
-      }
-    }
+    case 'chat.1.NotifyChat.ChatTypingUpdate':
+      return {inbox: () => updateInboxTyping(action.payload.params.typingUpdates)}
     case 'chat.1.NotifyChat.ChatPromptUnfurl': {
       const {convID, domain, msgID} = action.payload.params
       return {thread: () => one(T.Chat.conversationIDToKey(convID), {domain, msgID, type: 'promptUnfurl'})}

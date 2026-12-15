@@ -1088,16 +1088,6 @@ describe('store writes', () => {
     expect(state().optimisticReactionMap.size).toBe(0)
   })
 
-  test('typing replaces the set only when it changed', () => {
-    const {h, state} = renderThread()
-    act(() => h().actions.setTyping(new Set(['testuser2'])))
-    const first = state()
-    expect([...first.typing]).toEqual(['testuser2'])
-    act(() => h().actions.setTyping(new Set(['testuser2'])))
-    expect(state()).toBe(first)
-    act(() => h().actions.setTyping(new Set()))
-    expect(state().typing.size).toBe(0)
-  })
 
   test('unfurl prompts collect domains per message and clear one at a time', () => {
     const {h, state} = renderThread()
@@ -1240,10 +1230,8 @@ describe('provider lifecycle', () => {
     const a = renderThread()
     const b = renderThread(otherConvID)
     act(() => a.h().actions.addMessages([textAt(10)]))
-    act(() => b.h().actions.setTyping(new Set(['testuser2'])))
     expect(a.state().messageMap.size).toBe(1)
     expect(b.state().messageMap.size).toBe(0)
-    expect(a.state().typing.size).toBe(0)
   })
 
   test('hiding the provider drops a pending load but keeps the store', async () => {

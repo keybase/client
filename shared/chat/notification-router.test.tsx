@@ -30,10 +30,8 @@ const convIDString = (id: T.Chat.ConversationIDKey) => T.Chat.conversationIDKeyT
 const chat = (type: ChatNotification['type'], params: object) => ({payload: {params}, type}) as ChatNotification
 const activity = (a: object) => chat('chat.1.NotifyChat.NewChatActivity', {activity: a})
 const inboxItem = (id: T.Chat.ConversationIDKey) => ({convID: convIDString(id)}) as T.RPCChat.InboxUIItem
-const typingIn = (id: T.Chat.ConversationIDKey, username: string) =>
-  chat('chat.1.NotifyChat.ChatTypingUpdate', {
-    typingUpdates: [{convID: rpcConvID(id), typers: [{deviceID: 'd', uid: 'u', username}]}],
-  })
+const promptIn = (id: T.Chat.ConversationIDKey, domain: string) =>
+  chat('chat.1.NotifyChat.ChatPromptUnfurl', {convID: rpcConvID(id), domain, msgID: 1})
 
 // flattens a decode into the conversations each stage is told about, and what
 const decoded = (action: ChatNotification) => {
@@ -255,21 +253,12 @@ describe('decodeChatNotification', () => {
     })
   })
 
-  test('each typing update is its own delivery, duplicates included', () => {
-    const {thread} = decodeChatNotification(
-      chat('chat.1.NotifyChat.ChatTypingUpdate', {
-        typingUpdates: [
-          {convID: rpcConvID(convA), typers: [{username: 'testuser-mac'}]},
-          {convID: rpcConvID(convB), typers: null},
-          {convID: rpcConvID(convA), typers: [{username: 'testuser-2'}]},
-        ],
-      })
-    )
-    expect(thread.map(d => [d.conversationIDKey, d.notification])).toEqual([
-      [convA, {type: 'typing', typers: [{username: 'testuser-mac'}]}],
-      [convB, {type: 'typing', typers: null}],
-      [convA, {type: 'typing', typers: [{username: 'testuser-2'}]}],
-    ])
+  // a thread reads its typers from the inbox's store, which outlives the thread
+  test('typing updates only the inbox', () => {
+    const typing = chat('chat.1.NotifyChat.ChatTypingUpdate', {
+      typingUpdates: [{convID: rpcConvID(convA), typers: [{username: 'testuser-mac'}]}],
+    })
+    expect(decoded(typing)).toEqual({reloads: [], thread: []})
   })
 
   test('coin flip statuses are grouped per conversation, in arrival order', () => {
@@ -464,24 +453,25 @@ describe('routeChatNotification', () => {
 
   test('deliveries follow the notification, conversation by conversation', () => {
     const order: Array<string> = []
-    onThread(convB, n => order.push(`B:${n.type === 'typing' ? n.typers?.[0]?.username : ''}`))
-    onThread(convA, n => order.push(`A:${n.type === 'typing' ? n.typers?.[0]?.username : ''}`))
+    const gameOf = (n: ThreadNotification) => (n.type === 'coinFlipStatuses' ? n.statuses[0]?.gameID : '')
+    onThread(convB, n => order.push(`B:${gameOf(n)}`))
+    onThread(convA, n => order.push(`A:${gameOf(n)}`))
     routeChatNotification(
-      chat('chat.1.NotifyChat.ChatTypingUpdate', {
-        typingUpdates: [
-          {convID: rpcConvID(convA), typers: [{username: 'testuser-mac'}]},
-          {convID: rpcConvID(convB), typers: [{username: 'testuser-2'}]},
+      chat('chat.1.chatUi.chatCoinFlipStatus', {
+        statuses: [
+          {convID: convIDString(convA), gameID: 'a1'},
+          {convID: convIDString(convB), gameID: 'b1'},
         ],
       })
     )
-    expect(order).toEqual(['A:testuser-mac', 'B:testuser-2'])
+    expect(order).toEqual(['A:a1', 'B:b1'])
   })
 
   test('a conversation nobody registered for reaches nobody', () => {
     const heard = jest.fn()
     onThread(convB, heard)
     onReload(convB, heard)
-    expect(() => routeChatNotification(typingIn(convA, 'testuser-mac'))).not.toThrow()
+    expect(() => routeChatNotification(promptIn(convA, 'keybase.io'))).not.toThrow()
     expect(heard).not.toHaveBeenCalled()
   })
 
@@ -505,10 +495,10 @@ describe('routeChatNotification', () => {
       throw new Error('boom')
     })
     onThread(convA, heard)
-    routeChatNotification(typingIn(convA, 'testuser-mac'))
+    routeChatNotification(promptIn(convA, 'keybase.io'))
     expect(heard).toHaveBeenCalledTimes(1)
     expect(error).toHaveBeenCalledWith(
-      'Error in chat notification handler for chat.1.NotifyChat.ChatTypingUpdate',
+      'Error in chat notification handler for chat.1.NotifyChat.ChatPromptUnfurl',
       expect.any(Error)
     )
   })
@@ -518,8 +508,8 @@ describe('routeChatNotification', () => {
     let unregisterSecond: () => void = () => {}
     onThread(convA, () => unregisterSecond())
     unregisterSecond = registerThreadHandler(convA, heard)
-    routeChatNotification(typingIn(convA, 'testuser-mac'))
-    routeChatNotification(typingIn(convA, 'testuser-2'))
+    routeChatNotification(promptIn(convA, 'keybase.io'))
+    routeChatNotification(promptIn(convA, 'keybase.pub'))
     expect(heard).toHaveBeenCalledTimes(1)
   })
 })
@@ -528,9 +518,9 @@ describe('registry', () => {
   test('unregistering stops delivery', () => {
     const heard = jest.fn()
     const unregister = registerThreadHandler(convA, heard)
-    routeChatNotification(typingIn(convA, 'testuser-mac'))
+    routeChatNotification(promptIn(convA, 'keybase.io'))
     unregister()
-    routeChatNotification(typingIn(convA, 'testuser-2'))
+    routeChatNotification(promptIn(convA, 'keybase.pub'))
     expect(heard).toHaveBeenCalledTimes(1)
   })
 
@@ -538,11 +528,11 @@ describe('registry', () => {
     const heard = jest.fn()
     const first = registerThreadHandler(convA, heard)
     unregisters.push(registerThreadHandler(convA, heard))
-    routeChatNotification(typingIn(convA, 'testuser-mac'))
+    routeChatNotification(promptIn(convA, 'keybase.io'))
     expect(heard).toHaveBeenCalledTimes(2)
     first()
     first()
-    routeChatNotification(typingIn(convA, 'testuser-2'))
+    routeChatNotification(promptIn(convA, 'keybase.pub'))
     expect(heard).toHaveBeenCalledTimes(3)
   })
 
@@ -567,7 +557,7 @@ describe('registry', () => {
     const heard = jest.fn()
     onThread(convA, heard)
     stale()
-    routeChatNotification(typingIn(convA, 'testuser-mac'))
+    routeChatNotification(promptIn(convA, 'keybase.io'))
     expect(heard).toHaveBeenCalledTimes(1)
   })
 })
@@ -582,15 +572,15 @@ describe('hooks', () => {
         }),
       {initialProps: {id: convA, prefix: 'first'}}
     )
-    act(() => routeChatNotification(typingIn(convA, 'testuser-mac')))
+    act(() => routeChatNotification(promptIn(convA, 'keybase.io')))
     rerender({id: convA, prefix: 'second'})
-    act(() => routeChatNotification(typingIn(convA, 'testuser-mac')))
+    act(() => routeChatNotification(promptIn(convA, 'keybase.io')))
     rerender({id: convB, prefix: 'second'})
-    act(() => routeChatNotification(typingIn(convA, 'testuser-mac')))
-    act(() => routeChatNotification(typingIn(convB, 'testuser-mac')))
+    act(() => routeChatNotification(promptIn(convA, 'keybase.io')))
+    act(() => routeChatNotification(promptIn(convB, 'keybase.io')))
     unmount()
-    act(() => routeChatNotification(typingIn(convB, 'testuser-mac')))
-    expect(heard).toEqual(['first:typing', 'second:typing', 'second:typing'])
+    act(() => routeChatNotification(promptIn(convB, 'keybase.io')))
+    expect(heard).toEqual(['first:promptUnfurl', 'second:promptUnfurl', 'second:promptUnfurl'])
   })
 
   test('useReloadTriggers hears reloads for its conversation while mounted', () => {

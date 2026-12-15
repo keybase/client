@@ -863,8 +863,8 @@ const cases: Array<Case> = [
         ],
       }),
     expected: {
-      A: ['inbox:typing', 'thread:A:typing'],
-      'A+B': ['inbox:typing', 'thread:A:typing'],
+      A: ['inbox:typing'],
+      'A+B': ['inbox:typing'],
       none: ['inbox:typing'],
     },
     name: 'ChatTypingUpdate',
@@ -1079,12 +1079,12 @@ describe.each(cases)('$name', c => {
   })
 })
 
-const typingIn = (id: T.Chat.ConversationIDKey, username: string) =>
-  engineAction('chat.1.NotifyChat.ChatTypingUpdate', {
-    typingUpdates: [{convID: rpcConvID(id), typers: [{deviceID: 'd', uid: 'u', username}]}],
-  })
+const promptIn = (id: T.Chat.ConversationIDKey, domain: string) =>
+  engineAction('chat.1.NotifyChat.ChatPromptUnfurl', {convID: rpcConvID(id), domain, msgID: msgID(1)})
 
-const typersIn = (tag: string) => [...(mounted.get(tag)?.store.getState().typing ?? [])]
+const promptsIn = (tag: string) => [...(mounted.get(tag)?.store.getState().unfurlPrompt.get(msgID(1)) ?? [])]
+
+const inboxTypers = (id: T.Chat.ConversationIDKey) => [...(useInboxTypingState.getState().typing.get(id) ?? [])]
 
 const signIn = (uid: string, username: string) =>
   useCurrentUserState.getState().dispatch.setBootstrap({deviceID: 'device-id', deviceName: 'test-device', uid, username})
@@ -1173,9 +1173,9 @@ describe('an account switch', () => {
     loadThread('A', true)
     timeline = []
 
-    await notify(typingIn(convA, 'testuser-2'))
-    expect(typersIn('A')).toEqual(['testuser-2'])
-    expect([...(before?.store.getState().typing ?? [])]).toEqual([])
+    await notify(promptIn(convA, 'keybase.io'))
+    expect(promptsIn('A')).toEqual(['keybase.io'])
+    expect(before?.store.getState().unfurlPrompt.size).toBe(0)
     await notify(incomingMessage(convA, 31))
     expect(after?.store.getState().messageOrdinals).toContain(T.Chat.numberToOrdinal(31))
     expect(before?.store.getState().messageOrdinals).not.toContain(T.Chat.numberToOrdinal(31))
@@ -1204,12 +1204,12 @@ describe('an account switch', () => {
       signIn('uid2', 'testuser-mac')
       useConfigState.getState().dispatch.setLoggedIn(true)
       convMetas()
-      _onEngineIncoming(typingIn(convA, 'testuser-2'))
+      _onEngineIncoming(promptIn(convA, 'keybase.io'))
       _onEngineIncoming(explodingModeIn(convA, 300))
       _onEngineIncoming(staleThread(convA))
     })
     await settle()
-    expect([...(before?.store.getState().typing ?? [])]).toEqual([])
+    expect(before?.store.getState().unfurlPrompt.size).toBe(0)
     expect(before?.store.getState().explodingMode).toBe(0)
     expect(timeline.filter(e => e.startsWith('rpc:loadThread'))).toEqual([])
   })
@@ -1221,8 +1221,8 @@ describe('an account switch', () => {
     expect(mounted.has('A-mid')).toBe(false)
     await finishSwitch('uid2', 'testuser-mac')
     loadThread('A-mid', false)
-    await notify(typingIn(convA, 'testuser-2'))
-    expect(typersIn('A-mid')).toEqual(['testuser-2'])
+    await notify(promptIn(convA, 'keybase.io'))
+    expect(promptsIn('A-mid')).toEqual(['keybase.io'])
     await notify(explodingModeIn(convA, 300))
     expect(mounted.get('A-mid')?.store.getState().explodingMode).toBe(300)
   })
@@ -1236,10 +1236,10 @@ describe('mounted conversation screens', () => {
         <Screen id={convA} tag="A2" />
       </>
     )
-    await notify(typingIn(convA, 'testuser-mac'))
-    expect(timeline).toEqual(['inbox:typing', 'thread:A1:typing', 'thread:A2:typing'])
-    expect(typersIn('A1')).toEqual(['testuser-mac'])
-    expect(typersIn('A2')).toEqual(['testuser-mac'])
+    await notify(promptIn(convA, 'keybase.io'))
+    expect(timeline).toEqual(['thread:A1:unfurlPrompt', 'thread:A2:unfurlPrompt'])
+    expect(promptsIn('A1')).toEqual(['keybase.io'])
+    expect(promptsIn('A2')).toEqual(['keybase.io'])
   })
 
   test('a screen that unmounted gets nothing', async () => {
@@ -1247,9 +1247,9 @@ describe('mounted conversation screens', () => {
     rerender(<Screens ids={[convB]} />)
     await settle()
     timeline = []
-    await notify(typingIn(convA, 'testuser-mac'))
-    expect(timeline).toEqual(['inbox:typing'])
-    expect(typersIn('A')).toEqual([])
+    await notify(promptIn(convA, 'keybase.io'))
+    expect(timeline).toEqual([])
+    expect(promptsIn('A')).toEqual([])
   })
 
   // <Activity mode="hidden"> (what native-stack puts a covered screen in) unmounts passive
@@ -1267,17 +1267,17 @@ describe('mounted conversation screens', () => {
     rerender(<Tree mode="hidden" />)
     await settle()
     timeline = []
-    await notify(typingIn(convA, 'testuser-mac'))
-    expect(timeline).toEqual(['inbox:typing'])
-    expect(typersIn('A')).toEqual([])
+    await notify(promptIn(convA, 'keybase.io'))
+    expect(timeline).toEqual([])
+    expect(promptsIn('A')).toEqual([])
 
     rerender(<Tree mode="visible" />)
     await settle()
-    expect(typersIn('A')).toEqual([])
+    expect(promptsIn('A')).toEqual([])
     timeline = []
-    await notify(typingIn(convA, 'testuser-2'))
-    expect(timeline).toEqual(['inbox:typing', 'thread:A:typing'])
-    expect(typersIn('A')).toEqual(['testuser-2'])
+    await notify(promptIn(convA, 'keybase.pub'))
+    expect(timeline).toEqual(['thread:A:unfurlPrompt'])
+    expect(promptsIn('A')).toEqual(['keybase.pub'])
   })
 
   // Every useConversationMetadata reader arms its own reload, so one notification asks for the
@@ -1385,12 +1385,15 @@ describe('what each notification leaves behind', () => {
     })
   })
 
-  test('typing sets the inbox row typers and the open thread typers', async () => {
+  test('typing sets the typers of the conversation named, and only it', async () => {
     await mountScreens([convA, convB])
-    await notify(typingIn(convA, 'testuser-mac'))
-    expect([...(useInboxTypingState.getState().typing.get(convA) ?? [])]).toEqual(['testuser-mac'])
-    expect(typersIn('A')).toEqual(['testuser-mac'])
-    expect(typersIn('B')).toEqual([])
+    await notify(
+      engineAction('chat.1.NotifyChat.ChatTypingUpdate', {
+        typingUpdates: [{convID: rpcConvID(convA), typers: [{deviceID: 'd', uid: 'u', username: 'testuser-mac'}]}],
+      })
+    )
+    expect(inboxTypers(convA)).toEqual(['testuser-mac'])
+    expect(inboxTypers(convB)).toEqual([])
   })
 
   test('participants land in the inbox store for every conversation named', async () => {
@@ -1472,7 +1475,7 @@ describe("another account's chat notifications", () => {
     await notify(archiveProgressFor('uid-2'))
 
     expect(timeline).toEqual([])
-    expect(typersIn('A')).toEqual([])
+    expect(inboxTypers(convA)).toEqual([])
     expect(archive).toEqual([])
   })
 
@@ -1484,7 +1487,7 @@ describe("another account's chat notifications", () => {
     await notify(typingFor('uid'))
     await notify(archiveProgressFor('uid'))
 
-    expect(typersIn('A')).toEqual(['testuser-2'])
+    expect(inboxTypers(convA)).toEqual(['testuser-2'])
     expect(archive).toEqual([{jobID: 'job', messagesComplete: 1, messagesTotal: 2, uid: 'uid'}])
   })
 
@@ -1496,7 +1499,7 @@ describe("another account's chat notifications", () => {
     await notify(typingFor(''))
     await notify(archiveProgressFor(''))
 
-    expect(typersIn('A')).toEqual(['testuser-2'])
+    expect(inboxTypers(convA)).toEqual(['testuser-2'])
     expect(archive).toEqual([{jobID: 'job', messagesComplete: 1, messagesTotal: 2, uid: ''}])
   })
 
