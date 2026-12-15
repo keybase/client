@@ -50,9 +50,8 @@ const emptyLoadedTeamChannelsData: LoadedTeamChannelsData = {
 // which localizes every channel in the team.
 //
 // teamChangedByID reloads this (debounced), and the result is nearly always identical to
-// what is already cached: the cache keeps
-// the previous Maps when nothing changed, and the previous entries when only some
-// did, so downstream memos can bail.
+// what is already cached: the cache keeps the previous Maps when nothing changed, and the
+// previous entries when only some did, so downstream memos can bail.
 const loadedTeamChannelsLoad = 'teams.loadedTeamChannels'
 
 // Reload a team's channel list wherever it is shown, and mark it stale where it is not. Changes can

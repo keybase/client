@@ -706,7 +706,7 @@ export const searchFor = async (page: Page, query: string, timeoutMs = 15_000) =
   const hits = threadSearch(page).getByTestId(T.CHAT_THREAD_SEARCH_HIT)
   const counter = threadSearch(page).getByText(/^(No results|\d+ of \d+)$/)
   await expect(counter).toBeVisible({timeout: timeoutMs})
-  // the counter shows as soon as the first hit lands, and the service streams the rest until its done
+  // the counter shows as soon as the first hit lands, and the service streams the rest until it's done
   await expect(threadSearch(page).getByTestId(T.CHAT_THREAD_SEARCH_PROGRESS)).toHaveCount(0, {timeout: timeoutMs})
   return hits.allInnerTexts()
 }
