@@ -505,6 +505,36 @@ describe('a reconnect', () => {
     expect(inboxRefreshes()).toBe(before + 1)
   })
 
+  // Each reconnect waits out first paint; one that a newer reconnect overtook leaves the reload to it
+  test('two quick reconnects reload once', async () => {
+    session = userA
+    await connect()
+    await pastFirstPaint()
+    const before = followerRequests()
+    const inboxBefore = inboxRefreshes()
+
+    await reconnect()
+    await reconnect()
+    await pastFirstPaint()
+
+    expect(followerRequests()).toBe(before + 1)
+    expect(inboxRefreshes()).toBe(inboxBefore + 1)
+  })
+
+  // Go logs in with the paper key before a password recovery's last prompts; the app is not up yet
+  test('a reconnect during a held password recovery does not reload', async () => {
+    session = userA
+    await connect()
+    await pastFirstPaint()
+    const before = followerRequests()
+
+    useConfigState.getState().dispatch.holdForRecoverPassword(1, true)
+    await reconnect()
+    await pastFirstPaint()
+
+    expect(followerRequests()).toBe(before)
+  })
+
   // A phone's reconnect leaves the inbox alone; at login the inbox screen does the first refresh
   test('a reconnect on a phone leaves the inbox refresh to the inbox screen', async () => {
     session = userA

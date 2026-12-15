@@ -17,6 +17,7 @@ import { useNotifState } from "@/stores/notifications";
 import { notifyEngineActionListeners } from "@/engine/action-listener";
 import { serviceStaticConfigToStaticConfig } from "@/constants/chat/static-config";
 import { emitDeepLink } from "@/router-v2/linking";
+import { loggedInPastRecovery } from "@/router-v2/account-switch";
 import { enqueuePushTapRoute } from "@/router-v2/deep-link-emitter";
 import { ignorePromise, timeoutPromise } from "../utils";
 import { isPhone, serverConfigFileName } from "../platform";
@@ -250,12 +251,15 @@ const onHandshakeStateChanged = (
     uid &&
     uid === uidAtHandshakeStart
   ) {
+    const { handshakeGeneration } = useDaemonState.getState();
     afterFirstPaint(() => {
-      // a switch or logout during the wait makes this another account's reload
+      // a switch or logout during the wait makes this another account's reload; a newer reconnect
+      // schedules its own, and a held password recovery is not logged in to the app yet
       if (
         useCurrentUserState.getState().uid !== uid ||
-        !useConfigState.getState().loggedIn ||
-        useConfigState.getState().userSwitching
+        !loggedInPastRecovery(useConfigState.getState()) ||
+        useConfigState.getState().userSwitching ||
+        useDaemonState.getState().handshakeGeneration !== handshakeGeneration
       ) {
         return;
       }
