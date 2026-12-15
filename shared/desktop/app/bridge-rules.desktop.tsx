@@ -125,12 +125,12 @@ const knownActions: {[K in Action['type']]: true} = {
   DEVwriteMenuIcons: true, activeChanged: true, appStartedUp: true, clearNotificationGroup: true, closeRenderer: true, closeWindow: true,
   closeWindows: true, copyToClipboard: true, ctlQuit: true, darwinCopyToChatTempUploadFile: true,
   darwinCopyToKBFSTempUploadFile: true, dumpNodeLogger: true, exitApp: true, getPathType: true,
-  getRemoteProps: true, hideWindow: true, installCachedDokan: true, isDirectory: true, makeRenderer: true,
+  getRemoteProps: true, hideWindow: true, installCachedDokan: true, installCommandLineTool: true, isDirectory: true, makeRenderer: true,
   openPathInFinder: true, openURL: true, quitApp: true, readImageFromClipboard: true,
-  relaunchApp: true, rendererNewProps: true, requestWindowsStartService: true,
+  rendererNewProps: true, requestWindowsStartService: true,
   selectFilesToUploadDialog: true, setNativeTheme: true, setOpenAtLogin: true, showContextMenu: true,
   showInactive: true, showMainWindow: true, showNotification: true, showOpenDialog: true, showSaveDialog: true,
-  uninstallDokan: true, uninstallDokanDialog: true, uninstallKBFSDialog: true,
+  uninstallDokan: true, uninstallDokanDialog: true,
   winCheckRPCOwnership: true, windowsCheckMountFromOtherDokanInstall: true,
 }
 const knownForwards: ReadonlySet<unknown> = new Set(Object.values(RemoteGen).filter(v => typeof v === 'string'))
