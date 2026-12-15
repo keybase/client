@@ -290,3 +290,19 @@ test('a plain link to the conversation already open still navigates', () => {
   expect(listener).toHaveBeenCalledWith('keybase://convid/0000ab')
   unsubscribe()
 })
+
+// Go logs in with the paper key before a password recovery's last prompts; the logged-out screens
+// stay up until the run ends, so a link waits for them to go.
+test('a link during a held password recovery waits for the run to end', () => {
+  useConfigState.getState().dispatch.holdForRecoverPassword(7, true)
+  const listener = jest.fn()
+  const unsubscribe = subscribeNavigationIntents(listener, jest.fn())
+
+  emitDeepLink('keybase://convid/held-conversation')
+  expect(listener).not.toHaveBeenCalled()
+  expect(useNavigationIntentsState.getState().intent).toBeDefined()
+
+  useConfigState.getState().dispatch.holdForRecoverPassword(7, false)
+  expect(listener).toHaveBeenCalledWith('keybase://convid/held-conversation')
+  unsubscribe()
+})
