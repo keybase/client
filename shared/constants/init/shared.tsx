@@ -704,8 +704,8 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
     }
     case "keybase.1.NotifyEmailAddress.emailAddressVerified":
       {
-        const emailAddress = action.payload.params.emailAddress;
-        if (emailAddress) {
+        const { emailAddress, uid } = action.payload.params;
+        if (emailAddress && uid === useCurrentUserState.getState().uid) {
           useSettingsEmailState
             .getState()
             .dispatch.notifyEmailVerified(emailAddress);

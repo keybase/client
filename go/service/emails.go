@@ -137,7 +137,7 @@ func (r *emailsGregorHandler) handleVerifiedMsg(ctx context.Context, cli gregor1
 	// The list is fetched here, in gregor's order, as the other email items
 	// fetch it, so a list fetched for an earlier item never lands after a
 	// later item's.
-	r.G().NotifyRouter.HandleEmailAddressVerified(ctx, msg.Email)
+	r.G().NotifyRouter.HandleEmailAddressVerified(ctx, keybase1.UID(item.Metadata().UID().String()), msg.Email)
 	err := r.G().GregorState.DismissItem(ctx, cli, item.Metadata().MsgID())
 	r.notifyEmailList(m, "email.verified", msg.Email)
 	return err
