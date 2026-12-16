@@ -8,6 +8,7 @@ package libfuse
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"bazil.org/fuse"
@@ -24,14 +25,20 @@ func NewErrorFile(fs *FS, entryValid *time.Duration) *SpecialReadFile {
 
 // FSKit caps reads at the size advertised by Attr. Keep the same JSON
 // through the last close, even if another lookup reports a new error.
-// The FSKit bridge serializes operations on this node.
 type errorSnapshot struct {
+	mu     sync.Mutex
 	encode func(context.Context) ([]byte, time.Time, error)
 	data   []byte
 	mtime  time.Time
 }
 
 func (f *errorSnapshot) ReadAll(ctx context.Context) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.readLocked(ctx)
+}
+
+func (f *errorSnapshot) readLocked(ctx context.Context) ([]byte, error) {
 	if f.data == nil {
 		data, mtime, err := f.encode(ctx)
 		if err != nil {
@@ -43,7 +50,9 @@ func (f *errorSnapshot) ReadAll(ctx context.Context) ([]byte, error) {
 }
 
 func (f *errorSnapshot) Attr(ctx context.Context, a *fuse.Attr) error {
-	data, err := f.ReadAll(ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	data, err := f.readLocked(ctx)
 	if err != nil {
 		return err
 	}
@@ -54,6 +63,8 @@ func (f *errorSnapshot) Attr(ctx context.Context, a *fuse.Attr) error {
 }
 
 func (f *errorSnapshot) Release(context.Context, *fuse.ReleaseRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.data = nil
 	return nil
 }

@@ -65,7 +65,26 @@ final class Bridge: Sendable {
     private let requests: FileHandle
     private let replies: FileHandle
     private let changes: FileHandle
-    private let requestID = Mutex<UInt32>(0)
+    private typealias Completion = @Sendable (Result<Reply, Error>) -> Void
+
+    private struct Call: Sendable {
+        let request: Request
+        let metadata: Data
+        let payload: Data
+        let finish: Completion
+    }
+
+    private struct State {
+        var nextID: UInt32 = 0
+        var pending = [UInt32: Call]()
+        var waiting = [Call]()
+        var reads = 0
+        var closed = false
+    }
+
+    private let state = Mutex(State())
+    private let writer = DispatchQueue(label: "keybase.fs.requests")
+    private let reader = DispatchQueue(label: "keybase.fs.replies")
 
     init(directory: URL) throws {
         func pipe(_ name: String, _ mode: Int32) throws -> FileHandle {
@@ -75,7 +94,7 @@ final class Bridge: Sendable {
             let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             var info = stat()
             guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
-                  info.st_uid == getuid(), fcntl(fd, F_SETFL, 0) == 0 else {
+                  info.st_uid == getuid() else {
                 throw POSIXError(.EINVAL)
             }
             return file
@@ -83,7 +102,11 @@ final class Bridge: Sendable {
         replies = try pipe("replies", O_RDONLY)
         changes = try pipe("changes", O_RDONLY)
         requests = try pipe("requests-v2", O_WRONLY)
-        _ = fcntl(requests.fileDescriptor, F_SETNOSIGPIPE, 1)
+        guard fcntl(replies.fileDescriptor, F_SETFL, 0) == 0,
+              fcntl(changes.fileDescriptor, F_SETFL, 0) == 0,
+              fcntl(requests.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+            throw POSIXError(.EIO)
+        }
     }
 
     // Each message is one little-endian item ID. KBFS closes the writer
@@ -102,15 +125,42 @@ final class Bridge: Sendable {
     }
 
     func close() {
-        requestID.withLock { _ in
-            try? requests.close()
-            try? replies.close()
-        }
+        fail(POSIXError(.EPIPE))
     }
 
     // Paired with go/kbfs/libfuse/internal/fskit. Each frame starts with
     // KBF2, then little-endian UInt32 request ID, metadata and payload sizes.
     private static let magic = Data("KBF2".utf8)
+
+    // A full request pipe must not prevent close() from reaching the head
+    // of the writer queue. When KBFS sees EOF it closes both return pipes.
+    private func waitForSpace(_ fd: Int32) throws {
+        var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        while !state.withLock({ $0.closed }) {
+            let n = poll(&descriptor, 1, 250)
+            if n > 0 { return }
+            if n < 0 && errno != EINTR { break }
+        }
+        throw POSIXError(.EPIPE)
+    }
+
+    private func writeAll(_ data: Data) throws {
+        let fd = requests.fileDescriptor
+        try data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let n = Darwin.write(fd, base + offset, buffer.count - offset)
+                if n < 0 && errno == EINTR { continue }
+                if n < 0 && errno == EAGAIN {
+                    try waitForSpace(fd)
+                    continue
+                }
+                guard n > 0 else { throw POSIXError(.EPIPE) }
+                offset += n
+            }
+        }
+    }
 
     private func readExactly(_ count: Int) throws -> Data {
         var data = Data(count: count)
@@ -127,51 +177,141 @@ final class Bridge: Sendable {
         return data
     }
 
-    // Last close, unmount and asynchronous sync can't return errors to FSKit.
-    func callAndLogError(_ request: Request) {
+    // Complete each caller exactly once, including queued calls. Close each
+    // handle on its own queue, never while that queue is using the descriptor.
+    private func fail(_ error: Error) {
+        let calls = state.withLock { state -> [Call] in
+            guard !state.closed else { return [] }
+            state.closed = true
+            let calls = state.waiting + state.pending.values
+            state.waiting.removeAll()
+            state.pending.removeAll()
+            writer.async { [requests] in try? requests.close() }
+            reader.async { [replies] in try? replies.close() }
+            return calls
+        }
+        for call in calls { call.finish(.failure(error)) }
+    }
+
+    private func submit(_ request: Request, payload: Data = Data(), finish: @escaping Completion) {
+        let metadata: Data
         do {
-            _ = try call(request)
+            metadata = try JSONEncoder().encode(request)
+            guard metadata.count + payload.count <= 16 << 20 else { throw POSIXError(.E2BIG) }
         } catch {
-            NSLog("KBFS %@ failed: %@", request.op, error.localizedDescription)
+            finish(.failure(error))
+            return
+        }
+        let accepted = state.withLock { state in
+            guard !state.closed else { return false }
+            state.waiting.append(Call(request: request, metadata: metadata, payload: payload, finish: finish))
+            schedule(&state)
+            return true
+        }
+        if !accepted { finish(.failure(POSIXError(.EPIPE))) }
+    }
+
+    // Register before sending. Queue one receive per frame, but let the
+    // reply ID select its caller. Neither queue waits for the other.
+    private func schedule(_ state: inout State) {
+        while state.pending.count < 16, let first = state.waiting.first {
+            var index = 0
+            if first.request.op == "read" && state.reads >= 12 {
+                // Leave room for other calls, including unmount's sync.
+                // Preserve the order of mutations relative to each other.
+                guard let next = state.waiting.firstIndex(where: { $0.request.op != "read" }) else { return }
+                index = next
+            }
+            let call = state.waiting.remove(at: index)
+            if call.request.op == "read" { state.reads += 1 }
+            repeat { state.nextID &+= 1 } while state.pending[state.nextID] != nil
+            let id = state.nextID
+            state.pending[id] = call
+            writer.async { self.send(call, id: id) }
+            reader.async { self.receive() }
         }
     }
 
-    func call(_ request: Request, payload: Data = Data()) throws -> Reply {
-        let metadata = try JSONEncoder().encode(request)
-        guard metadata.count + payload.count <= 16 << 20 else { throw POSIXError(.E2BIG) }
-        // One outstanding call. Never reuse the stream after a framing or I/O
-        // failure, since a delayed reply would belong to the wrong request.
-        let reply = try requestID.withLock { id in
-            id &+= 1
+    private func send(_ call: Call, id: UInt32) {
+        guard !state.withLock({ $0.closed }) else { return }
+        do {
+            let metadata = call.metadata, payload = call.payload
             var prefix = Self.magic
             withUnsafeBytes(of: id.littleEndian) { prefix.append(contentsOf: $0) }
             withUnsafeBytes(of: UInt32(metadata.count).littleEndian) { prefix.append(contentsOf: $0) }
             withUnsafeBytes(of: UInt32(payload.count).littleEndian) { prefix.append(contentsOf: $0) }
             prefix.append(metadata)
-            do {
-                try requests.write(contentsOf: prefix)
-                if !payload.isEmpty { try requests.write(contentsOf: payload) }
-                let header = try readExactly(16)
-                guard header.starts(with: Self.magic) else { throw POSIXError(.EPROTO) }
-                let (replyID, size, length) = header.withUnsafeBytes {
-                    ($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self).littleEndian,
-                     Int($0.loadUnaligned(fromByteOffset: 8, as: UInt32.self).littleEndian),
-                     Int($0.loadUnaligned(fromByteOffset: 12, as: UInt32.self).littleEndian))
-                }
-                guard replyID == id else { throw POSIXError(.EPROTO) }
-                guard size > 0, size + length <= 64 << 20 else { throw POSIXError(.EOVERFLOW) }
-                let limit = request.op == "getxattr" ? 8 << 20 : (request.length ?? 0)
-                guard length <= limit else { throw POSIXError(.EPROTO) }
-                var reply = try JSONDecoder().decode(Reply.self, from: readExactly(size))
-                if length > 0 { reply.data = try readExactly(length) }
-                return reply
-            } catch {
-                try? requests.close()
-                try? replies.close()
-                throw error
+            try writeAll(prefix)
+            if !payload.isEmpty { try writeAll(payload) }
+        } catch {
+            fail(error)
+        }
+    }
+
+    private func receive() {
+        guard !state.withLock({ $0.closed }) else { return }
+        do {
+            let header = try readExactly(16)
+            guard header.starts(with: Self.magic) else { throw POSIXError(.EPROTO) }
+            let (id, size, length) = header.withUnsafeBytes {
+                ($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self).littleEndian,
+                 Int($0.loadUnaligned(fromByteOffset: 8, as: UInt32.self).littleEndian),
+                 Int($0.loadUnaligned(fromByteOffset: 12, as: UInt32.self).littleEndian))
+            }
+            guard size > 0, size + length <= 64 << 20 else { throw POSIXError(.EOVERFLOW) }
+            guard let request = state.withLock({ $0.pending[id]?.request }) else { throw POSIXError(.EPROTO) }
+            let limit = request.op == "getxattr" ? 8 << 20 : (request.length ?? 0)
+            guard length <= limit else { throw POSIXError(.EPROTO) }
+            var reply = try JSONDecoder().decode(Reply.self, from: readExactly(size))
+            if length > 0 { reply.data = try readExactly(length) }
+            let call = state.withLock { state -> Call? in
+                guard let call = state.pending.removeValue(forKey: id) else { return nil }
+                if call.request.op == "read" { state.reads -= 1 }
+                schedule(&state)
+                return call
+            }
+            if reply.errno == 0 {
+                call?.finish(.success(reply))
+            } else {
+                call?.finish(.failure(POSIXError(POSIXErrorCode(rawValue: reply.errno) ?? .EIO)))
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    func call(_ request: Request, payload: Data = Data()) async throws -> Reply {
+        try await withCheckedThrowingContinuation { continuation in
+            submit(request, payload: payload) { continuation.resume(with: $0) }
+        }
+    }
+
+    // Last close and unmount must wait for the flush but can't return an error.
+    func callAndLogError(_ request: Request) async {
+        do {
+            _ = try await call(request)
+        } catch {
+            NSLog("KBFS %@ failed: %@", request.op, error.localizedDescription)
+        }
+    }
+
+    // FSKit exposes volume statistics through a synchronous property.
+    func statistics(root: UInt64) -> Reply.Stats? {
+        let done = DispatchSemaphore(value: 0)
+        let result = Mutex<Reply.Stats?>(nil)
+        submit(Request(op: "statfs", id: root)) { reply in
+            result.withLock { $0 = try? reply.get().stats }
+            done.signal()
+        }
+        done.wait()
+        return result.withLock { $0 }
+    }
+
+    func sendAndLogError(_ request: Request) {
+        submit(request) { result in
+            if case .failure(let error) = result {
+                NSLog("KBFS %@ failed: %@", request.op, error.localizedDescription)
             }
         }
-        guard reply.errno == 0 else { throw POSIXError(POSIXErrorCode(rawValue: reply.errno) ?? .EIO) }
-        return reply
     }
 }

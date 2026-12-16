@@ -119,7 +119,7 @@ func (s *server) xattr(ctx context.Context, r request, out *response) error {
 	var handler quarantineHandler
 	var value []byte
 	if r.Xattr == quarantine || r.Op == "listxattr" {
-		handler, value, err = readQuarantine(ctx, s.nodes[r.ID].Node)
+		handler, value, err = readQuarantine(ctx, s.node(r.ID).Node)
 		if err != nil && errno(err) != syscall.ENOATTR {
 			return err
 		}

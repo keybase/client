@@ -402,14 +402,238 @@ func (d *pagedDir) ReadDirAll(context.Context) ([]fuse.Dirent, error) {
 	return entries, nil
 }
 
-func TestFSKitDirectoryPages(t *testing.T) {
+type slowFile struct {
+	testFile
+	started, unblock chan struct{}
+}
+
+func (f *slowFile) Attr(ctx context.Context, a *fuse.Attr) error {
+	a.Size = 4
+	return f.testFile.Attr(ctx, a)
+}
+
+func (f *slowFile) ReadAll(ctx context.Context) ([]byte, error) {
+	select {
+	case f.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-f.unblock:
+		return []byte("slow"), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type slowDir struct {
+	testDir
+	slow *slowFile
+}
+
+func (d slowDir) Lookup(ctx context.Context, req *fuse.LookupRequest, resp *fuse.LookupResponse) (fs.Node, error) {
+	if req.Name == "slow" {
+		return d.slow, nil
+	}
+	return d.testDir.Lookup(ctx, req, resp)
+}
+
+// Send complete frames with several requests outstanding, as the extension does.
+func pipeline(t *testing.T, root fs.Node, count int) (func(uint32, request), func(uint32) response, func()) {
+	t.Helper()
+	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: root}}, t.TempDir(), t.TempDir(), nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(m.Close)
+	in, err := os.Open(filepath.Join(m.dir, "replies"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = in.Close() })
+	out, err := os.OpenFile(filepath.Join(m.dir, "requests-v2"), os.O_WRONLY, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = out.Close() })
+	send := func(id uint32, req request) {
+		t.Helper()
+		meta, err := json.Marshal(req)
+		require.NoError(t, err)
+		header := testHeader(id, uint32(len(meta)), uint32(len(req.Data)))
+		_, err = out.Write(append(append(header, meta...), req.Data...))
+		require.NoError(t, err)
+	}
+	type result struct {
+		id    uint32
+		reply response
+	}
+	replies := make(chan result, count)
+	go func() {
+		defer close(replies)
+		for range count {
+			var h [16]byte
+			if _, err := io.ReadFull(in, h[:]); err != nil {
+				return
+			}
+			size := binary.LittleEndian.Uint32(h[8:])
+			length := binary.LittleEndian.Uint32(h[12:])
+			if string(h[:4]) != "KBF2" || uint64(size)+uint64(length) > maxReply {
+				return
+			}
+			body := make([]byte, size+length)
+			if _, err := io.ReadFull(in, body); err != nil {
+				return
+			}
+			var r response
+			if json.Unmarshal(body[:size], &r) != nil {
+				return
+			}
+			r.Data = body[size:]
+			replies <- result{binary.LittleEndian.Uint32(h[4:]), r}
+		}
+	}()
+	receive := func(id uint32) response {
+		t.Helper()
+		select {
+		case got, ok := <-replies:
+			require.True(t, ok, "missing response for request %d", id)
+			require.Equal(t, id, got.id)
+			require.Zero(t, got.reply.Errno)
+			return got.reply
+		case <-time.After(3 * time.Second):
+			t.Fatalf("request %d stalled behind another request", id)
+			return response{}
+		}
+	}
+	disconnect := func() {
+		t.Helper()
+		require.NoError(t, in.Close())
+		require.NoError(t, out.Close())
+		select {
+		case <-m.done:
+			require.NoError(t, m.Wait())
+		case <-time.After(3 * time.Second):
+			t.Fatal("server did not stop on disconnect")
+		}
+	}
+	return send, receive, disconnect
+}
+
+func TestConcurrentBridge(t *testing.T) {
+	slow := &slowFile{started: make(chan struct{}, 1), unblock: make(chan struct{}, 1)}
+	send, receive, _ := pipeline(t, slowDir{slow: slow}, 4)
+	defer close(slow.unblock)
+	send(1, request{Op: "lookup", ID: rootID, Name: "slow"})
+	slowID := receive(1).Attr.ID
+	send(2, request{Op: "read", ID: slowID, Length: 4})
+	select {
+	case <-slow.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("read didn't start")
+	}
+	send(3, request{Op: "lookup", ID: rootID, Name: "test"})
+	id := receive(3).Attr.ID
+	send(4, request{Op: "read", ID: id, Length: 256 << 10})
+	require.Equal(t, bytes.Repeat([]byte{0, 255}, 128<<10), receive(4).Data)
+	slow.unblock <- struct{}{}
+	require.Equal(t, "slow", string(receive(2).Data))
+}
+
+func TestDisconnectWithPendingReads(t *testing.T) {
+	slow := &slowFile{started: make(chan struct{}, maxInFlight), unblock: make(chan struct{})}
+	send, _, disconnect := pipeline(t, slow, 0)
+	defer close(slow.unblock)
+	for i := range maxInFlight {
+		send(uint32(i+1), request{Op: "read", ID: rootID, Length: 4})
+	}
+	for range maxInFlight {
+		select {
+		case <-slow.started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("reads did not run concurrently")
+		}
+	}
+	disconnect()
+}
+
+type orderedFile struct {
+	testFile
+	unblock chan struct{}
+	events  chan string
+}
+
+func (f *orderedFile) Write(_ context.Context, req *fuse.WriteRequest, resp *fuse.WriteResponse) error {
+	if req.Offset == 0 {
+		<-f.unblock
+	}
+	f.events <- string(req.Data)
+	resp.Size = len(req.Data)
+	return nil
+}
+
+func (f *orderedFile) Fsync(context.Context, *fuse.FsyncRequest) error {
+	f.events <- "sync"
+	return nil
+}
+
+func TestConcurrentWriteOrdering(t *testing.T) {
+	f := &orderedFile{unblock: make(chan struct{}, 1), events: make(chan string, 6)}
+	send, receive, disconnect := pipeline(t, f, 5)
+	defer close(f.unblock)
+	first, second := bytes.Repeat([]byte("a"), 128<<10), bytes.Repeat([]byte("b"), 128<<10)
+	send(1, request{Op: "write", ID: rootID, Data: first})
+	send(2, request{Op: "sync", ID: rootID})
+	send(3, request{Op: "write", ID: rootID, Offset: int64(len(first)), Data: second})
+	send(4, request{Op: "release", ID: rootID})
+	send(5, request{Op: "getattr", ID: rootID})
+	f.unblock <- struct{}{}
+	for i := range 5 {
+		receive(uint32(i + 1))
+	}
+	disconnect()
+	close(f.events)
+	var got []string
+	for event := range f.events {
+		got = append(got, event)
+	}
+	require.Equal(t, []string{string(first), "sync", string(second), "sync"}, got)
+}
+
+func TestFSKitSlowRead(t *testing.T) {
+	slow := &slowFile{started: make(chan struct{}, 1), unblock: make(chan struct{}, 1)}
+	target := mountTestDir(t, slowDir{slow: slow})
+	done := make(chan error, 1)
+	go func() {
+		data, err := os.ReadFile(filepath.Join(target, "slow"))
+		if err == nil && string(data) != "slow" {
+			err = fmt.Errorf("unexpected data %q", data)
+		}
+		done <- err
+	}()
+	defer func() {
+		close(slow.unblock)
+		require.NoError(t, <-done)
+	}()
+	select {
+	case <-slow.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("read didn't start")
+	}
+	fast := make(chan error, 1)
+	go func() {
+		_, err := os.Stat(filepath.Join(target, "test"))
+		fast <- err
+	}()
+	select {
+	case err := <-fast:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("stat blocked behind unrelated read")
+	}
+}
+
+func mountTestDir(t *testing.T, dir fs.Node) string {
+	t.Helper()
 	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
 		t.Skip("requires a mounted FSKit volume")
 	}
-	dir := &pagedDir{}
 	target, err := os.MkdirTemp("", "kbfs-test-")
 	require.NoError(t, err)
-	defer os.Remove(target)
+	t.Cleanup(func() { _ = os.Remove(target) })
 	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: dir}}, target, t.TempDir(),
 		func(context.Context) (string, error) { return "alice", nil }, func(fn func()) { fn() })
 	require.NoError(t, err)
@@ -417,11 +641,17 @@ func TestFSKitDirectoryPages(t *testing.T) {
 		m.Close()
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		m.ForceMount = true
 		require.NoError(t, m.Unmount())
 		m.Close()
-	}()
+	})
+	return target
+}
+
+func TestFSKitDirectoryPages(t *testing.T) {
+	dir := &pagedDir{}
+	target := mountTestDir(t, dir)
 	// Each page of the same listing must use the same snapshot. Starting
 	// over must read a fresh one, even with no intervening notification.
 	for scan := 1; scan <= 2; scan++ {

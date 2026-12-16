@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -181,7 +182,49 @@ func writeReply(w *bufio.Writer, id uint32, out response) error {
 	return w.Flush()
 }
 
-func (m *Mount) serve(ctx context.Context, s *server) error {
+// Work is admitted in wire order. Workers wait only on earlier conflicting
+// operations, never on a lock held across a KBFS callback.
+type operation struct {
+	id, other                    uint64
+	write, namespace, path, sync bool
+	done                         chan struct{}
+}
+
+func orderFor(r request) operation {
+	o := operation{id: r.ID, other: r.NewParent, done: make(chan struct{})}
+	switch r.Op {
+	case "sync":
+		o.sync, o.write = true, true
+	case "write", "setattr", "release":
+		o.write = true
+	case "create", "mkdir", "symlink", "rename", "remove", "rmdir":
+		o.namespace, o.write = true, true
+	case "setxattr":
+		o.path, o.write = true, true
+	case "getxattr", "listxattr", "refresh":
+		o.path = true
+	}
+	return o
+}
+
+func (o operation) follows(p operation) bool {
+	// A volume sync is a barrier for mutations, not for unrelated reads.
+	if o.sync || p.sync {
+		return o.write && p.write
+	}
+	if !o.write && !p.write {
+		return false
+	}
+	// Local attributes follow paths. A rename can move an entire subtree.
+	if (o.namespace && (p.path || p.namespace)) || (p.namespace && o.path) {
+		return true
+	}
+	return o.id == p.id || o.other == p.id || p.other == o.id
+}
+
+const maxInFlight = 16
+
+func (m *Mount) serve(ctx context.Context, s *server) (err error) {
 	in := bufio.NewReader(m.requests)
 	replies := bufio.NewWriter(m.replies)
 	// Drop the temporary ends on the first byte, so a disconnect even
@@ -193,8 +236,26 @@ func (m *Mount) serve(ctx context.Context, s *server) error {
 	m.writer.Close()
 	m.changeReader.Close()
 
+	reads, cancelReads := context.WithCancel(ctx)
+	var replyMu sync.Mutex
+	var replyErr error
+	var workers sync.WaitGroup
+	defer func() {
+		// Let accepted writes finish before the disconnect flush, but don't
+		// keep the mount alive for a read whose caller is already gone.
+		cancelReads()
+		workers.Wait()
+		// On clean EOF the extension may have already closed the reply
+		// pipe while we were canceling the last outstanding requests.
+		if err != nil || !errors.Is(replyErr, syscall.EPIPE) {
+			err = errors.Join(err, replyErr)
+		}
+	}()
+
+	active := make([]operation, 0, maxInFlight)
+	slots := make(chan struct{}, maxInFlight)
+	buffers := make(chan []byte, maxInFlight)
 	var header [16]byte
-	var body []byte
 	for {
 		if _, err := io.ReadFull(in, header[:]); err == io.EOF {
 			return nil
@@ -210,8 +271,12 @@ func (m *Mount) serve(ctx context.Context, s *server) error {
 		if meta == 0 || meta+payload > maxRequest {
 			return syscall.EINVAL
 		}
-		// Only one call is in flight. The FUSE callbacks consume the
-		// request before we reuse the buffer for the next frame.
+		slots <- struct{}{}
+		var body []byte
+		select {
+		case body = <-buffers:
+		default:
+		}
 		body = slices.Grow(body[:0], meta+payload)[:meta+payload]
 		if _, err := io.ReadFull(in, body); err != nil {
 			return err
@@ -226,13 +291,56 @@ func (m *Mount) serve(ctx context.Context, s *server) error {
 		} else if payload != 0 {
 			return syscall.EINVAL
 		}
-		var out response
-		if err := s.handle(ctx, r, &out); err != nil {
-			out = response{Errno: errno(err)}
+
+		op := orderFor(r)
+		var wait []chan struct{}
+		live := active[:0]
+		for _, prev := range active {
+			select {
+			case <-prev.done:
+				continue
+			default:
+			}
+			if op.follows(prev) {
+				wait = append(wait, prev.done)
+			}
+			live = append(live, prev)
 		}
-		if err := writeReply(replies, id, out); err != nil {
-			return err
-		}
+		active = append(live, op)
+		workers.Go(func() {
+			defer func() {
+				close(op.done)
+				<-slots
+			}()
+			for _, done := range wait {
+				<-done
+			}
+			callCtx := reads
+			if op.write {
+				callCtx = ctx
+			}
+			var out response
+			if err := s.handle(callCtx, r, &out); err != nil {
+				out = response{Errno: errno(err)}
+			}
+			// The header, JSON and raw bytes must stay together. The ID lets
+			// the client accept whole replies in any completion order.
+			replyMu.Lock()
+			if replyErr == nil {
+				replyErr = writeReply(replies, id, out)
+				if replyErr != nil {
+					cancelReads()
+					_ = m.replies.Close()
+				}
+			}
+			replyMu.Unlock()
+			if cap(body) <= 2<<20 {
+				select {
+				case buffers <- body:
+				default:
+				}
+			}
+		})
 	}
 }
 

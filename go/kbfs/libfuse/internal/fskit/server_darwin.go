@@ -9,6 +9,7 @@ package fskit
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,9 +30,10 @@ type filesystem interface {
 	IsFolderList(fs.Node) bool
 }
 
-// One serialized request stream per mount. Keep node identities for the life
-// of the mount, including synthetic KBFS files that don't supply an inode.
+// Keep node identities for the life of the mount. Publish immutable nodes
+// under mu so callers can drop the lock before invoking KBFS callbacks.
 type server struct {
+	mu          sync.RWMutex // nodes, ids, next and dirty
 	fs          filesystem
 	nodes       map[uint64]*node
 	dirty       map[uint64]fs.Node
@@ -72,7 +74,15 @@ func (a *inodeAliases) resolve(id uint64) uint64 {
 	return id
 }
 
+func (s *server) node(id uint64) *node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.nodes[id]
+}
+
 func (s *server) pathComponents(id uint64) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var names []string
 	for id != rootID {
 		n := s.nodes[id]
@@ -207,6 +217,12 @@ func attributes(ctx context.Context, n *node, id uint64, name string) (*attr, er
 }
 
 func (s *server) reserveID(key entry) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reserveIDLocked(key)
+}
+
+func (s *server) reserveIDLocked(key entry) uint64 {
 	if id := s.ids[key]; id != 0 {
 		return id
 	}
@@ -219,7 +235,7 @@ func (s *server) reserveID(key entry) uint64 {
 func (s *server) child(ctx context.Context, parent uint64, name string, child fs.Node) (*attr, error) {
 	key := entry{parent, name}
 	if child == nil {
-		lookup, ok := s.nodes[parent].Node.(fs.NodeRequestLookuper)
+		lookup, ok := s.node(parent).Node.(fs.NodeRequestLookuper)
 		if !ok {
 			return nil, syscall.ENOTDIR
 		}
@@ -234,13 +250,15 @@ func (s *server) child(ctx context.Context, parent uint64, name string, child fs
 	if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	n.synthetic = a.ID == 0
 	if n.synthetic {
 		// A symlink replacing a file must not inherit its live inode.
 		if old := s.nodes[s.ids[key]]; old != nil && !old.synthetic {
 			delete(s.ids, key)
 		}
-		a.ID = s.reserveID(key)
+		a.ID = s.reserveIDLocked(key)
 	} else {
 		a.ID = s.aliases.resolve(a.ID)
 		if old := s.nodes[a.ID]; old != nil {
@@ -299,14 +317,18 @@ func syncNode(ctx context.Context, n fs.Node) error {
 // FSKit syncs the whole volume. Keep failed writes pending for a later
 // sync, including when the last close couldn't report an error to macOS.
 func (s *server) syncFile(ctx context.Context, id uint64) error {
+	s.mu.RLock()
 	n := s.dirty[id]
+	s.mu.RUnlock()
 	if n == nil {
 		return nil
 	}
 	if err := syncNode(ctx, n); err != nil {
 		return err
 	}
+	s.mu.Lock()
 	delete(s.dirty, id)
+	s.mu.Unlock()
 	return nil
 }
 
@@ -314,7 +336,7 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = s.fs.WithContext(ctx)
-	item := s.nodes[r.ID]
+	item := s.node(r.ID)
 	if item == nil {
 		return syscall.ESTALE
 	}
@@ -335,7 +357,7 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 			}
 		}
 		if r.DeleteItem {
-			if err := s.checkDeleteChild(ctx, s.nodes[item.parent]); err != nil {
+			if err := s.checkDeleteChild(ctx, s.node(item.parent)); err != nil {
 				return err
 			}
 		}
@@ -344,7 +366,10 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		}
 	case "sync":
 		var firstErr error
-		for id := range s.dirty {
+		s.mu.RLock()
+		ids := slices.Collect(maps.Keys(s.dirty))
+		s.mu.RUnlock()
+		for _, id := range ids {
 			if err := s.syncFile(ctx, id); err != nil && firstErr == nil {
 				firstErr = err
 			}
@@ -436,10 +461,12 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		}
 		out.Count = resp.Size
 		if _, ok := n.(fs.NodeFsyncer); ok && resp.Size > 0 {
+			s.mu.Lock()
 			if s.dirty == nil {
 				s.dirty = make(map[uint64]fs.Node)
 			}
 			s.dirty[r.ID] = n
+			s.mu.Unlock()
 		}
 	case "setattr":
 		set, ok := n.(fs.NodeSetattrer)
@@ -541,7 +568,9 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if err := dir.Remove(ctx, req); err != nil {
 			return err
 		}
+		s.mu.Lock()
 		delete(s.ids, entry{r.ID, r.Name})
+		s.mu.Unlock()
 		if err := syncNode(ctx, n); err != nil {
 			return err
 		}
@@ -554,13 +583,16 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if !ok {
 			return syscall.EACCES
 		}
-		dst := s.nodes[r.NewParent]
+		dst := s.node(r.NewParent)
 		if dst == nil {
 			return syscall.ESTALE
 		}
 		old := entry{r.ID, r.Name}
-		id, ok := s.ids[old]
-		if !ok || s.nodes[id] == nil {
+		s.mu.RLock()
+		id := s.ids[old]
+		src := s.nodes[id]
+		s.mu.RUnlock()
+		if src == nil {
 			return syscall.ENOENT
 		}
 		srcPath, err := s.xattrPath(ctx, r.ID)
@@ -574,10 +606,13 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if err := dir.Rename(ctx, &fuse.RenameRequest{OldName: r.Name, NewName: r.NewName}, dst.Node); err != nil {
 			return err
 		}
+		moved := *src
+		moved.parent, moved.name = r.NewParent, r.NewName
+		s.mu.Lock()
 		delete(s.ids, old)
 		s.ids[entry{r.NewParent, r.NewName}] = id
-		s.nodes[id].parent = r.NewParent
-		s.nodes[id].name = r.NewName
+		s.nodes[id] = &moved
+		s.mu.Unlock()
 		if err := syncNode(ctx, n); err != nil {
 			return err
 		}

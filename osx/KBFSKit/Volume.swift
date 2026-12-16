@@ -13,6 +13,7 @@ private final class Item: FSItem {
     var isOpen = false // Protected by Volume.lock.
     var didWrite = false // Protected by Volume.lock.
     var listing: DirectoryListing? // Protected by Volume.lock.
+    var listingGeneration: UInt64 = 0 // Protected by Volume.lock.
 
     init(_ entry: Entry) {
         number = entry.id
@@ -113,9 +114,9 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     }
 
     // Lookups of a live inode must return the same FSItem.
-    private func resolve(_ request: Request) throws -> Item {
-        try lock.withLock {
-            let entry = try bridge.call(request).entry()
+    private func resolve(_ request: Request) async throws -> Item {
+        let entry = try await bridge.call(request).entry()
+        return lock.withLock {
             if let item = items[entry.id] { return item }
             let item = Item(entry)
             items[entry.id] = item
@@ -124,12 +125,12 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     }
 
     func activate(options: FSTaskOptions) async throws -> FSItem {
-        try resolve(Request(op: "getattr", id: root))
+        try await resolve(Request(op: "getattr", id: root))
     }
 
     func mount(options: FSTaskOptions) async throws {}
     func unmount() async {
-        bridge.callAndLogError(Request(op: "sync", id: root))
+        await bridge.callAndLogError(Request(op: "sync", id: root))
         bridge.close()
     }
     func deactivate(options: FSDeactivateOptions) async throws { bridge.close() }
@@ -137,9 +138,9 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     func synchronize(flags: FSSyncFlags) async throws {
         let request = Request(op: "sync", id: root)
         if flags == .noWait {
-            DispatchQueue.global(qos: .utility).async { [bridge] in bridge.callAndLogError(request) }
+            bridge.sendAndLogError(request)
         } else {
-            _ = try bridge.call(request)
+            _ = try await bridge.call(request)
         }
     }
 
@@ -152,7 +153,7 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
 
     var volumeStatistics: FSStatFSResult {
         let result = FSStatFSResult(fileSystemTypeName: "kbfs")
-        let stats = try? bridge.call(Request(op: "statfs", id: root)).stats
+        let stats = bridge.statistics(root: root)
         result.blockSize = stats?.Bsize ?? 4096
         result.ioSize = 128 * 1024
         result.totalBlocks = stats?.Blocks ?? 0
@@ -179,11 +180,11 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
 
     func lookupItem(named name: FSFileName, inDirectory directory: FSItem) async throws -> (FSItem, FSFileName) {
         let request = try Request(op: "lookup", id: directory.item().number, name: name.text())
-        return (try resolve(request), name)
+        return (try await resolve(request), name)
     }
 
     func attributes(_ desired: FSItem.GetAttributesRequest, of item: FSItem) async throws -> FSItem.Attributes {
-        try bridge.call(Request(op: "getattr", id: item.item().number)).entry().attributes
+        try await bridge.call(Request(op: "getattr", id: item.item().number)).entry().attributes
     }
 
     func setAttributes(_ attrs: FSItem.SetAttributesRequest, on item: FSItem) async throws -> FSItem.Attributes {
@@ -204,7 +205,7 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
             request.mtime = mtime
             consumed.insert(.modifyTime)
         }
-        let result = try bridge.call(request).entry()
+        let result = try await bridge.call(request).entry()
         attrs.consumedAttributes = consumed
         return result.attributes
     }
@@ -216,16 +217,20 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
         let id = dir.number
         let namesOnly = attributes == nil
         let listing: DirectoryListing
-        if cookie != .initial, let cached = lock.withLock({ dir.listing }),
+        let (cached, generation) = lock.withLock { (dir.listing, dir.listingGeneration) }
+        if cookie != .initial, let cached,
            cached.namesOnly == namesOnly, verifier == .initial || verifier == cached.version {
             listing = cached
         } else {
-            let reply = try bridge.call(Request(op: "readdir", id: id, namesOnly: namesOnly))
+            let reply = try await bridge.call(Request(op: "readdir", id: id, namesOnly: namesOnly))
             listing = DirectoryListing(reply: reply, namesOnly: namesOnly)
             if cookie != .initial && verifier != .initial && verifier != listing.version {
                 throw FSError(.invalidDirectoryCookie)
             }
-            lock.withLock { dir.listing = listing }
+            // An invalidation may have arrived while this page was in flight.
+            lock.withLock {
+                if dir.listingGeneration == generation { dir.listing = listing }
+            }
         }
         let dots = namesOnly ? 2 : 0
         let end = listing.entries.count + dots
@@ -256,19 +261,19 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
         let mode = attrs.isValid(.mode) ? attrs.mode : (type == .directory ? 0o700 : 0o600)
         let request = try Request(op: type == .directory ? "mkdir" : "create",
                                   id: directory.item().number, name: name.text(), mode: mode)
-        let item = try resolve(request)
+        let item = try await resolve(request)
         if attrs.isValid(.mode) { attrs.consumedAttributes = .mode }
         return (item, name)
     }
 
     func removeItem(_ item: FSItem, named name: FSFileName, fromDirectory directory: FSItem) async throws {
         let op = try item.item().type == .directory ? "rmdir" : "remove"
-        _ = try bridge.call(Request(op: op, id: directory.item().number, name: name.text()))
+        _ = try await bridge.call(Request(op: op, id: directory.item().number, name: name.text()))
     }
 
     func renameItem(_ item: FSItem, inDirectory source: FSItem, named name: FSFileName,
                     to newName: FSFileName, inDirectory destination: FSItem, overItem: FSItem?) async throws -> FSFileName {
-        _ = try bridge.call(Request(op: "rename", id: source.item().number, name: name.text(),
+        _ = try await bridge.call(Request(op: "rename", id: source.item().number, name: name.text(),
                                     newName: newName.text(), newParent: destination.item().number))
         return newName
     }
@@ -282,18 +287,18 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
         async throws -> (FSItem, FSFileName) {
         let request = try Request(op: "symlink", id: directory.item().number, name: name.text(),
                                   target: contents.text(), mode: 0o700)
-        return (try resolve(request), name)
+        return (try await resolve(request), name)
     }
 
     func readSymbolicLink(_ item: FSItem) async throws -> FSFileName {
-        guard let target = try bridge.call(Request(op: "readlink", id: item.item().number)).target else {
+        guard let target = try await bridge.call(Request(op: "readlink", id: item.item().number)).target else {
             throw POSIXError(.EIO)
         }
         return FSFileName(string: target)
     }
 
     func read(from item: FSItem, at offset: off_t, length: Int, into buffer: FSMutableFileDataBuffer) async throws -> Int {
-        let reply = try bridge.call(Request(op: "read", id: item.item().number, offset: offset, length: length))
+        let reply = try await bridge.call(Request(op: "read", id: item.item().number, offset: offset, length: length))
         let data = reply.data
         guard data.count <= length, data.count <= buffer.length else { throw POSIXError(.EIO) }
         return buffer.withUnsafeMutableBytes { data.copyBytes(to: $0) }
@@ -301,7 +306,7 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
 
     func write(contents: Data, to item: FSItem, at offset: off_t) async throws -> Int {
         let file = try item.item()
-        let reply = try bridge.call(Request(op: "write", id: file.number, offset: offset), payload: contents)
+        let reply = try await bridge.call(Request(op: "write", id: file.number, offset: offset), payload: contents)
         lock.withLock { file.didWrite = true }
         return reply.count ?? 0
     }
@@ -310,7 +315,7 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
 extension Volume: FSVolume.XattrHandler {
     func xattr(named name: FSFileName, of item: FSItem, context: FSContext) async throws -> FSGetXattrResult {
         let request = try Request(op: "getxattr", id: item.item().number, xattr: name.text())
-        let value = try bridge.call(request).data
+        let value = try await bridge.call(request).data
         guard let result = FSGetXattrResult(xattrValue: value) else { throw POSIXError(.EIO) }
         return result
     }
@@ -328,13 +333,13 @@ extension Volume: FSVolume.XattrHandler {
         guard (value?.count ?? 0) <= maximumXattrSize else { throw POSIXError(.E2BIG) }
         guard operation == "delete" || value != nil else { throw POSIXError(.EINVAL) }
         let request = try Request(op: "setxattr", id: item.item().number, xattr: name.text(), policy: operation)
-        _ = try bridge.call(request, payload: operation == "delete" ? Data() : (value ?? Data()))
+        _ = try await bridge.call(request, payload: operation == "delete" ? Data() : (value ?? Data()))
         guard let result = FSSetXattrResult(freeSpace: nil) else { throw POSIXError(.EIO) }
         return result
     }
 
     func xattrs(of item: FSItem, context: FSContext) async throws -> FSListXattrsResult {
-        let names = try bridge.call(Request(op: "listxattr", id: item.item().number)).xattrs ?? []
+        let names = try await bridge.call(Request(op: "listxattr", id: item.item().number)).xattrs ?? []
         guard let result = FSListXattrsResult(xattrNames: names.map({ FSFileName(string: $0) })) else {
             throw POSIXError(.EIO)
         }
@@ -360,7 +365,7 @@ extension Volume: FSVolume.AccessCheckHandler {
         let deleteItem = access.contains(.delete)
         let deleteChild = access.contains(.deleteChild)
         if mask != 0 || deleteItem || deleteChild {
-            _ = try bridge.call(Request(op: "access", id: item.item().number, mode: mask,
+            _ = try await bridge.call(Request(op: "access", id: item.item().number, mode: mask,
                                         deleteItem: deleteItem, deleteChild: deleteChild))
         }
         guard let result = FSCheckAccessResult(accessAllowed: true) else { throw POSIXError(.EIO) }
@@ -392,7 +397,7 @@ extension Volume: FSVolume.DataCacheHandler {
             return file.didWrite || file.isErrorFile
         }
         if release {
-            bridge.callAndLogError(Request(op: "release", id: file.number))
+            await bridge.callAndLogError(Request(op: "release", id: file.number))
         }
         if file.isErrorFile { invalidate(file.number) }
     }
@@ -402,6 +407,7 @@ extension Volume: FSVolume.DataCacheHandler {
         // Never hold the item lock or the request pipe lock across it.
         guard let item = lock.withLock({
             items[id]?.listing = nil
+            items[id]?.listingGeneration &+= 1
             return items[id]
         }) else { return }
         if let error = setCacheState(for: item, cacheMode: .none, coherencyType: .noCache,
@@ -410,7 +416,7 @@ extension Volume: FSVolume.DataCacheHandler {
         } else if item.type == .file && lock.withLock({ item.isOpen }) {
             // Invalidation alone leaves the vnode's size unchanged until the
             // next stat. Wake readers waiting for growth, including tail -f.
-            _ = try? bridge.call(Request(op: "refresh", id: id))
+            bridge.sendAndLogError(Request(op: "refresh", id: id))
         }
     }
 }
