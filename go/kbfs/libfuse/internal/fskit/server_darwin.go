@@ -584,7 +584,17 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		s.mu.Lock()
 		delete(s.ids, entry{r.ID, r.Name})
 		s.mu.Unlock()
-		return errors.Join(s.syncMetadata(ctx, r.ID, n), s.moveXattrs(nil, childPath(parent, r.Name)))
+		// The name is gone. Reporting failure can make macOS reopen the
+		// unlinked node instead of creating a new file at the same path.
+		if err := s.syncMetadata(ctx, r.ID, n); err != nil {
+			// The next volume sync will retry the dirty directory.
+			logger.New("fskit").CWarningf(ctx, "Directory sync after %s failed: %v", r.Op, err)
+		}
+		if err := s.moveXattrs(nil, childPath(parent, r.Name)); err != nil {
+			// Retrying later could delete attributes of a replacement file.
+			logger.New("fskit").CWarningf(ctx, "Deleting local extended attributes after %s failed: %v", r.Op, err)
+		}
+		return nil
 	case "rename":
 		if r.Name == "" || r.NewName == "" {
 			return syscall.EINVAL

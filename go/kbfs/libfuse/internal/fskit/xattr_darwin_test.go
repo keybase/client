@@ -58,6 +58,77 @@ func TestRenameWithFailedSync(t *testing.T) {
 	require.ErrorIs(t, s.handle(ctx, request{Op: "sync", ID: rootID}, &response{}), syscall.ENOSPC)
 }
 
+type removeDir struct {
+	testDir
+	removeErr, syncErr error
+}
+
+func (d *removeDir) Remove(context.Context, *fuse.RemoveRequest) error { return d.removeErr }
+func (d *removeDir) Fsync(context.Context, *fuse.FsyncRequest) error   { return d.syncErr }
+
+func TestRemoveWithFailedSync(t *testing.T) {
+	db, err := openXattrs(t.TempDir())
+	require.NoError(t, err)
+	defer db.Close()
+	dir := &removeDir{removeErr: syscall.EACCES, syncErr: syscall.ENOSPC}
+	key := entry{rootID, "file"}
+	s := server{
+		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+		nodes: map[uint64]*node{
+			rootID: {Node: dir},
+			4:      {Node: testFile{}, parent: rootID, name: "file"},
+		},
+		ids: map[entry]uint64{key: 4},
+	}
+	ctx := t.Context()
+	tag := request{Op: "setxattr", ID: 4, Xattr: "tag", Policy: "set", Data: []byte("blue")}
+	require.NoError(t, s.handle(ctx, tag, &response{}))
+	remove := request{Op: "remove", ID: rootID, Name: "file"}
+	require.ErrorIs(t, s.handle(ctx, remove, &response{}), syscall.EACCES)
+	require.Equal(t, uint64(4), s.ids[key])
+	require.Empty(t, s.dirty)
+	get := request{Op: "getxattr", ID: 4, Xattr: "tag"}
+	var out response
+	require.NoError(t, s.handle(ctx, get, &out))
+	require.Equal(t, tag.Data, out.Data)
+
+	dir.removeErr = nil
+	require.NoError(t, s.handle(ctx, remove, &response{}))
+	require.NotContains(t, s.ids, key)
+	require.NotNil(t, s.node(4), "existing open handles must still work")
+
+	// A replacement at the same path must not inherit the removed file's tag.
+	replacement, err := s.child(ctx, rootID, "file", numberedFile{inode: 3})
+	require.NoError(t, err)
+	get.ID = replacement.ID
+	require.ErrorIs(t, s.handle(ctx, get, &response{}), syscall.ENOATTR)
+
+	flush := request{Op: "sync", ID: rootID}
+	require.ErrorIs(t, s.handle(ctx, flush, &response{}), syscall.ENOSPC)
+	dir.syncErr = nil
+	require.NoError(t, s.handle(ctx, flush, &response{}))
+	require.Empty(t, s.dirty)
+}
+
+func TestRmdirWithFailedXattrCleanup(t *testing.T) {
+	db, err := openXattrs(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	key := entry{rootID, "dir"}
+	s := server{
+		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+		nodes: map[uint64]*node{
+			rootID: {Node: &removeDir{}},
+			4:      {Node: testDir{}, parent: rootID, name: "dir"},
+		},
+		ids: map[entry]uint64{key: 4},
+	}
+	remove := request{Op: "rmdir", ID: rootID, Name: "dir"}
+	require.NoError(t, s.handle(t.Context(), remove, &response{}))
+	require.NotContains(t, s.ids, key)
+	require.Empty(t, s.dirty)
+}
+
 func TestLocalXattrs(t *testing.T) {
 	dir := t.TempDir()
 	user := "alice"
