@@ -17,14 +17,25 @@ const openSettings = async (helper: string) => {
   }
 }
 
-// The mount directory can exist even after a failed mount. Check the same
-// virtual file as the service's WaitForMounts, without requiring a redirector.
+const unavailableMount = new Set([
+  'ENOENT', 'EACCES', 'EIO', 'ENOTCONN', 'ENXIO', 'ENODEV', 'ESTALE', 'ETIMEDOUT', 'EINVAL', 'EPIPE',
+])
+// A dead mount may still have cached attributes. Read one byte from the
+// uncached virtual file to verify that KBFS is answering requests.
 const mounted = async (dir: string) => {
   try {
-    return (await fs.promises.stat(path.join(dir, '.kbfs_error'))).isFile()
+    const marker = path.join(dir, '.kbfs_error')
+    if (!(await fs.promises.stat(marker)).isFile()) return false
+    const file = await fs.promises.open(marker, 'r')
+    try {
+      await file.read(Buffer.alloc(1), 0, 1, 0)
+      return true
+    } finally {
+      await file.close()
+    }
   } catch (error) {
     if (typeof error === 'object' && error && 'code' in error) {
-      if (error.code === 'ENOENT' || error.code === 'EACCES') return false
+      if (typeof error.code === 'string' && unavailableMount.has(error.code)) return false
     }
     throw error
   }

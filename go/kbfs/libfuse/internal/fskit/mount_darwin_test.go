@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -63,38 +64,100 @@ func startTestMount(t *testing.T) *Mount {
 	return m
 }
 
+// Build the wire bytes independently of the server, as the Swift client does.
+func testHeader(id, metadata, payload uint32) []byte {
+	b := binary.LittleEndian.AppendUint32([]byte("KBF2"), id)
+	b = binary.LittleEndian.AppendUint32(b, metadata)
+	return binary.LittleEndian.AppendUint32(b, payload)
+}
+
 // Exercise real Darwin FIFOs without a signing identity or a kernel mount.
 func TestBridge(t *testing.T) {
 	m := startTestMount(t)
 	replies, err := os.Open(filepath.Join(m.dir, "replies"))
 	require.NoError(t, err)
 	defer replies.Close()
-	requests, err := os.OpenFile(filepath.Join(m.dir, "requests"), os.O_WRONLY, 0)
+	requests, err := os.OpenFile(filepath.Join(m.dir, "requests-v2"), os.O_WRONLY, 0)
 	require.NoError(t, err)
 	defer requests.Close()
-	decoder := json.NewDecoder(replies)
-	call := func(line string) response {
+	var id uint32 = 0x12345678
+	call := func(metadata string, data []byte) response {
 		t.Helper()
-		_, err := requests.WriteString(line + "\n")
+		id++
+		header := testHeader(id, uint32(len(metadata)), uint32(len(data)))
+		_, err := requests.Write(header[:3])
 		require.NoError(t, err)
+		_, err = requests.Write(append(header[3:], metadata...))
+		require.NoError(t, err)
+		_, err = requests.Write(data)
+		require.NoError(t, err)
+		_, err = io.ReadFull(replies, header)
+		require.NoError(t, err)
+		require.Equal(t, "KBF2", string(header[:4]))
+		require.Equal(t, id, binary.LittleEndian.Uint32(header[4:]))
+		size := binary.LittleEndian.Uint32(header[8:])
+		payload := binary.LittleEndian.Uint32(header[12:])
+		require.LessOrEqual(t, uint64(size)+uint64(payload), uint64(64<<20))
+		body := make([]byte, size)
+		_, err = io.ReadFull(replies, body)
+		require.NoError(t, err)
+		require.NotContains(t, string(body), `"data"`)
 		var out response
-		require.NoError(t, decoder.Decode(&out))
+		require.NoError(t, json.Unmarshal(body, &out))
+		out.Data = make([]byte, payload)
+		_, err = io.ReadFull(replies, out.Data)
+		require.NoError(t, err)
 		return out
 	}
-	require.Equal(t, syscall.EINVAL, call(`{"op":"lookup","id":2,"name":".."}`).Errno)
-	require.Equal(t, syscall.ENOENT, call(`{"op":"lookup","id":2,"name":"absent"}`).Errno)
-	file := call(`{"op":"lookup","id":2,"name":"test"}`).Attr
+	require.Equal(t, syscall.EINVAL, call(`{"op":"lookup","id":2,"name":".."}`, nil).Errno)
+	require.Equal(t, syscall.ENOENT, call(`{"op":"lookup","id":2,"name":"absent"}`, nil).Errno)
+	file := call(`{"op":"lookup","id":2,"name":"test"}`, nil).Attr
 	require.NotNil(t, file)
 	require.EqualValues(t, 3, file.ID)
 	require.EqualValues(t, 0o600, file.Mode)
-	data := call(`{"op":"read","id":3,"length":262144}`).Data
+	data := call(`{"op":"read","id":3,"length":262144}`, nil).Data
 	require.Equal(t, bytes.Repeat([]byte{0, 255}, 128*1024), data)
+
+	// Include newlines, invalid UTF-8 and a value larger than the pipe buffer.
+	const set = `{"op":"setxattr","id":3,"xattr":"test","policy":"set"}`
+	const get = `{"op":"getxattr","id":3,"xattr":"test"}`
+	for _, value := range [][]byte{bytes.Repeat([]byte{0, 255, '\n'}, 128*1024), {}} {
+		require.Zero(t, call(set, value).Errno)
+		out := call(get, nil)
+		require.Zero(t, out.Errno)
+		require.Equal(t, value, out.Data)
+	}
+	require.Zero(t, call(`{"op":"setxattr","id":3,"xattr":"test","policy":"delete"}`, nil).Errno)
+	require.Equal(t, syscall.ENOATTR, call(get, nil).Errno)
 	require.NoError(t, requests.Close())
 	select {
 	case <-m.done:
 		require.NoError(t, m.Wait())
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop when the extension disconnected")
+	}
+}
+
+func TestBadFrame(t *testing.T) {
+	for name, frame := range map[string][]byte{
+		"version":            []byte("KBF1............"),
+		"short header":       []byte("KBF2"),
+		"empty metadata":     testHeader(1, 0, 0),
+		"oversized metadata": testHeader(1, 16<<20+1, 0),
+		"oversized payload":  testHeader(1, 2, ^uint32(0)),
+		"short metadata":     append(testHeader(1, 3, 0), "{}"...),
+		"short payload":      append(testHeader(1, 14, 2), `{"op":"write"}x`...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := startTestMount(t)
+			require.NoError(t, os.WriteFile(filepath.Join(m.dir, "requests-v2"), frame, 0o600))
+			select {
+			case <-m.done:
+				require.Error(t, m.Wait())
+			case <-time.After(5 * time.Second):
+				t.Fatal("server did not reject malformed frame")
+			}
+		})
 	}
 }
 
@@ -143,6 +206,79 @@ func TestControlFileTruncate(t *testing.T) {
 	} {
 		require.ErrorIs(t, s.handle(t.Context(), req, &response{}), syscall.ENOTSUP)
 	}
+}
+
+type syncFile struct {
+	testControlFile
+	syncs int
+	err   error
+}
+
+func (f *syncFile) Fsync(context.Context, *fuse.FsyncRequest) error {
+	f.syncs++
+	return f.err
+}
+
+func TestWriteBatch(t *testing.T) {
+	a, b := &syncFile{}, &syncFile{}
+	s := server{fs: testFS{}, nodes: map[uint64]*node{
+		rootID: {Node: testDir{}},
+		4:      {Node: a, parent: rootID},
+		6:      {Node: b, parent: rootID},
+	}}
+	call := func(op string, id uint64) error {
+		return s.handle(t.Context(), request{Op: op, ID: id}, &response{})
+	}
+	write := func(id uint64) {
+		t.Helper()
+		var out response
+		require.NoError(t, s.handle(t.Context(), request{Op: "write", ID: id, Data: []byte("x")}, &out))
+		require.Equal(t, 1, out.Count)
+	}
+	write(4)
+	write(4)
+	write(6)
+	require.Zero(t, a.syncs)
+	require.Zero(t, b.syncs)
+
+	// A failed volume sync must still flush other files and retry only
+	// the failed one on the next sync.
+	a.err = syscall.ENOSPC
+	require.ErrorIs(t, call("sync", rootID), syscall.ENOSPC)
+	require.Equal(t, 1, a.syncs)
+	require.Equal(t, 1, b.syncs)
+	a.err = nil
+	require.NoError(t, call("sync", rootID))
+	require.Equal(t, 2, a.syncs)
+	require.Equal(t, 1, b.syncs)
+
+	write(6)
+	require.NoError(t, call("release", 4))
+	require.Equal(t, 1, b.syncs)
+	require.NoError(t, call("release", 6))
+	require.Equal(t, 2, b.syncs)
+	require.NoError(t, call("sync", rootID))
+	require.Equal(t, 2, a.syncs)
+	require.Equal(t, 2, b.syncs)
+}
+
+func TestDisconnectFlushesWrites(t *testing.T) {
+	file := &syncFile{err: syscall.ENOSPC}
+	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: file}}, t.TempDir(),
+		t.TempDir(), nil, nil)
+	require.NoError(t, err)
+	defer m.Close()
+	replies, err := os.Open(filepath.Join(m.dir, "replies"))
+	require.NoError(t, err)
+	defer replies.Close()
+
+	// Drop the connection without a release or a volume sync.
+	const meta = `{"op":"write","id":2}`
+	frame := append(testHeader(1, uint32(len(meta)), 1), meta+"x"...)
+	require.NoError(t, os.WriteFile(filepath.Join(m.dir, "requests-v2"), frame, 0o600))
+	require.ErrorIs(t, m.Wait(), syscall.ENOSPC)
+	require.Equal(t, 1, file.writes)
+	require.Equal(t, 1, file.syncs)
 }
 
 func TestInvalidation(t *testing.T) {

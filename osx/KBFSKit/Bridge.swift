@@ -3,9 +3,9 @@
 // license that can be found in the LICENSE file.
 
 import Foundation
+import Synchronization
 
-// Newline-delimited JSON, paired with go/kbfs/libfuse/internal/fskit.
-// Codable and encoding/json both use base64 for binary data.
+// Only metadata passes through Codable. File and xattr bytes follow it verbatim.
 struct Request: Encodable {
     let op: String
     let id: UInt64
@@ -15,7 +15,6 @@ struct Request: Encodable {
     var target: String?
     var offset: Int64?
     var length: Int?
-    var data: Data?
     var mode: UInt32?
     var deleteItem: Bool?
     var deleteChild: Bool?
@@ -44,11 +43,15 @@ struct Reply: Decodable {
     let attr: Entry?
     let parent: UInt64?
     let entries: [Entry]?
-    let data: Data?
     let count: Int?
     let target: String?
     let stats: Stats?
     let xattrs: [String]?
+    var data = Data()
+
+    private enum CodingKeys: String, CodingKey {
+        case errno, attr, parent, entries, count, target, stats, xattrs
+    }
 
     func entry() throws -> Entry {
         guard let attr else { throw POSIXError(.EIO) }
@@ -56,11 +59,11 @@ struct Reply: Decodable {
     }
 }
 
-final class Bridge {
+final class Bridge: Sendable {
     private let requests: FileHandle
     private let replies: FileHandle
     private let changes: FileHandle
-    private let lock = NSLock()
+    private let requestID = Mutex<UInt32>(0)
 
     init(directory: URL) throws {
         func pipe(_ name: String, _ mode: Int32) throws -> FileHandle {
@@ -77,7 +80,7 @@ final class Bridge {
         }
         replies = try pipe("replies", O_RDONLY)
         changes = try pipe("changes", O_RDONLY)
-        requests = try pipe("requests", O_WRONLY)
+        requests = try pipe("requests-v2", O_WRONLY)
         _ = fcntl(requests.fileDescriptor, F_SETNOSIGPIPE, 1)
     }
 
@@ -97,32 +100,69 @@ final class Bridge {
     }
 
     func close() {
-        lock.withLock {
+        requestID.withLock { _ in
             try? requests.close()
             try? replies.close()
         }
     }
 
-    func call(_ request: Request) throws -> Reply {
+    // Paired with go/kbfs/libfuse/internal/fskit. Each frame starts with
+    // KBF2, then little-endian UInt32 request ID, metadata and payload sizes.
+    private static let magic = Data("KBF2".utf8)
+
+    private func readExactly(_ count: Int) throws -> Data {
+        var data = Data(count: count)
+        try data.withUnsafeMutableBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < count {
+                let n = Darwin.read(replies.fileDescriptor, base + offset, count - offset)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { throw POSIXError(.EPIPE) }
+                offset += n
+            }
+        }
+        return data
+    }
+
+    // Last close, unmount and asynchronous sync can't return errors to FSKit.
+    func callAndLogError(_ request: Request) {
+        do {
+            _ = try call(request)
+        } catch {
+            NSLog("KBFS %@ failed: %@", request.op, error.localizedDescription)
+        }
+    }
+
+    func call(_ request: Request, payload: Data = Data()) throws -> Reply {
+        let metadata = try JSONEncoder().encode(request)
+        guard metadata.count + payload.count <= 16 << 20 else { throw POSIXError(.E2BIG) }
         // One outstanding call. Never reuse the stream after a framing or I/O
         // failure, since a delayed reply would belong to the wrong request.
-        var line = try JSONEncoder().encode(request)
-        line.append(0x0a)
-        guard line.count < 16 << 20 else { throw POSIXError(.E2BIG) }
-        let reply = try lock.withLock {
+        let reply = try requestID.withLock { id in
+            id &+= 1
+            var prefix = Self.magic
+            withUnsafeBytes(of: id.littleEndian) { prefix.append(contentsOf: $0) }
+            withUnsafeBytes(of: UInt32(metadata.count).littleEndian) { prefix.append(contentsOf: $0) }
+            withUnsafeBytes(of: UInt32(payload.count).littleEndian) { prefix.append(contentsOf: $0) }
+            prefix.append(metadata)
             do {
-                try requests.write(contentsOf: line)
-                var result = Data()
-                var chunk = [UInt8](repeating: 0, count: 64 * 1024)
-                repeat {
-                    // FileHandle.read(upToCount:) waits for a full buffer on a FIFO.
-                    let count = Darwin.read(replies.fileDescriptor, &chunk, chunk.count)
-                    if count < 0 && errno == EINTR { continue }
-                    guard count > 0 else { throw POSIXError(.EPIPE) }
-                    result.append(chunk, count: count)
-                    guard result.count <= 64 << 20 else { throw POSIXError(.EOVERFLOW) }
-                } while result.last != 0x0a
-                return try JSONDecoder().decode(Reply.self, from: result)
+                try requests.write(contentsOf: prefix)
+                if !payload.isEmpty { try requests.write(contentsOf: payload) }
+                let header = try readExactly(16)
+                guard header.starts(with: Self.magic) else { throw POSIXError(.EPROTO) }
+                let (replyID, size, length) = header.withUnsafeBytes {
+                    ($0.loadUnaligned(fromByteOffset: 4, as: UInt32.self).littleEndian,
+                     Int($0.loadUnaligned(fromByteOffset: 8, as: UInt32.self).littleEndian),
+                     Int($0.loadUnaligned(fromByteOffset: 12, as: UInt32.self).littleEndian))
+                }
+                guard replyID == id else { throw POSIXError(.EPROTO) }
+                guard size > 0, size + length <= 64 << 20 else { throw POSIXError(.EOVERFLOW) }
+                let limit = request.op == "getxattr" ? 8 << 20 : (request.length ?? 0)
+                guard length <= limit else { throw POSIXError(.EPROTO) }
+                var reply = try JSONDecoder().decode(Reply.self, from: readExactly(size))
+                if length > 0 { reply.data = try readExactly(length) }
+                return reply
             } catch {
                 try? requests.close()
                 try? replies.close()

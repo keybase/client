@@ -8,7 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
 
 	fusefs "bazil.org/fuse/fs"
 
@@ -18,6 +22,7 @@ import (
 	"github.com/keybase/client/go/kbfs/libfuse/internal/fskit"
 	"github.com/keybase/client/go/kbfs/libkbfs"
 	"github.com/keybase/client/go/logger"
+	kbmount "github.com/keybase/client/go/mounter"
 )
 
 func startMounting(ctx context.Context,
@@ -31,32 +36,82 @@ func startMounting(ctx context.Context,
 		return errors.New("-use-fskit is incompatible with -use-system-fuse and -local-experimental")
 	}
 
-	// macOS removes the mount directory under /Volumes on eject. Ask the
-	// existing Keybase helper to recreate only the per-user default.
-	if options.MountPoint == kbCtx.GetEnv().GetMountDirDefault() {
-		if _, err := os.Lstat(options.MountPoint); errors.Is(err, os.ErrNotExist) {
-			if err := libnativeinstaller.InstallMountDir(kbCtx.GetRunMode(), log); err != nil {
-				return fmt.Errorf("create FSKit mount directory %q: %w", options.MountPoint, err)
+	for attempt := 0; ; attempt++ {
+		if options.ForceMount {
+			if err := recoverFSKitMount(options.MountPoint); err != nil {
+				return err
 			}
 		}
+		// macOS removes the default mount directory under /Volumes on eject.
+		if options.MountPoint == kbCtx.GetEnv().GetMountDirDefault() {
+			if _, err := os.Lstat(options.MountPoint); errors.Is(err, os.ErrNotExist) {
+				if err := libnativeinstaller.InstallMountDir(kbCtx.GetRunMode(), log); err != nil {
+					return fmt.Errorf("create FSKit mount directory %q: %w", options.MountPoint, err)
+				}
+			}
+		}
+		// A failed load may already have closed the pipes. Retry once with
+		// a fresh server, never after a successfully mounted volume exits.
+		mounted, err := serveFSKit(ctx, config, options, mi)
+		if mounted || !options.ForceMount || attempt > 0 || ctx.Err() != nil {
+			return err
+		}
+		log.Warning("Retrying FSKit mount after %v", err)
 	}
+}
 
+func recoverFSKitMount(dir string) error {
+	source, err := kbmount.FSKitMountSource(dir)
+	if err != nil || source == "" {
+		return err
+	}
+	// stat on a dead mount can still hit the kernel cache. A nonblocking
+	// writer on the request FIFO succeeds only while KBFS has a reader.
+	u, err := url.Parse(source)
+	if err != nil || u.Scheme != "file" || u.Host != "" || !strings.HasPrefix(filepath.Base(u.Path), "kbfs-") {
+		return syscall.EBUSY
+	}
+	entries, err := os.ReadDir(u.Path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeNamedPipe == 0 || !strings.HasPrefix(entry.Name(), "requests") {
+			continue
+		}
+		pipe, err := os.OpenFile(filepath.Join(u.Path, entry.Name()),
+			os.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+		if err == nil {
+			pipe.Close()
+			return syscall.EBUSY
+		}
+		if !errors.Is(err, syscall.ENXIO) && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return kbmount.UnmountFSKit(dir, source, true)
+}
+
+func serveFSKit(ctx context.Context, config libkbfs.Config, options StartOptions,
+	mi *libfs.MountInterrupter,
+) (mounted bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	fs := NewFS(config, nil, options.KbfsParams.Debug, options.PlatformParams)
 	m, err := fs.newFSKitMount(ctx, options.MountPoint, config.StorageRoot())
 	if err != nil {
-		return err
+		return false, err
 	}
+	m.ForceMount = options.ForceMount
 	defer m.Close()
 	fs.LaunchNotificationProcessor(ctx)
 	fs.remoteStatus.Init(ctx, fs.log, config, fs)
 	if err := mi.MountAndSetUnmount(m); err != nil {
-		return err
+		return false, err
 	}
 	err = m.Wait()
 	_ = mi.Done()
-	return err
+	return true, err
 }
 
 // IsFolderList identifies directories where Remove only changes favorites.

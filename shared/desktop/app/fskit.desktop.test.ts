@@ -92,6 +92,38 @@ test('an existing mount needs no registration or restart', async () => {
   expect(mockRun).not.toHaveBeenCalled()
 })
 
+test.each(['EIO', 'ENOTCONN', 'ENXIO', 'ESTALE', 'ETIMEDOUT', 'EINVAL'])(
+  'Try again can restart KBFS after a failed mount probe (%s)',
+  async code => {
+    const stat = jest.spyOn(fs.promises, 'stat').mockRejectedValueOnce(Object.assign(new Error(code), {code}))
+    try {
+      mockRun.mockReturnValueOnce('enabled\n').mockImplementationOnce(() => {
+        fs.writeFileSync(marker, '')
+        return ''
+      })
+      await expect(handleFSKit(resources, {action: 'install', mountDir})).resolves.toBe('mounted')
+      expect(mockRun.mock.calls).toEqual([
+        [helper, [extension]],
+        [path.join(bin, 'keybase'), ['install', '--components=mountdir,kbfs']],
+      ])
+    } finally {
+      stat.mockRestore()
+    }
+  }
+)
+
+test('cached marker attributes do not hide a dead mount', async () => {
+  fs.writeFileSync(marker, '')
+  const open = jest.spyOn(fs.promises, 'open').mockRejectedValueOnce(Object.assign(new Error(), {code: 'EPIPE'}))
+  try {
+    mockRun.mockReturnValueOnce('enabled\n')
+    await expect(handleFSKit(resources, {action: 'status', mountDir})).resolves.toBe('enabled')
+    expect(mockRun.mock.calls).toEqual([[helper, [extension]]])
+  } finally {
+    open.mockRestore()
+  }
+})
+
 test('managing an active extension falls back to Login Items if FSKit cannot open the pane', async () => {
   fs.writeFileSync(marker, '')
   mockRun.mockImplementationOnce(() => {

@@ -9,17 +9,23 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
+
+	"github.com/keybase/client/go/mounter"
 )
 
 // Mount serves one FSPathURLResource. The directory is private to this user,
 // and FSKit grants the sandboxed extension access only for this mount.
 type Mount struct {
+	ForceMount            bool
 	dir, target           string
 	requests, replies     *os.File
 	writer, reader        *os.File
@@ -42,7 +48,7 @@ func pipe(path string) (*os.File, *os.File, error) {
 		return nil, nil, err
 	}
 	// Darwin's Go runtime does not poll FIFOs. O_NONBLOCK is only for
-	// opening the first end; leaving it set makes Scan fail with EAGAIN.
+	// opening the first end; leaving it set makes reads fail with EAGAIN.
 	if err := syscall.SetNonblock(int(r.Fd()), false); err != nil {
 		r.Close()
 		w.Close()
@@ -63,7 +69,8 @@ func New(ctx context.Context, filesystem filesystem, target, storageRoot string,
 	if err != nil {
 		return nil, err
 	}
-	requests, writer, err := pipe(filepath.Join(dir, "requests"))
+	// Prevent older extensions from connecting with incompatible framing.
+	requests, writer, err := pipe(filepath.Join(dir, "requests-v2"))
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, err
@@ -113,6 +120,12 @@ func New(ctx context.Context, filesystem filesystem, target, storageRoot string,
 		defer changes.Close()
 		defer changeReader.Close()
 		m.err = m.serve(ctx, &s)
+		// The extension can exit without sending close or unmount.
+		// Use a fresh request deadline even if the mount was canceled.
+		if len(s.dirty) != 0 {
+			err := s.handle(context.WithoutCancel(ctx), request{Op: "sync", ID: rootID}, &response{})
+			m.err = errors.Join(m.err, err)
+		}
 	}()
 	return m, nil
 }
@@ -134,32 +147,91 @@ func (m *Mount) refresh(path string) {
 	_, _ = root.Lstat(path) // Best effort, the file may already be gone.
 }
 
+// Both directions use "KBF2" and three little-endian uint32s (request ID,
+// JSON length, raw payload length), then the two byte strings. See Bridge.swift.
+const (
+	frameMagic = "KBF2"
+	maxRequest = 16 << 20
+	maxReply   = 64 << 20
+)
+
+func writeReply(w *bufio.Writer, id uint32, out response) error {
+	meta, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	if len(meta)+len(out.Data) > maxReply {
+		return syscall.EOVERFLOW
+	}
+	header := append(w.AvailableBuffer(), frameMagic...)
+	header = binary.LittleEndian.AppendUint32(header, id)
+	header = binary.LittleEndian.AppendUint32(header, uint32(len(meta)))
+	header = binary.LittleEndian.AppendUint32(header, uint32(len(out.Data)))
+	if _, err := w.Write(header); err != nil {
+		return err
+	}
+	if _, err := w.Write(meta); err != nil {
+		return err
+	}
+	if _, err := w.Write(out.Data); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
 func (m *Mount) serve(ctx context.Context, s *server) error {
-	scan := bufio.NewScanner(m.requests)
-	scan.Buffer(nil, 16<<20)
-	enc := json.NewEncoder(m.replies)
-	connected := false
-	for scan.Scan() {
-		if !connected {
-			// Drop the temporary ends so a disconnect yields EOF or EPIPE.
-			m.reader.Close()
-			m.writer.Close()
-			m.changeReader.Close()
-			connected = true
+	in := bufio.NewReader(m.requests)
+	replies := bufio.NewWriter(m.replies)
+	// Drop the temporary ends on the first byte, so a disconnect even
+	// partway through the first header yields EOF or EPIPE.
+	if _, err := in.Peek(1); err != nil && err != io.EOF {
+		return err
+	}
+	m.reader.Close()
+	m.writer.Close()
+	m.changeReader.Close()
+
+	var header [16]byte
+	var body []byte
+	for {
+		if _, err := io.ReadFull(in, header[:]); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if string(header[:4]) != frameMagic {
+			return fmt.Errorf("invalid FSKit frame magic %q", header[:4])
+		}
+		id := binary.LittleEndian.Uint32(header[4:])
+		meta := int(binary.LittleEndian.Uint32(header[8:]))
+		payload := int(binary.LittleEndian.Uint32(header[12:]))
+		if meta == 0 || meta+payload > maxRequest {
+			return syscall.EINVAL
+		}
+		// Only one call is in flight. The FUSE callbacks consume the
+		// request before we reuse the buffer for the next frame.
+		body = slices.Grow(body[:0], meta+payload)[:meta+payload]
+		if _, err := io.ReadFull(in, body); err != nil {
+			return err
 		}
 		var r request
-		if err := json.Unmarshal(scan.Bytes(), &r); err != nil {
+		if err := json.Unmarshal(body[:meta], &r); err != nil {
 			return err
+		}
+		if r.Op == "write" || (r.Op == "setxattr" && r.Policy != "delete") {
+			// A zero-length xattr is a value, distinct from deletion.
+			r.Data = body[meta:len(body):len(body)]
+		} else if payload != 0 {
+			return syscall.EINVAL
 		}
 		var out response
 		if err := s.handle(ctx, r, &out); err != nil {
 			out = response{Errno: errno(err)}
 		}
-		if err := enc.Encode(out); err != nil {
+		if err := writeReply(replies, id, out); err != nil {
 			return err
 		}
 	}
-	return scan.Err()
 }
 
 // Invalidate runs on the KBFS notification processor. Use a separate FIFO:
@@ -179,12 +251,15 @@ func (m *Mount) Mount() error {
 }
 
 func (m *Mount) Unmount() error {
-	select {
-	case <-m.done: // Already ejected.
-		return nil
-	default:
+	source, err := mounter.FSKitMountSource(m.target)
+	if err != nil || source == "" {
+		return err
 	}
-	return exec.Command("/sbin/umount", m.target).Run()
+	// A later mount on the same path belongs to a different server.
+	if filepath.Base(source) != filepath.Base(m.dir) {
+		return nil
+	}
+	return mounter.UnmountFSKit(m.target, source, m.ForceMount)
 }
 
 func (m *Mount) Wait() error {

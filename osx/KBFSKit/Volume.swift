@@ -11,6 +11,7 @@ private final class Item: FSItem {
     private let isKBFSControlFile: Bool
     let isErrorFile: Bool
     var isOpen = false // Protected by Volume.lock.
+    var didWrite = false // Protected by Volume.lock.
 
     init(_ entry: Entry) {
         number = entry.id
@@ -102,11 +103,20 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     }
 
     func mount(options: FSTaskOptions) async throws {}
-    func unmount() async { bridge.close() }
+    func unmount() async {
+        bridge.callAndLogError(Request(op: "sync", id: root))
+        bridge.close()
+    }
     func deactivate(options: FSDeactivateOptions) async throws { bridge.close() }
 
-    // Every successful mutation is already synced by the Go side.
-    func synchronize(flags: FSSyncFlags) async throws {}
+    func synchronize(flags: FSSyncFlags) async throws {
+        let request = Request(op: "sync", id: root)
+        if flags == .noWait {
+            DispatchQueue.global(qos: .utility).async { [bridge] in bridge.callAndLogError(request) }
+        } else {
+            _ = try bridge.call(request)
+        }
+    }
 
     func reclaimItem(_ item: FSItem) async throws {
         let number = try item.item().number
@@ -253,13 +263,15 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
 
     func read(from item: FSItem, at offset: off_t, length: Int, into buffer: FSMutableFileDataBuffer) async throws -> Int {
         let reply = try bridge.call(Request(op: "read", id: item.item().number, offset: offset, length: length))
-        let data = reply.data ?? Data()
+        let data = reply.data
         guard data.count <= length, data.count <= buffer.length else { throw POSIXError(.EIO) }
         return buffer.withUnsafeMutableBytes { data.copyBytes(to: $0) }
     }
 
     func write(contents: Data, to item: FSItem, at offset: off_t) async throws -> Int {
-        let reply = try bridge.call(Request(op: "write", id: item.item().number, offset: offset, data: contents))
+        let file = try item.item()
+        let reply = try bridge.call(Request(op: "write", id: file.number, offset: offset), payload: contents)
+        lock.withLock { file.didWrite = true }
         return reply.count ?? 0
     }
 }
@@ -267,8 +279,7 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
 extension Volume: FSVolume.XattrHandler {
     func xattr(named name: FSFileName, of item: FSItem, context: FSContext) async throws -> FSGetXattrResult {
         let request = try Request(op: "getxattr", id: item.item().number, xattr: name.text())
-        // The Go encoder omits an empty byte string. Absent attributes return ENOATTR.
-        let value = try bridge.call(request).data ?? Data()
+        let value = try bridge.call(request).data
         guard let result = FSGetXattrResult(xattrValue: value) else { throw POSIXError(.EIO) }
         return result
     }
@@ -284,8 +295,9 @@ extension Volume: FSVolume.XattrHandler {
         @unknown default: throw POSIXError(.EINVAL)
         }
         guard (value?.count ?? 0) <= maximumXattrSize else { throw POSIXError(.E2BIG) }
-        _ = try bridge.call(Request(op: "setxattr", id: item.item().number, data: value,
-                                    xattr: name.text(), policy: operation))
+        guard operation == "delete" || value != nil else { throw POSIXError(.EINVAL) }
+        let request = try Request(op: "setxattr", id: item.item().number, xattr: name.text(), policy: operation)
+        _ = try bridge.call(request, payload: operation == "delete" ? Data() : (value ?? Data()))
         guard let result = FSSetXattrResult(freeSpace: nil) else { throw POSIXError(.EIO) }
         return result
     }
@@ -326,7 +338,7 @@ extension Volume: FSVolume.AccessCheckHandler {
 }
 
 extension Volume: FSVolume.DataCacheHandler {
-    // KBFS synchronizes every write. Allow cached reads until KBFS
+    // Forward writes directly to KBFS. Allow cached reads until KBFS
     // reports an external change to this file or directory.
     func open(_ item: FSItem, modes: FSVolume.OpenModes, cacheMode: FSVolume.DataCacheMode,
               context: FSContext) async throws -> FSOpenItemResult {
@@ -343,11 +355,15 @@ extension Volume: FSVolume.DataCacheHandler {
     // DataCacheHandler gets one close when the last reference is released.
     func close(_ item: FSItem, context: FSContext) async {
         guard let file = item as? Item else { return }
-        lock.withLock { file.isOpen = false }
-        if file.isErrorFile {
-            _ = try? bridge.call(Request(op: "release", id: file.number))
-            invalidate(file.number)
+        let release = lock.withLock {
+            file.isOpen = false
+            defer { file.didWrite = false }
+            return file.didWrite || file.isErrorFile
         }
+        if release {
+            bridge.callAndLogError(Request(op: "release", id: file.number))
+        }
+        if file.isErrorFile { invalidate(file.number) }
     }
 
     private func invalidate(_ id: UInt64) {

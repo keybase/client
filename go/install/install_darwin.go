@@ -771,12 +771,19 @@ func InstallKBFS(context Context, binPath string, force bool, skipMountIfNotAvai
 		return err
 	}
 
+	// A dead FSKit volume may fail stat. Let KBFS recover it instead of
+	// starting permanently with -mount-type=none.
+	source, err := mounter.FSKitMountSource(mountDir)
+	if err != nil {
+		return err
+	}
 	skipMount := false
-	if _, err = os.Stat(mountDir); err != nil {
-		if skipMountIfNotAvailable {
+	if source == "" {
+		if _, err = os.Stat(mountDir); err != nil {
+			if !skipMountIfNotAvailable {
+				return err
+			}
 			skipMount = true
-		} else {
-			return err
 		}
 	}
 
@@ -937,22 +944,32 @@ func UninstallKBFSOnStop(context Context, log Log) error {
 
 func unmount(mountDir string, forceUnmount bool, log Log) error {
 	log.Debug("Checking if mounted: %s", mountDir)
-	if _, serr := os.Stat(mountDir); os.IsNotExist(serr) {
-		return nil
-	}
-
-	mounted, err := mounter.IsMounted(mountDir, log)
+	source, err := mounter.FSKitMountSource(mountDir)
 	if err != nil {
 		return err
 	}
-	log.Debug("Mounted: %s", strconv.FormatBool(mounted))
-	if mounted {
-		err = mounter.Unmount(mountDir, forceUnmount, log)
+	if source != "" {
+		if err := mounter.UnmountFSKit(mountDir, source, forceUnmount); err != nil {
+			return err
+		}
+	} else {
+		mounted, err := mounter.IsMounted(mountDir, log)
+		if os.IsNotExist(err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
+		if mounted {
+			if err := mounter.Unmount(mountDir, forceUnmount, log); err != nil {
+				return err
+			}
+		}
 	}
 	empty, err := libkb.IsDirEmpty(mountDir)
+	if os.IsNotExist(err) {
+		return nil // macOS removed the mount point on eject.
+	}
 	if err != nil {
 		return err
 	}

@@ -33,6 +33,7 @@ type filesystem interface {
 type server struct {
 	fs          filesystem
 	nodes       map[uint64]*node
+	dirty       map[uint64]fs.Node
 	ids         map[entry]uint64
 	next        uint64
 	attrs       *leveldb.DB
@@ -79,7 +80,7 @@ type request struct {
 	Target        string
 	Offset        int64
 	Length        int
-	Data          []byte
+	Data          []byte `json:"-"`
 	Mode          *uint32
 	DeleteItem    bool
 	DeleteChild   bool
@@ -104,7 +105,7 @@ type response struct {
 	Parent  uint64               `json:"parent,omitempty"`
 	Attr    *attr                `json:"attr,omitempty"`
 	Entries []attr               `json:"entries,omitempty"`
-	Data    []byte               `json:"data,omitempty"`
+	Data    []byte               `json:"-"`
 	Count   int                  `json:"count,omitempty"`
 	Target  string               `json:"target,omitempty"`
 	Stats   *fuse.StatfsResponse `json:"stats,omitempty"`
@@ -247,11 +248,25 @@ func read(ctx context.Context, node fs.Node, req request) ([]byte, error) {
 	return nil, syscall.ENOTSUP
 }
 
-// Write through so a successful volume sync has no pending writes.
+// Metadata mutations still sync immediately. File data is batched by KBFS.
 func syncNode(ctx context.Context, n fs.Node) error {
 	if f, ok := n.(fs.NodeFsyncer); ok {
 		return f.Fsync(ctx, &fuse.FsyncRequest{Header: fuse.Header{Pid: uint32(os.Getpid())}})
 	}
+	return nil
+}
+
+// FSKit syncs the whole volume. Keep failed writes pending for a later
+// sync, including when the last close couldn't report an error to macOS.
+func (s *server) syncFile(ctx context.Context, id uint64) error {
+	n := s.dirty[id]
+	if n == nil {
+		return nil
+	}
+	if err := syncNode(ctx, n); err != nil {
+		return err
+	}
+	delete(s.dirty, id)
 	return nil
 }
 
@@ -287,7 +302,18 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if r.DeleteChild {
 			return s.checkDeleteChild(ctx, item)
 		}
+	case "sync":
+		var firstErr error
+		for id := range s.dirty {
+			if err := s.syncFile(ctx, id); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		return firstErr
 	case "release":
+		if err := s.syncFile(ctx, r.ID); err != nil {
+			return err
+		}
 		if h, ok := n.(fs.HandleReleaser); ok {
 			return h.Release(ctx, &fuse.ReleaseRequest{})
 		}
@@ -352,7 +378,12 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 			return err
 		}
 		out.Count = resp.Size
-		return syncNode(ctx, n)
+		if _, ok := n.(fs.NodeFsyncer); ok && resp.Size > 0 {
+			if s.dirty == nil {
+				s.dirty = make(map[uint64]fs.Node)
+			}
+			s.dirty[r.ID] = n
+		}
 	case "setattr":
 		set, ok := n.(fs.NodeSetattrer)
 		if !ok {

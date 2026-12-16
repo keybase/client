@@ -6,6 +6,7 @@ package libfuse
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/keybase/client/go/kbfs/libkbfs"
 	"github.com/keybase/client/go/kbfs/tlf"
 	"github.com/keybase/client/go/logger"
+	kbmount "github.com/keybase/client/go/mounter"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -86,6 +88,112 @@ func watchGrowth(t *testing.T, f *os.File) func() {
 			return
 		}
 	}
+}
+
+func TestFSKitMountDetection(t *testing.T) {
+	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		t.Skip("requires a mounted FSKit volume")
+	}
+	ctx := libcontext.BackgroundContextWithCancellationDelayer()
+	defer testCleanupDelayer(ctx, t)
+	config := libkbfs.MakeTestConfigOrBust(t, "alice")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
+	mnt, _, cancel := makeFS(ctx, t, config)
+	defer mnt.Close()
+	defer cancel()
+	log := logger.NewTestLogger(t)
+	mounted, err := kbmount.IsMounted(mnt.Dir, log)
+	require.NoError(t, err)
+	require.True(t, mounted)
+	mounted, err = kbmount.IsMounted(filepath.Join(mnt.Dir, PrivateName), log)
+	require.NoError(t, err)
+	require.False(t, mounted)
+
+	source, err := kbmount.FSKitMountSource(mnt.Dir)
+	require.NoError(t, err)
+	require.NotEmpty(t, source)
+	// Neither a stale reference nor a second KBFS process may evict a
+	// live volume, even if it was started with -mount-type=force.
+	require.ErrorIs(t, kbmount.UnmountFSKit(mnt.Dir, source+"old", true), unix.ESTALE)
+	require.ErrorIs(t, recoverFSKitMount(mnt.Dir), unix.EBUSY)
+	require.NoError(t, kbmount.UnmountFSKit(mnt.Dir, source, false))
+	source, err = kbmount.FSKitMountSource(mnt.Dir)
+	require.NoError(t, err)
+	require.Empty(t, source)
+}
+
+func TestFSKitBinaryIO(t *testing.T) {
+	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		t.Skip("requires a mounted FSKit volume")
+	}
+	ctx := libcontext.BackgroundContextWithCancellationDelayer()
+	defer testCleanupDelayer(ctx, t)
+	config := libkbfs.MakeTestConfigOrBust(t, "alice")
+	// This write exceeds the dirty block cache. Use the same background
+	// flusher as a real mount so a later chunk can get write permission.
+	config.SetDoBackgroundFlushes(true)
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
+	mnt, _, cancel := makeFS(ctx, t, config)
+	defer mnt.Close()
+	defer cancel()
+
+	name := filepath.Join(mnt.Dir, PrivateName, "alice", "binary")
+	// Cross pipe and filesystem block boundaries with a short final chunk.
+	data := bytes.Repeat([]byte{0, 0xff, '\n', '\r', 0x80}, 256*1024+1)
+	require.NoError(t, os.WriteFile(name, data, 0o600))
+	syncFilename(t, name)
+	got, err := os.ReadFile(name)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(data, got), "binary file contents changed")
+
+	const key = "com.keybase.test.binary"
+	for _, value := range [][]byte{data[:8193], {}} {
+		require.NoError(t, unix.Setxattr(name, key, value, 0))
+		buf := make([]byte, len(value)+1)
+		n, err := unix.Getxattr(name, key, buf)
+		require.NoError(t, err)
+		require.Equal(t, value, buf[:n])
+	}
+	require.NoError(t, unix.Removexattr(name, key))
+	_, err = unix.Getxattr(name, key, nil)
+	require.ErrorIs(t, err, unix.ENOATTR)
+}
+
+func TestFSKitWriteSync(t *testing.T) {
+	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		t.Skip("requires a mounted FSKit volume")
+	}
+	ctx := libcontext.BackgroundContextWithCancellationDelayer()
+	defer testCleanupDelayer(ctx, t)
+	config := libkbfs.MakeTestConfigOrBust(t, "alice")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
+	mnt, _, cancel := makeFS(ctx, t, config)
+	defer mnt.Close()
+	defer cancel()
+
+	// Test configs disable the background flusher, so only the mount
+	// can make these writes clean.
+	root := libkbfs.GetRootNodeOrBust(ctx, t, config, "alice", tlf.Private)
+	dirty := func() bool {
+		t.Helper()
+		status, _, err := config.KBFSOps().FolderStatus(ctx, root.GetFolderBranch())
+		require.NoError(t, err)
+		return len(status.DirtyPaths) != 0
+	}
+	f, err := os.Create(filepath.Join(mnt.Dir, PrivateName, "alice", "batch"))
+	require.NoError(t, err)
+	defer f.Close()
+	for range 3 {
+		_, err = f.WriteString("chunk")
+		require.NoError(t, err)
+	}
+	require.True(t, dirty(), "writes should be batched")
+	require.NoError(t, f.Sync())
+	require.False(t, dirty(), "fsync should flush before returning")
+	_, err = f.WriteString("last")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.False(t, dirty(), "last close should flush outstanding writes")
 }
 
 func TestFSKitTailAcrossMounts(t *testing.T) {

@@ -2,6 +2,10 @@
 
 KeybaseFS is an FSKit extension inside `Keybase.app`. It forwards file operations over two private named pipes to the existing KBFS Go callbacks. The FSKit mount uses Apple's `/sbin/mount -F -t kbfs`. It needs macOS 27 or later and uses no macFUSE library, mount helper, or kernel extension.
 
+Each request and reply starts with `KBF2` and three little-endian 32-bit fields giving the request ID, metadata length and payload length. JSON metadata comes first, followed by raw file or extended attribute bytes. Calls are serialized and the extension checks the ID on each reply. Rebuild the extension and KBFS together. The versioned request pipe (`requests-v2`) prevents older versions from reading the new format. This protocol is local to the Mac and does not change the shared KBFS format.
+
+KBFS batches file writes with its background flusher. A blocking FSKit volume sync waits for pending writes and reports errors. Last close flushes the file, and unmount or a lost connection flushes any remaining writes. With journaling enabled, a successful sync commits to the local journal. Uploads can continue in the background.
+
 KBFS sends changes from other clients and the local Keybase service over a third pipe. The extension uses `FSVolume.DataCacheHandler` and `setCacheState` with `.pushInvalidate` to clear cached data, attributes, and directory names for each affected item. Keeping notifications separate lets the kernel issue requests while a flush is in progress.
 
 For an open file, the extension then asks KBFS to queue a single `stat` through the mount. This updates the kernel's file size and wakes readers waiting in `kqueue` when the file grows. The lookup runs on the notification queue because it can call back into the extension.
