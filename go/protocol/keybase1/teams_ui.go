@@ -25,10 +25,16 @@ type ConfirmInviteLinkAcceptArg struct {
 	Details   InviteLinkDetails `codec:"details" json:"details"`
 }
 
+type TeamTreeMembershipsPartialArg struct {
+	SessionID  int                `codec:"sessionID" json:"sessionID"`
+	Membership TeamTreeMembership `codec:"membership" json:"membership"`
+}
+
 type TeamsUiInterface interface {
 	ConfirmRootTeamDelete(context.Context, ConfirmRootTeamDeleteArg) (bool, error)
 	ConfirmSubteamDelete(context.Context, ConfirmSubteamDeleteArg) (bool, error)
 	ConfirmInviteLinkAccept(context.Context, ConfirmInviteLinkAcceptArg) (bool, error)
+	TeamTreeMembershipsPartial(context.Context, TeamTreeMembershipsPartialArg) error
 }
 
 func TeamsUiProtocol(i TeamsUiInterface) rpc.Protocol {
@@ -80,6 +86,21 @@ func TeamsUiProtocol(i TeamsUiInterface) rpc.Protocol {
 					return
 				},
 			},
+			"teamTreeMembershipsPartial": {
+				MakeArg: func() any {
+					var ret [1]TeamTreeMembershipsPartialArg
+					return &ret
+				},
+				Handler: func(ctx context.Context, args any) (ret any, err error) {
+					typedArgs, ok := args.(*[1]TeamTreeMembershipsPartialArg)
+					if !ok {
+						err = rpc.NewTypeError((*[1]TeamTreeMembershipsPartialArg)(nil), args)
+						return
+					}
+					err = i.TeamTreeMembershipsPartial(ctx, typedArgs[0])
+					return
+				},
+			},
 		},
 	}
 }
@@ -100,5 +121,10 @@ func (c TeamsUiClient) ConfirmSubteamDelete(ctx context.Context, __arg ConfirmSu
 
 func (c TeamsUiClient) ConfirmInviteLinkAccept(ctx context.Context, __arg ConfirmInviteLinkAcceptArg) (res bool, err error) {
 	err = c.Cli.Call(ctx, "keybase.1.teamsUi.confirmInviteLinkAccept", []any{__arg}, &res, 0*time.Millisecond)
+	return
+}
+
+func (c TeamsUiClient) TeamTreeMembershipsPartial(ctx context.Context, __arg TeamTreeMembershipsPartialArg) (err error) {
+	err = c.Cli.Notify(ctx, "keybase.1.teamsUi.teamTreeMembershipsPartial", []any{__arg}, 0*time.Millisecond)
 	return
 }

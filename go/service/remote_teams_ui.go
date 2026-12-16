@@ -35,3 +35,8 @@ func (r *RemoteTeamsUI) ConfirmInviteLinkAccept(ctx context.Context, arg keybase
 	arg.SessionID = r.sessionID
 	return r.cli.ConfirmInviteLinkAccept(ctx, arg)
 }
+
+func (r *RemoteTeamsUI) TeamTreeMembershipsPartial(ctx context.Context, arg keybase1.TeamTreeMembershipsPartialArg) error {
+	arg.SessionID = r.sessionID
+	return r.cli.TeamTreeMembershipsPartial(ctx, arg)
+}

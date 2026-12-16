@@ -482,8 +482,8 @@ const refreshEntry = (e: Entry) => {
  * answer, so it finishes and one more follows it: a burst of notices costs at most two loads.
  * Entries no screen is loading reload when one next mounts. `key` narrows it to one entry.
  * debounceMs is for notices that keep coming (one per message in a busy team): the first reloads
- * at once, and the rest reload once, debounceMs after the last of them. Two notice reloads are
- * never closer than debounceMs.
+ * at once, and the rest reload once, debounceMs after the last of them. Two notice reloads are never
+ * closer than debounceMs.
  */
 export const refreshMethod = (method: string, key?: string, debounceMs = 0) => {
   const notice = currentNotice()
