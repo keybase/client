@@ -26,7 +26,7 @@ named still needs its own entry.
 
 - **Files:** `src/views/useHeaderConfigProps.tsx`, `lib/module/views/useHeaderConfigProps.js` (the `ScreenStackHeaderCenterView` style)
 - **Why:** `UINavigationBar` takes a custom title view's size at its first layout and never lays out one that was zero-sized then. A `headerTitle` whose content arrives later (names not loaded on a cold start into a chat thread) stayed blank until the bar was rebuilt. `minWidth: 1, minHeight: 1` on the title view covers every custom title in the app. Added in #29893; there is no app-side fallback.
-- **Upstream:** not reported (checked 2026-11-12).
+- **Upstream:** not reported (checked 2026-12-16).
 - **Remove when:** native-stack or react-native-screens lays out a title view that grows from zero on its own.
 - **Check:** iOS, without the hunk: hold the chat title empty for a few seconds after a cold start into a thread, then let the names load. The title must appear without leaving the screen.
 
@@ -34,7 +34,7 @@ named still needs its own entry.
 
 - **Files:** `src/views/useHeaderConfigProps.tsx`, `lib/module/views/useHeaderConfigProps.js` (`hideBackButton`)
 - **Why:** with `headerBackVisible: true` (our iOS default) react-native-screens renders `unstable_headerLeftItems` next to the native back button, so a screen with its own Cancel or Back item shows two. Non-empty left items now own the slot; an empty array keeps the native back button. The invariant is documented above `nativeBackHeaderItem` in `common-adapters/header-buttons.tsx`.
-- **Upstream:** not reported; this is a behavior we want, not an upstream bug (checked 2026-11-12).
+- **Upstream:** not reported; this is a behavior we want, not an upstream bug (checked 2026-12-16).
 - **Remove when:** native-stack gives left items that meaning itself, or `unstable_headerLeftItems` is replaced by an API with a documented relation to the back button. Otherwise it stays.
 - **Check:** iOS, without the hunk: a pushed screen with a custom left item (not a modal) must show one left button, not two.
 
@@ -46,7 +46,7 @@ named still needs its own entry.
 - **Why:** `react-native-worklets` Bundle Mode writes `react-native-worklets/.worklets/<hash>.js` during the babel transform. Metro's file map never crawled those files, so bundling fails with `Failed to get the SHA-1 for: .../.worklets/<n>.js`. The hunk hands such paths a throwaway hash.
 - **Upstream:** not ours. It is the patch worklets ships for Bundle Mode, in `software-mansion/react-native-reanimated` under `packages/react-native-worklets/bundleMode/patches/patch-package/`; ours is its `metro+0.88.0+001+bundle-mode.patch`. That directory's `metro-dev-bytecode` and `metro-config` 0.88 patches are only for the optional development-bytecode setup, which we don't use (checked 2026-12-14: upstream still has no 0.88.1+ patch; the 0.88.0 hunk applies unchanged to 0.88.2).
 - **Remove when:** worklets stops shipping the metro patch (Metro supports these modules natively), or we turn Bundle Mode off (`worklets.staticFeatureFlags.BUNDLE_MODE_ENABLED` in `package.json`).
-- **Check:** on a metro bump, re-take the hunk from that upstream directory rather than porting ours. Confirm the patch landed on the copy Expo bundles with (`require.resolve('@expo/metro/metro/node-haste/DependencyGraph')`; there must be one metro install: the `**/metro*` resolutions in `package.json` hold every copy on the version Expo's `@expo/metro` pins), then `rm -f node_modules/react-native-worklets/.worklets/*.js` and run `expo export:embed --reset-cache`.
+- **Check:** on a metro bump, re-take the hunk from that upstream directory rather than porting ours. Confirm the patch landed on the copy Expo bundles with (`require.resolve('@expo/metro/metro/node-haste/DependencyGraph')`; there must be one metro install: `find node_modules -maxdepth 5 -path '*/node_modules/metro*/package.json'` prints nothing. If `@expo/metro` pins a newer Metro than `react-native` asks for, pin `**/metro*` in `resolutions` to that version), then `rm -f node_modules/react-native-worklets/.worklets/*.js` and run `expo export:embed --reset-cache`.
 
 ## metro-runtime
 

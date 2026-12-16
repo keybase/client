@@ -1,8 +1,8 @@
 diff --git a/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js b/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js
-index 8ca77e4..367cab4 100644
+index fb19c7c..91c7bc5 100644
 --- a/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js
 +++ b/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js
-@@ -314,6 +314,10 @@ export function useHeaderConfigProps({
+@@ -315,6 +315,10 @@ export function useHeaderConfigProps({
          hidesSharedBackground: headerLeftBackgroundVisible === false,
          children: headerLeftElement
        }) : null, headerTitleElement != null ? /*#__PURE__*/_jsx(ScreenStackHeaderCenterView, {
@@ -13,7 +13,7 @@ index 8ca77e4..367cab4 100644
          children: headerTitleElement
        }) : null]
      }) : /*#__PURE__*/_jsxs(_Fragment, {
-@@ -383,7 +387,9 @@ export function useHeaderConfigProps({
+@@ -384,7 +388,9 @@ export function useHeaderConfigProps({
      direction,
      disableBackButtonMenu: headerBackButtonMenuEnabled === false,
      hidden: headerShown === false,
@@ -25,10 +25,10 @@ index 8ca77e4..367cab4 100644
      largeTitle: headerLargeTitleEnabled,
      largeTitleBackgroundColor,
 diff --git a/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx b/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx
-index aaf684d..f8de7cb 100644
+index fc4b06d..722350e 100644
 --- a/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx
 +++ b/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx
-@@ -455,7 +455,10 @@ export function useHeaderConfigProps({
+@@ -450,7 +450,10 @@ export function useHeaderConfigProps({
              </ScreenStackHeaderLeftView>
            ) : null}
            {headerTitleElement != null ? (
@@ -40,7 +40,7 @@ index aaf684d..f8de7cb 100644
                {headerTitleElement}
              </ScreenStackHeaderCenterView>
            ) : null}
-@@ -556,7 +559,10 @@ export function useHeaderConfigProps({
+@@ -551,7 +554,10 @@ export function useHeaderConfigProps({
      direction,
      disableBackButtonMenu: headerBackButtonMenuEnabled === false,
      hidden: headerShown === false,
