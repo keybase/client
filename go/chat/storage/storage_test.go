@@ -772,6 +772,38 @@ func TestStorageFetchMessages(t *testing.T) {
 	require.Equal(t, 1, nils, "wrong number of nils")
 }
 
+func TestStorageFetchMessagesEvictedBlock(t *testing.T) {
+	tc, storage, uid := setupStorageTest(t, "evictedBlock")
+	defer tc.Cleanup()
+	convID := MakeConvID()
+	msgs := []chat1.MessageUnboxed{MakeText(2*blockSize, "newer"), MakeText(blockSize, "older")}
+	mustMerge(t, storage, convID, uid, msgs)
+
+	// Evict the older block but keep the index and the newer block.
+	be := newBlockEngine(tc.Context())
+	require.NoError(t, tc.G.LocalChatDb.Delete(be.makeBlockKey(convID, uid, 1)))
+	blockEngineMemCache.blockCache.Remove(blockEngineMemCache.key(uid, convID, 1))
+
+	bi, err := be.readBlockIndex(t.Context(), convID, uid)
+	require.NoError(t, err)
+	_, err = be.readBlock(t.Context(), bi, 1)
+	require.IsType(t, MissError{}, err)
+
+	ids := []chat1.MessageID{blockSize, 2 * blockSize}
+	got, err := storage.FetchMessages(t.Context(), convID, uid, ids)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Nil(t, got[0])
+	require.NotNil(t, got[1])
+
+	mustMerge(t, storage, convID, uid, msgs[1:])
+	got, err = storage.FetchMessages(t.Context(), convID, uid, ids)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.NotNil(t, got[0])
+	require.NotNil(t, got[1])
+}
+
 func TestStorageClearMessages(t *testing.T) {
 	tc, storage, uid := setupStorageTest(t, "clearMessages")
 	defer tc.Cleanup()
