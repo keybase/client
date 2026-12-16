@@ -64,10 +64,12 @@ const refreshDriverStatusImpl = async (
   previousDriverStatus: T.FS.DriverStatus,
   setDriverStatus: (driverStatus: T.FS.DriverStatus) => void,
   refreshMountDirs: (driverStatus: T.FS.DriverStatus) => Promise<{directMountDir: string}>,
-  errorToActionOrThrow: (error: unknown, path?: T.FS.Path) => void
+  errorToActionOrThrow: (error: unknown, path?: T.FS.Path) => void,
+  initialCheck?: AbortSignal
 ) => {
   try {
-    const refreshedDriverStatus = await refreshDriverStatusInPlatform()
+    const refreshedDriverStatus = await refreshDriverStatusInPlatform(initialCheck ? 'initialStatus' : 'status')
+    if (initialCheck?.aborted) return
     const driverStatus =
       previousDriverStatus.type === T.FS.DriverStatusType.Disabled &&
       previousDriverStatus.kextPermissionError &&
@@ -209,20 +211,20 @@ export const SystemFileManagerIntegrationProvider = ({
     }
   })
 
-  const refreshDriverStatus = React.useEffectEvent(async () => {
+  const refreshDriverStatus = React.useEffectEvent(async (initialCheck?: AbortSignal) => {
     await refreshDriverStatusImpl(
       sfmiStateRef.current.driverStatus,
       setDriverStatus,
       refreshMountDirsDesktop,
-      defaultErrorToActionOrThrow
+      defaultErrorToActionOrThrow,
+      initialCheck
     )
   })
 
   const refreshDriverStatusDesktop = React.useEffectEvent(() => {
-    const f = async () => {
-      await refreshDriverStatus()
-    }
-    C.ignorePromise(f())
+    // Focus and Settings refreshes mustn't race the check started on connection.
+    if (C.isFSKitMac && sfmiStateRef.current.driverStatus.type === T.FS.DriverStatusType.Unknown) return
+    C.ignorePromise(refreshDriverStatus())
   })
 
   const reloadSfmi = React.useEffectEvent(() => {
@@ -335,7 +337,9 @@ export const SystemFileManagerIntegrationProvider = ({
       return
     }
     loadSettings()
-    refreshDriverStatusDesktop()
+    const initialCheck = C.isFSKitMac ? new AbortController() : undefined
+    C.ignorePromise(refreshDriverStatus(initialCheck?.signal))
+    return () => initialCheck?.abort()
   }, [connected])
 
   React.useEffect(() => {

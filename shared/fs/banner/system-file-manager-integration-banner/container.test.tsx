@@ -13,13 +13,13 @@ import {resetAllStores} from '@/util/zustand'
 import Banner from './container'
 
 const mountDir = '/Volumes/Keybase (test)'
-const showBanner = async () => {
+const showBanner = async (sfmiBannerDismissed = false) => {
   jest.spyOn(Daemon, 'useKbfsDaemonStatus').mockReturnValue({
     onlineStatus: T.FS.KbfsDaemonOnlineStatus.Online,
     rpcStatus: T.FS.KbfsDaemonRpcStatus.Connected,
   })
   const fake = installFakeEngine()
-  fake.answer('keybase.1.SimpleFS.simpleFSSettings', () => ({sfmiBannerDismissed: false}))
+  fake.answer('keybase.1.SimpleFS.simpleFSSettings', () => ({sfmiBannerDismissed}))
   fake.answer('keybase.1.SimpleFS.simpleFSSetSfmiBannerDismissed', () => null)
   fake.answer('keybase.1.kbfsMount.GetCurrentMountDir', () => mountDir)
   fake.answer('keybase.1.kbfsMount.GetPreferredMountDirs', () => [mountDir])
@@ -55,13 +55,48 @@ test('macOS 26 still shows the FUSE consent checkbox', async () => {
   expect(screen.queryByText(/KeybaseFS/)).toBeNull()
 })
 
+test('macOS 27 keeps the install prompt hidden while the initial mount check is pending', async () => {
+  jest.replaceProperty(Platform, 'isFSKitMac', true)
+  const check = Promise.withResolvers<T.FS.FSKitStatus>()
+  const darwinFSKit = jest.fn().mockReturnValue(check.promise)
+  KB2.functions.darwinFSKit = darwinFSKit
+  await showBanner()
+  expect(screen.getByText('Checking Finder integration…')).toBeTruthy()
+  expect(screen.queryByText('Install KeybaseFS')).toBeNull()
+  act(() => useShellState.getState().dispatch.changedFocus(false))
+  act(() => useShellState.getState().dispatch.changedFocus(true))
+  await flush()
+  expect(darwinFSKit).toHaveBeenCalledTimes(1)
+  expect(darwinFSKit).toHaveBeenCalledWith({action: 'initialStatus', mountDir})
+  await act(async () => {
+    check.resolve('mounted')
+    await check.promise
+  })
+  await flush()
+  expect(screen.queryByText('Checking Finder integration…')).toBeNull()
+  expect(screen.getByText(/Keybase is enabled in your Finder/)).toBeTruthy()
+})
+
+test('a dismissed banner stays hidden during the initial mount check', async () => {
+  jest.replaceProperty(Platform, 'isFSKitMac', true)
+  const check = Promise.withResolvers<T.FS.FSKitStatus>()
+  KB2.functions.darwinFSKit = jest.fn().mockReturnValue(check.promise)
+  await showBanner(true)
+  expect(screen.queryByText('Checking Finder integration…')).toBeNull()
+  await act(async () => {
+    check.resolve('unregistered')
+    await check.promise
+  })
+  expect(screen.queryByText('Install KeybaseFS')).toBeNull()
+})
+
 test('macOS 27 offers registration and reconnects when the user returns after approval', async () => {
   jest.replaceProperty(Platform, 'isFSKitMac', true)
   let status: T.FS.FSKitStatus = 'unregistered'
   const actions: string[] = []
   KB2.functions.darwinFSKit = async ({action}) => {
     await tick()
-    if (action !== 'status') actions.push(action)
+    actions.push(action)
     if (action === 'install') status = 'disabled'
     if (action === 'resume' && status === 'enabled') status = 'mounted'
     return status
@@ -71,13 +106,13 @@ test('macOS 27 offers registration and reconnects when the user returns after ap
   expect(screen.getByText(/Login Items & Extensions/)).toBeTruthy()
   fireEvent.click(screen.getByText('Install KeybaseFS'))
   await flush(12)
-  expect(actions).toEqual(['install'])
+  expect(actions).toEqual(['initialStatus', 'install'])
   expect(screen.getByText('Open System Settings')).toBeTruthy()
   act(() => useShellState.getState().dispatch.changedFocus(false))
   status = 'enabled'
   act(() => useShellState.getState().dispatch.changedFocus(true))
   await flush(20)
-  expect(actions).toEqual(['install', 'resume'])
+  expect(actions).toEqual(['initialStatus', 'install', 'resume', 'status'])
   expect(screen.getByText(/Keybase is enabled in your Finder/)).toBeTruthy()
   expect(fake.calls.filter(c => c.method.startsWith('keybase.1.install.'))).toEqual([])
 })
@@ -95,9 +130,12 @@ test('backing out of Settings leaves a working button and does not prompt again 
     await flush(10)
   }
   expect(screen.getByText('Open System Settings')).toBeTruthy()
-  expect(darwinFSKit.mock.calls.map(([request]) => request.action).filter(a => a !== 'status')).toEqual([
+  expect(darwinFSKit.mock.calls.map(([request]) => request.action)).toEqual([
+    'initialStatus',
     'install',
     'resume',
+    'status',
+    'status',
   ])
 })
 

@@ -22,6 +22,21 @@ const SFMIContainer = (op: OwnProps) => {
   const alwaysShow = op.alwaysShow
 
   if (!FS.sfmiInfoLoaded({loaded: settingsLoaded}, driverStatus)) {
+    if (C.isFSKitMac && (alwaysShow || (settingsLoaded && !sfmiBannerDismissed))) {
+      return (
+        <Kb.Box2
+          direction="horizontal"
+          fullWidth={true}
+          centerChildren={true}
+          gap="tiny"
+          padding="small"
+          testID={TestIDs.FILES_SFMI_BANNER}
+        >
+          <Kb.ProgressIndicator type="Small" />
+          <Kb.Text type="BodySmall">Checking Finder integration…</Kb.Text>
+        </Kb.Box2>
+      )
+    }
     return alwaysShow ? (
       <Banner
         background={Background.Blue}

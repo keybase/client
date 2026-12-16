@@ -105,13 +105,15 @@ const requestFSKit = async (action: FSKitRequest['action']) => {
   return darwinFSKit({action, mountDir})
 }
 
-export const refreshDriverStatusDesktop = async (): Promise<T.FS.DriverStatus> => {
+export const refreshDriverStatusDesktop = async (
+  action: 'initialStatus' | 'status' = 'status'
+): Promise<T.FS.DriverStatus> => {
   if (isMobile) {
     return Constants.defaultDriverStatus
   }
   if (isFSKitMac) {
     try {
-      const fsKit = await requestFSKit('status')
+      const fsKit = await requestFSKit(action)
       return fsKit === 'mounted'
         ? Constants.emptyDriverStatusEnabled
         : {...Constants.emptyDriverStatusDisabled, fsKit}

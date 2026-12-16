@@ -42,6 +42,16 @@ export const handleFSKit = async (
   if (await mounted(mountDir)) return 'mounted'
   if (!fs.existsSync(extension) || !fs.existsSync(helper)) return 'unavailable'
 
+  // KBFS connects to the service before macOS finishes mounting. Give the
+  // volume a chance to appear before asking about this app's registration.
+  if (action === 'initialStatus') {
+    const intervalMs = 250
+    for (let elapsed = 0; elapsed < 3000; elapsed += intervalMs) {
+      await delay(intervalMs)
+      if (await mounted(mountDir)) return 'mounted'
+    }
+  }
+
   const {stdout} = await run(helper, [extension])
   const status = stdout.trim()
   if (status !== 'enabled' && status !== 'disabled' && status !== 'unregistered') {

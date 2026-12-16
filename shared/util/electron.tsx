@@ -5,7 +5,10 @@ import type {Actions} from '../constants/remote-actions'
 import type * as RPCTypes from '@/constants/rpc/rpc-gen'
 import type {FSKitStatus} from '@/constants/types/fs'
 
-export type FSKitRequest = {action: 'status' | 'install' | 'resume' | 'settings'; mountDir: string}
+export type FSKitRequest = {
+  action: 'initialStatus' | 'status' | 'install' | 'resume' | 'settings'
+  mountDir: string
+}
 
 export type OpenDialogOptions = {
   allowFiles?: boolean

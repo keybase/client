@@ -4,6 +4,9 @@ import os from 'os'
 import path from 'path'
 import {handleFSKit} from './fskit.desktop'
 
+const mockDelay = jest.fn<Promise<void>, [number]>()
+jest.mock('timers/promises', () => ({setTimeout: async (ms: number) => mockDelay(ms)}))
+
 // Keep all registration, settings and service commands off the test host.
 const mockRun = jest.fn<string, [string, string[]]>()
 jest.mock('child_process', () => ({
@@ -21,6 +24,7 @@ const mountDir = path.join(root, 'Keybase (test)')
 const marker = path.join(mountDir, '.kbfs_error')
 
 beforeEach(() => {
+  mockDelay.mockReset().mockResolvedValue(undefined)
   mockRun.mockReset().mockReturnValue('')
   fs.mkdirSync(bin, {recursive: true})
   fs.writeFileSync(helper, '')
@@ -29,6 +33,27 @@ beforeEach(() => {
 })
 afterEach(() => fs.rmSync(marker, {force: true}))
 afterAll(() => fs.rmSync(root, {recursive: true, force: true}))
+
+test('the initial check notices a late mount without prompting or starting KBFS', async () => {
+  let elapsed = 0
+  mockDelay.mockImplementation(async ms => {
+    elapsed += ms
+    if (elapsed >= 1500) await fs.promises.writeFile(marker, '')
+  })
+  await expect(handleFSKit(resources, {action: 'initialStatus', mountDir})).resolves.toBe('mounted')
+  expect(elapsed).toBe(1500)
+  expect(mockRun).not.toHaveBeenCalled()
+})
+
+test('only the initial check waits for a missing mount before reporting registration', async () => {
+  mockRun.mockReturnValue('unregistered\n')
+  await expect(handleFSKit(resources, {action: 'initialStatus', mountDir})).resolves.toBe('unregistered')
+  expect(mockDelay.mock.calls.reduce((sum, [ms]) => sum + ms, 0)).toBe(3000)
+  mockDelay.mockClear()
+  await expect(handleFSKit(resources, {action: 'status', mountDir})).resolves.toBe('unregistered')
+  expect(mockDelay).not.toHaveBeenCalled()
+  expect(mockRun.mock.calls).toEqual([[helper, [extension]], [helper, [extension]]])
+})
 
 test('install registers just this copy and opens File System Extensions', async () => {
   mockRun.mockReturnValueOnce('unregistered\n')
@@ -61,7 +86,9 @@ test('approval starts only the mount directory and KBFS, then checks for a real 
 
 test('an existing mount needs no registration or restart', async () => {
   fs.writeFileSync(marker, '')
+  await expect(handleFSKit(resources, {action: 'initialStatus', mountDir})).resolves.toBe('mounted')
   await expect(handleFSKit(resources, {action: 'install', mountDir})).resolves.toBe('mounted')
+  expect(mockDelay).not.toHaveBeenCalled()
   expect(mockRun).not.toHaveBeenCalled()
 })
 
