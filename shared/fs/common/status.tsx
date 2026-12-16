@@ -7,7 +7,7 @@ import {useEngineActionListener} from '@/engine/action-listener'
 import {useNotifState} from '@/stores/notifications'
 import isEqual from 'lodash/isEqual'
 import {clientID as fsClientID, makeUUID} from './client'
-import {FsDaemonProvider, useFsDaemonActions, useKbfsDaemonStatus} from './daemon'
+import {FsDaemonProvider, useFsConnectionGeneration, useFsDaemonActions, useKbfsDaemonStatus} from './daemon'
 import {useFsErrorActionOrThrow} from './error-state'
 import {rpcPathToPath} from './rpc-state'
 
@@ -49,33 +49,22 @@ const unsubscribe = (subscriptionID: string) => {
   )
 }
 
-const subscribeNonPath = (
+const subscribeNonPath = async (
   subscriptionID: string,
   topic: T.RPCGen.SubscriptionTopic,
   errorToActionOrThrow: (error: unknown, path?: T.FS.Path) => void
 ) => {
-  const f = async () => {
-    try {
-      await T.RPCGen.SimpleFSSimpleFSSubscribeNonPathRpcPromise({
-        clientID: fsClientID,
-        deduplicateIntervalSecond: subscriptionDeduplicateIntervalSecond,
-        identifyBehavior: T.RPCGen.TLFIdentifyBehavior.fsGui,
-        subscriptionID,
-        topic,
-      })
-    } catch (error) {
-      errorToActionOrThrow(error)
-    }
+  try {
+    await T.RPCGen.SimpleFSSimpleFSSubscribeNonPathRpcPromise({
+      clientID: fsClientID,
+      deduplicateIntervalSecond: subscriptionDeduplicateIntervalSecond,
+      identifyBehavior: T.RPCGen.TLFIdentifyBehavior.fsGui,
+      subscriptionID,
+      topic,
+    })
+  } catch (error) {
+    errorToActionOrThrow(error)
   }
-  C.ignorePromise(f())
-}
-
-export const getJournalWaitDuration = (endEstimate: number | undefined, lower: number, upper: number): number => {
-  if (!endEstimate) {
-    return upper
-  }
-  const diff = endEstimate - Date.now()
-  return diff < lower ? lower : diff > upper ? upper : diff
 }
 
 const loadUploadStatusImpl = async (
@@ -121,32 +110,41 @@ const loadUploadStatusImpl = async (
   }
 }
 
-const pollJournalStatusImpl = async (
-  generation: number,
-  isCurrentGeneration: (generation: number) => boolean,
-  journalUpdate: (
-    syncingPaths: ReadonlyArray<T.FS.Path>,
-    totalSyncingBytes: number,
-    endEstimate?: number
-  ) => void,
+type JournalUpdate = (
+  syncingPaths: ReadonlyArray<T.FS.Path>,
+  totalSyncingBytes: number,
+  endEstimate?: number
+) => void
+
+type JournalStatusRequest = {dirty: boolean; generation: number}
+
+const runJournalStatusRequest = async (
+  request: JournalStatusRequest,
+  isCurrentGeneration: () => boolean,
+  journalUpdate: JournalUpdate,
+  onError: () => void,
   onDone: () => void
 ) => {
   try {
-    while (isCurrentGeneration(generation)) {
-      const {syncingPaths, totalSyncingBytes, endEstimate} =
-        await T.RPCGen.SimpleFSSimpleFSSyncStatusRpcPromise({
-          filter: T.RPCGen.ListFilter.filterSystemHidden,
-        })
-      if (!isCurrentGeneration(generation)) {
-        return
+    while (request.dirty && isCurrentGeneration()) {
+      request.dirty = false
+      try {
+        const {syncingPaths, totalSyncingBytes, endEstimate} =
+          await T.RPCGen.SimpleFSSimpleFSSyncStatusRpcPromise({
+            filter: T.RPCGen.ListFilter.filterSystemHidden,
+          })
+        if (!isCurrentGeneration()) {
+          return
+        }
+        journalUpdate((syncingPaths || []).map(T.FS.stringToPath), totalSyncingBytes, endEstimate ?? undefined)
+        useNotifState.getState().dispatch.badgeApp('kbfsUploading', totalSyncingBytes > 0 || !!syncingPaths?.length)
+      } catch {
+        if (!isCurrentGeneration()) {
+          return
+        }
+        useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
+        onError()
       }
-      journalUpdate((syncingPaths || []).map(T.FS.stringToPath), totalSyncingBytes, endEstimate ?? undefined)
-
-      if (totalSyncingBytes <= 0 && !syncingPaths?.length) {
-        break
-      }
-      useNotifState.getState().dispatch.badgeApp('kbfsUploading', true)
-      await C.timeoutPromise(getJournalWaitDuration(endEstimate || undefined, 100, 4000))
     }
   } finally {
     onDone()
@@ -155,6 +153,7 @@ const pollJournalStatusImpl = async (
 
 const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const connectionGeneration = useFsConnectionGeneration()
   const {checkKbfsDaemonRpcStatus} = useFsDaemonActions()
   const errorToActionOrThrow = useFsErrorActionOrThrow()
   const subscriptionErrorToActionOrThrow = React.useEffectEvent((error: unknown) => {
@@ -164,7 +163,7 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   const connectedRef = React.useRef(connected)
   const fsStatusStateRef = React.useRef(fsStatusState)
   const generationRef = React.useRef(0)
-  const pollJournalStatusPollingRef = React.useRef(false)
+  const journalStatusRequestRef = React.useRef<JournalStatusRequest | undefined>(undefined)
   const [currentGeneration, setCurrentGeneration] = React.useState(0)
   const [prevConnected, setPrevConnected] = React.useState(connected)
 
@@ -182,7 +181,6 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   React.useEffect(() => {
     connectedRef.current = connected
     if (!connected) {
-      pollJournalStatusPollingRef.current = false
       useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
     }
   }, [connected])
@@ -247,23 +245,30 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
     }
   )
 
-  const pollJournalStatus = React.useEffectEvent(() => {
-    if (pollJournalStatusPollingRef.current || !connectedRef.current) {
+  // One read at a time: a notice during a read marks it dirty, and a dirty read runs once more
+  // when it finishes, so a slow service never has more than one read in flight and no notice is lost.
+  const loadJournalStatus = React.useEffectEvent(() => {
+    const generation = generationRef.current
+    const inFlight = journalStatusRequestRef.current
+    if (inFlight?.generation === generation) {
+      inFlight.dirty = true
       return
     }
-    pollJournalStatusPollingRef.current = true
-    const generation = generationRef.current
-
+    const request = {dirty: true, generation}
+    journalStatusRequestRef.current = request
+    const isCurrent = () => isCurrentGeneration(generation)
     C.ignorePromise(
-      pollJournalStatusImpl(generation, isCurrentGeneration, journalUpdate, () => {
-        if (generation === generationRef.current) {
-          pollJournalStatusPollingRef.current = false
+      runJournalStatusRequest(
+        request,
+        isCurrent,
+        journalUpdate,
+        checkKbfsDaemonRpcStatus,
+        () => {
+          if (journalStatusRequestRef.current === request) {
+            journalStatusRequestRef.current = undefined
+          }
         }
-        useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
-        if (isCurrentGeneration(generation)) {
-          checkKbfsDaemonRpcStatus()
-        }
-      })
+      )
     )
   })
 
@@ -318,38 +323,45 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   })
 
   React.useEffect(() => {
-    if (!connected) {
+    if (!connected || connectionGeneration === undefined) {
       return
     }
-    loadSettings()
-    loadUploadStatus()
-    pollJournalStatus()
-  }, [connected])
-
-  React.useEffect(() => {
-    if (!connected) {
-      return
-    }
+    let current = true
     const settingsSubID = makeUUID()
     const uploadStatusSubID = makeUUID()
     const journalStatusSubID = makeUUID()
-    subscribeNonPath(settingsSubID, T.RPCGen.SubscriptionTopic.settings, subscriptionErrorToActionOrThrow)
-    subscribeNonPath(
-      uploadStatusSubID,
-      T.RPCGen.SubscriptionTopic.uploadStatus,
-      subscriptionErrorToActionOrThrow
-    )
-    subscribeNonPath(
-      journalStatusSubID,
-      T.RPCGen.SubscriptionTopic.journalStatus,
-      subscriptionErrorToActionOrThrow
-    )
+    // allSettled: a subscribe that throws still lets all three reads run
+    const subscribed = Promise.allSettled([
+      subscribeNonPath(settingsSubID, T.RPCGen.SubscriptionTopic.settings, subscriptionErrorToActionOrThrow),
+      subscribeNonPath(
+        uploadStatusSubID,
+        T.RPCGen.SubscriptionTopic.uploadStatus,
+        subscriptionErrorToActionOrThrow
+      ),
+      subscribeNonPath(
+        journalStatusSubID,
+        T.RPCGen.SubscriptionTopic.journalStatus,
+        subscriptionErrorToActionOrThrow
+      ),
+    ])
+    // Read once the service holds the subscriptions: a change before then sent no notification
+    const loadOnceSubscribed = async () => {
+      await subscribed
+      if (!current) {
+        return
+      }
+      loadSettings()
+      loadUploadStatus()
+      loadJournalStatus()
+    }
+    C.ignorePromise(loadOnceSubscribed())
     return () => {
+      current = false
       unsubscribe(settingsSubID)
       unsubscribe(uploadStatusSubID)
       unsubscribe(journalStatusSubID)
     }
-  }, [connected])
+  }, [connected, connectionGeneration])
 
   useEngineActionListener(
     'keybase.1.NotifyFS.FSOverallSyncStatusChanged',
@@ -368,7 +380,7 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
       }
       switch (topic) {
         case T.RPCGen.SubscriptionTopic.journalStatus:
-          pollJournalStatus()
+          loadJournalStatus()
           break
         case T.RPCGen.SubscriptionTopic.uploadStatus:
           loadUploadStatus()
