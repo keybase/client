@@ -2,6 +2,8 @@
 protocol NotifyEmailAddress {
   import idl "common.avdl";
 
-  void emailAddressVerified(EmailAddress emailAddress) oneway;
-  void emailsChanged(array<Email> list, string category, EmailAddress email) oneway;
+  // uid is the account the address belongs to.
+  void emailAddressVerified(EmailAddress emailAddress, UID uid) oneway;
+  // uid is the account the list belongs to.
+  void emailsChanged(array<Email> list, string category, EmailAddress email, UID uid) oneway;
 }
