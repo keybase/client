@@ -200,14 +200,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
     self.writeStartupTimingLog("After Go init")
 
     // SPIKE: show the Keybase location in the Files app.
-    // Start from a clean domain each launch so stale items from earlier spike
-    // builds don't stick around. Adding the domain also launches the
-    // extension, which runs its self test when the fp-selftest flag file exists.
-    NSFileProviderManager.removeAllDomains { _ in
-      NSFileProviderManager.add(NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("keybase"), displayName: "Keybase")) { err in
-        if let err { log.error("file provider domain: \(err.localizedDescription, privacy: .public)") }
-      }
-    }
+    DispatchQueue.global(qos: .utility).async { exportFileProviderKeys() }
   }
 
   func notifyAppState(_ application: UIApplication) {
@@ -534,5 +527,40 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
 #else
     return Bundle.main.url(forResource: "main", withExtension: "jsbundle")
 #endif
+  }
+}
+
+// SPIKE: the Files app extension can't run the service (the system kills it
+// above 20 MB), so the app hands it this device's key and the keys it has
+// verified for each folder, through the shared keychain. Then it re-adds the
+// Keybase location, which starts the extension with them.
+private func exportFileProviderKeys() {
+  for attempt in 1...12 {
+    var err: NSError?
+    let json = Keybasego.KeybaseFPExportReaderKeys(&err)
+    if let err {
+      // KBFS may still be starting.
+      log.info("file provider export attempt \(attempt): \(err.localizedDescription, privacy: .public)")
+      Thread.sleep(forTimeInterval: 5)
+      continue
+    }
+    let item: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "keybase-fpreader",
+      kSecAttrAccount as String: "bundle",
+      kSecAttrAccessGroup as String: "99229SGT5K.group.keybase",
+    ]
+    SecItemDelete(item as CFDictionary)
+    var add = item
+    add[kSecValueData as String] = Data(json.utf8)
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    let status = SecItemAdd(add as CFDictionary, nil)
+    log.info("file provider keys saved: status=\(status) bytes=\(json.utf8.count)")
+    NSFileProviderManager.removeAllDomains { _ in
+      NSFileProviderManager.add(NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("keybase"), displayName: "Keybase")) { err in
+        if let err { log.error("file provider domain: \(err.localizedDescription, privacy: .public)") }
+      }
+    }
+    return
   }
 }

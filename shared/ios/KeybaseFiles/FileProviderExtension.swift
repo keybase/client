@@ -15,6 +15,41 @@ private var sharedHome: String {
   FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase")?.path ?? ""
 }
 
+private var extHome: String {
+  let home = (sharedHome as NSString).appendingPathComponent("Library/Caches/fileprovider-home")
+  try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+  return home
+}
+
+private let configureLock = NSLock()
+private var configured = false
+
+// Loads the folder keys the app saved to the shared keychain into the reader.
+private func ensureConfigured() throws {
+  configureLock.lock()
+  defer { configureLock.unlock() }
+  if configured { return }
+  var logErr: NSError?
+  FpreaderSetLogFile((extHome as NSString).appendingPathComponent("fpreader.log"), &logErr)
+  let query: [String: Any] = [
+    kSecClass as String: kSecClassGenericPassword,
+    kSecAttrService as String: "keybase-fpreader",
+    kSecAttrAccount as String: "bundle",
+    kSecAttrAccessGroup as String: "99229SGT5K.group.keybase",
+    kSecReturnData as String: true,
+  ]
+  var out: CFTypeRef?
+  let status = SecItemCopyMatching(query as CFDictionary, &out)
+  guard status == errSecSuccess, let data = out as? Data else {
+    log.error("no folder keys from the app: status=\(status)")
+    throw NSFileProviderError(.notAuthenticated) as NSError
+  }
+  var err: NSError?
+  FpreaderConfigure(String(decoding: data, as: UTF8.self), &err)
+  if let err { throw goError(err) }
+  configured = true
+}
+
 private func footprintKB() -> UInt64 {
   var info = task_vm_info_data_t()
   var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -104,8 +139,9 @@ private func list(_ dir: String) throws -> [Item] {
       Item(path: "\(rootPath)/\($0)", entry: Entry(name: $0, isDir: true, size: 0, mtimeMs: 0, writable: false))
     }
   }
+  try ensureConfigured()
   var err: NSError?
-  let json = FpreaderList(sharedHome, dir, &err)
+  let json = FpreaderList(dir, &err)
   if err != nil { throw goError(err) }
   let entries = try JSONDecoder().decode([Entry].self, from: Data(json.utf8))
   return entries.map { Item(path: (dir as NSString).appendingPathComponent($0.name), entry: $0) }
@@ -152,9 +188,23 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
   required init(domain: NSFileProviderDomain) {
     super.init()
     logMemory("init")
-    var err: NSError?
-    _ = FpreaderCodecRoundTrip(&err)
-    logMemory("after codec")
+    let flag = (sharedHome as NSString).appendingPathComponent("Library/Caches/fp-selftest")
+    guard FileManager.default.fileExists(atPath: flag) else { return }
+    // Spike: list and read one file with no request from Files. Without a
+    // request in flight the system freezes the extension, so hold it awake.
+    DispatchQueue.global(qos: .userInitiated).async {
+      ProcessInfo.processInfo.performExpiringActivity(withReason: "Keybase self test") { expired in
+        if expired { return }
+        do { try ensureConfigured() } catch {
+          log.error("self test: \(error.localizedDescription, privacy: .public)")
+          return
+        }
+        logMemory("configured")
+        var err: NSError?
+        FpreaderSelfTest(extHome, &err)
+        logMemory("self test done")
+      }
+    }
   }
 
   func invalidate() {}
@@ -171,9 +221,14 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       return Progress()
     }
     DispatchQueue.global(qos: .userInitiated).async {
+      do { try ensureConfigured() } catch {
+        completionHandler(nil, error)
+        return
+      }
       var err: NSError?
-      let json = FpreaderStat(sharedHome, p, &err)
+      let json = FpreaderStat(p, &err)
       if err != nil {
+        log.info("stat \(p, privacy: .public) failed")
         completionHandler(nil, goError(err))
         return
       }
@@ -193,17 +248,21 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     let p = path(for: itemIdentifier)
     let progress = Progress(totalUnitCount: 1)
     DispatchQueue.global(qos: .userInitiated).async {
+      do { try ensureConfigured() } catch {
+        completionHandler(nil, nil, error)
+        return
+      }
       let start = Date()
       let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       let dest = dir.appendingPathComponent((p as NSString).lastPathComponent)
       var err: NSError?
-      if !FpreaderDownload(sharedHome, p, dest.path, &err) {
+      if !FpreaderDownload(p, dest.path, &err) {
         completionHandler(nil, nil, goError(err))
         return
       }
       var statErr: NSError?
-      let json = FpreaderStat(sharedHome, p, &statErr)
+      let json = FpreaderStat(p, &statErr)
       let entry = (try? JSONDecoder().decode(Entry.self, from: Data(json.utf8)))
         ?? Entry(name: dest.lastPathComponent, isDir: false, size: 0, mtimeMs: 0, writable: false)
       log.info("fetch \(p, privacy: .public): \(entry.size) bytes in \(Date().timeIntervalSince(start), privacy: .public)s")

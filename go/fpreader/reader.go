@@ -1,0 +1,594 @@
+package fpreader
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/keybase/client/go/kbfs/data"
+	"github.com/keybase/client/go/kbfs/kbfsblock"
+	"github.com/keybase/client/go/kbfs/kbfscrypto"
+	"github.com/keybase/client/go/kbfs/kbfsmd"
+	"github.com/keybase/client/go/kbfs/tlf"
+	"github.com/keybase/client/go/kbun"
+	"github.com/keybase/client/go/libkb"
+	"github.com/keybase/client/go/protocol/keybase1"
+	"github.com/keybase/go-codec/codec"
+	"github.com/keybase/go-framed-msgpack-rpc/rpc"
+)
+
+var (
+	mdServers    = []string{"mdserver-0.kbfs.keybaseapi.com:443", "mdserver-1.kbfs.keybaseapi.com:443"}
+	blockServers = []string{"bserver-0.kbfs.keybaseapi.com:443", "bserver-1.kbfs.keybaseapi.com:443"}
+)
+
+// headTTL is how long a folder's root is reused before the head metadata is
+// fetched again.
+const headTTL = 30 * time.Second
+
+type folderState struct {
+	Folder
+	tlfID  tlf.ID
+	teamID keybase1.TeamID
+	keys   map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey
+
+	root    data.DirEntry
+	rootAt  time.Time
+	writers map[keybase1.UID][]WriterKey
+}
+
+type reader struct {
+	mu       sync.Mutex
+	bundle   *Bundle
+	signer   kbfscrypto.SigningKeySigner
+	verKey   kbfscrypto.VerifyingKey
+	folders  []*folderState
+	md       *conn
+	block    *conn
+	dirCache map[kbfsblock.ID]*data.DirBlock
+}
+
+var r = &reader{}
+
+// Configure loads the bundle the app exported (FPExportReaderKeys). Calls
+// with the same bundle are cheap.
+func Configure(bundleJSON string) error {
+	var b Bundle
+	if err := json.Unmarshal([]byte(bundleJSON), &b); err != nil {
+		return err
+	}
+	if len(b.SigningSeed) != 32 {
+		return errors.New("fpreader: bad signing key")
+	}
+	var seed [32]byte
+	copy(seed[:], b.SigningSeed)
+	kp, err := libkb.MakeNaclSigningKeyPairFromSecret(seed)
+	if err != nil {
+		return err
+	}
+	if kp.GetKID().String() != b.DeviceKID {
+		return errors.New("fpreader: signing key does not match device")
+	}
+	folders := make([]*folderState, 0, len(b.Folders))
+	for _, f := range b.Folders {
+		fs, err := newFolderState(f, b.Users)
+		if err != nil {
+			logf("skipping %s: %v", f.Path, err)
+			continue
+		}
+		folders = append(folders, fs)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closeLocked()
+	// Only identity is kept; the folders hold what they need.
+	b.Folders, b.Users = nil, nil
+	r.bundle = &b
+	r.signer = kbfscrypto.SigningKeySigner{Key: kbfscrypto.NewSigningKey(kp)}
+	r.verKey = kbfscrypto.MakeVerifyingKey(kp.GetKID())
+	r.folders = folders
+	r.dirCache = map[kbfsblock.ID]*data.DirBlock{}
+	logf("configured %s with %d folders", b.Username, len(folders))
+	return nil
+}
+
+func newFolderState(f Folder, users map[string][]WriterKey) (*folderState, error) {
+	id, err := tlf.ParseID(f.TlfID)
+	if err != nil {
+		return nil, err
+	}
+	tid, err := keybase1.TeamIDFromString(f.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	fs := &folderState{
+		Folder:  f,
+		tlfID:   id,
+		teamID:  tid,
+		keys:    map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey{},
+		writers: map[keybase1.UID][]WriterKey{},
+	}
+	for gen, k := range f.Keys {
+		if len(k) != 32 {
+			return nil, fmt.Errorf("bad key for generation %d", gen)
+		}
+		var b [32]byte
+		copy(b[:], k)
+		fs.keys[kbfsmd.KeyGen(gen)] = kbfscrypto.MakeTLFCryptKey(b)
+	}
+	for _, uid := range f.Writers {
+		fs.writers[keybase1.UID(uid)] = users[uid]
+	}
+	return fs, nil
+}
+
+func (r *reader) closeLocked() {
+	if r.md != nil {
+		r.md.close()
+		r.md = nil
+	}
+	if r.block != nil {
+		r.block.close()
+		r.block = nil
+	}
+}
+
+// conn is one authenticated connection to the mdserver or a bserver.
+type conn struct {
+	c     net.Conn
+	cli   *rpc.Client
+	token *kbfscrypto.AuthToken
+}
+
+func (c *conn) close() {
+	c.token.Shutdown()
+	_ = c.c.Close()
+}
+
+type noRefresh struct{}
+
+func (noRefresh) RefreshAuthToken(context.Context) {}
+
+func dial(ctx context.Context, addrs []string, unwrapper rpc.ErrorUnwrapper) (net.Conn, *rpc.Client, error) {
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(libkb.KBFSProdCA))
+	var lastErr error
+	for _, addr := range addrs {
+		host, _, _ := net.SplitHostPort(addr)
+		d := tls.Dialer{Config: &tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS12}}
+		c, err := d.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		xp := rpc.NewTransport(c, rpc.NewSimpleLogFactory(quietLog{}, nil), nil, nil, rpc.DefaultMaxFrameLength)
+		return c, rpc.NewClient(xp, unwrapper, nil), nil
+	}
+	return nil, nil, lastErr
+}
+
+func (r *reader) mdConnLocked(ctx context.Context) (*conn, error) {
+	if r.md != nil {
+		return r.md, nil
+	}
+	c, cli, err := dial(ctx, mdServers, kbfsmd.ServerErrorUnwrapper{})
+	if err != nil {
+		return nil, err
+	}
+	mc := keybase1.MetadataClient{Cli: cli}
+	tok := kbfscrypto.NewAuthToken(r.signer, kbfsmd.ServerTokenServer, kbfsmd.ServerTokenExpireIn,
+		"fpreader_mdserver", libkb.VersionString(), noRefresh{})
+	ch, err := mc.GetChallenge(ctx)
+	if err == nil {
+		var sig string
+		sig, err = tok.Sign(ctx, r.username(), r.uid(), r.verKey, ch)
+		if err == nil {
+			_, err = mc.Authenticate(ctx, sig)
+		}
+	}
+	r.md = &conn{c: c, cli: cli, token: tok}
+	if err != nil {
+		r.md.close()
+		r.md = nil
+		return nil, fmt.Errorf("mdserver auth: %w", err)
+	}
+	return r.md, nil
+}
+
+func (r *reader) blockConnLocked(ctx context.Context) (*conn, error) {
+	if r.block != nil {
+		return r.block, nil
+	}
+	c, cli, err := dial(ctx, blockServers, kbfsblock.ServerErrorUnwrapper{})
+	if err != nil {
+		return nil, err
+	}
+	bc := keybase1.BlockClient{Cli: cli}
+	tok := kbfscrypto.NewAuthToken(r.signer, kbfsblock.ServerTokenServer, kbfsblock.ServerTokenExpireIn,
+		"fpreader_bserver", libkb.VersionString(), noRefresh{})
+	ch, err := bc.GetSessionChallenge(ctx)
+	if err == nil {
+		var sig string
+		sig, err = tok.Sign(ctx, r.username(), r.uid(), r.verKey, ch)
+		if err == nil {
+			err = bc.AuthenticateSession(ctx, sig)
+		}
+	}
+	r.block = &conn{c: c, cli: cli, token: tok}
+	if err != nil {
+		r.block.close()
+		r.block = nil
+		return nil, fmt.Errorf("bserver auth: %w", err)
+	}
+	return r.block, nil
+}
+
+func (r *reader) username() kbun.NormalizedUsername {
+	return kbun.NewNormalizedUsername(r.bundle.Username)
+}
+
+func (r *reader) uid() keybase1.UID { return keybase1.UID(r.bundle.UID) }
+
+// trusted reports whether key is one of uid's device keys in this folder and
+// was not yet revoked at the server time at.
+func (fs *folderState) trusted(uid keybase1.UID, key kbfscrypto.VerifyingKey, at keybase1.Time) bool {
+	for _, k := range fs.writers[uid] {
+		if k.KID == key.KID().String() && (k.RevokedAtMs == 0 || int64(at) < k.RevokedAtMs) {
+			return true
+		}
+	}
+	return false
+}
+
+// teamChecker answers kbfsmd's membership questions from the folder's
+// trusted writer keys, at the server time of the metadata being checked.
+type teamChecker struct {
+	fs *folderState
+	at keybase1.Time
+}
+
+func (c teamChecker) IsTeamWriter(_ context.Context, tid keybase1.TeamID, uid keybase1.UID,
+	key kbfscrypto.VerifyingKey, _ keybase1.OfflineAvailability,
+) (bool, error) {
+	return tid == c.fs.teamID && c.fs.trusted(uid, key, c.at), nil
+}
+
+func (c teamChecker) NoLongerTeamWriter(context.Context, keybase1.TeamID, tlf.Type, keybase1.UID,
+	kbfscrypto.VerifyingKey, keybase1.OfflineAvailability,
+) (keybase1.MerkleRootV2, error) {
+	return keybase1.MerkleRootV2{}, errors.New("fpreader: historical writers are not supported")
+}
+
+func (c teamChecker) IsTeamReader(_ context.Context, tid keybase1.TeamID, _ keybase1.UID,
+	_ keybase1.OfflineAvailability,
+) (bool, error) {
+	return tid == c.fs.teamID, nil
+}
+
+// privateMetadata is the part of libkbfs.PrivateMetadata a reader needs;
+// the rest (including the ops, which use codec extensions) is skipped.
+type privateMetadata struct {
+	Dir data.DirEntry
+	codec.UnknownFieldSetHandler
+}
+
+// rootLocked returns the folder's root directory entry from its latest
+// verified head metadata.
+func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry, error) {
+	if time.Since(fs.rootAt) < headTTL {
+		return fs.root, nil
+	}
+	mc, err := r.mdConnLocked(ctx)
+	if err != nil {
+		return data.DirEntry{}, err
+	}
+	res, err := keybase1.MetadataClient{Cli: mc.cli}.GetMetadata(ctx, keybase1.GetMetadataArg{
+		FolderID: fs.tlfID.String(),
+		BranchID: kbfsmd.NullBranchID.String(),
+	})
+	if err != nil {
+		r.md.close()
+		r.md = nil
+		return data.DirEntry{}, err
+	}
+	if len(res.MdBlocks) == 0 {
+		return data.DirEntry{}, errors.New("folder has no metadata")
+	}
+	head := res.MdBlocks[0]
+	rmds, err := kbfsmd.DecodeRootMetadataSigned(codecHandle, fs.tlfID,
+		kbfsmd.MetadataVer(head.Version), kbfsmd.ImplicitTeamsVer, head.Block)
+	if err != nil {
+		return data.DirEntry{}, err
+	}
+	if rmds.MD.TlfID() != fs.tlfID {
+		return data.DirEntry{}, errors.New("metadata is for another folder")
+	}
+	if rmds.MD.TypeForKeying() != tlf.TeamKeying {
+		return data.DirEntry{}, errors.New("only team-keyed folders are supported")
+	}
+	checker := teamChecker{fs: fs, at: head.Timestamp}
+	if err := rmds.IsValidAndSigned(ctx, codecHandle, checker, nil, keybase1.OfflineAvailability_NONE); err != nil {
+		return data.DirEntry{}, fmt.Errorf("metadata verification: %w", err)
+	}
+	// IsValidAndSigned checks the writer's key; the outer signature must be
+	// from a trusted device of the last modifying user too.
+	if !fs.trusted(rmds.MD.GetLastModifyingUser(), rmds.SigInfo.VerifyingKey, head.Timestamp) {
+		return data.DirEntry{}, errors.New("metadata signed by an untrusted key")
+	}
+	key, ok := fs.keys[rmds.MD.LatestKeyGeneration()]
+	if !ok {
+		return data.DirEntry{}, fmt.Errorf("no key for generation %d; open Keybase", rmds.MD.LatestKeyGeneration())
+	}
+	var epmd kbfscrypto.EncryptedPrivateMetadata
+	if err := codecHandle.Decode(rmds.MD.GetSerializedPrivateMetadata(), &epmd); err != nil {
+		return data.DirEntry{}, err
+	}
+	pmdBytes, err := kbfscrypto.DecryptPrivateMetadata(epmd, key)
+	if err != nil {
+		return data.DirEntry{}, err
+	}
+	var pmd privateMetadata
+	if err := codecHandle.Decode(pmdBytes, &pmd); err != nil {
+		return data.DirEntry{}, err
+	}
+	fs.root, fs.rootAt = pmd.Dir, time.Now()
+	logf("%s: head revision %d", fs.Path, rmds.MD.RevisionNumber())
+	return fs.root, nil
+}
+
+// getBlockLocked fetches, checks, decrypts and decodes one block.
+func (r *reader) getBlockLocked(ctx context.Context, fs *folderState, ptr data.BlockPointer, block data.Block) error {
+	bc, err := r.blockConnLocked(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := keybase1.BlockClient{Cli: bc.cli}.GetBlock(ctx, kbfsblock.MakeGetBlockArg(fs.tlfID, ptr.ID, ptr.Context))
+	buf, serverHalf, err := kbfsblock.ParseGetBlockRes(res, err)
+	if err != nil {
+		var se kbfsblock.ServerError
+		if !errors.As(err, &se) {
+			r.block.close()
+			r.block = nil
+		}
+		return err
+	}
+	if err := kbfsblock.VerifyID(buf, ptr.ID); err != nil {
+		return err
+	}
+	key, ok := fs.keys[ptr.KeyGen]
+	if !ok {
+		return fmt.Errorf("no key for generation %d; open Keybase", ptr.KeyGen)
+	}
+	var eb kbfscrypto.EncryptedBlock
+	if err := codecHandle.Decode(buf, &eb); err != nil {
+		return err
+	}
+	padded, err := kbfscrypto.DecryptBlock(eb, key, serverHalf)
+	if err != nil {
+		return err
+	}
+	plain, err := kbfscrypto.DepadBlock(padded)
+	if err != nil {
+		return err
+	}
+	return codecHandle.Decode(plain, block)
+}
+
+// dirEntriesLocked returns a directory's entries, following indirect blocks.
+func (r *reader) dirEntriesLocked(ctx context.Context, fs *folderState, ptr data.BlockPointer) (map[string]data.DirEntry, error) {
+	db, ok := r.dirCache[ptr.ID]
+	if !ok {
+		db = data.NewDirBlock().(*data.DirBlock)
+		if err := r.getBlockLocked(ctx, fs, ptr, db); err != nil {
+			return nil, err
+		}
+		if len(r.dirCache) > 64 {
+			clear(r.dirCache)
+		}
+		r.dirCache[ptr.ID] = db
+	}
+	if !db.IsInd {
+		return db.Children, nil
+	}
+	out := map[string]data.DirEntry{}
+	for _, ip := range db.IPtrs {
+		kids, err := r.dirEntriesLocked(ctx, fs, ip.BlockPointer)
+		if err != nil {
+			return nil, err
+		}
+		for name, e := range kids {
+			out[name] = e
+		}
+	}
+	return out, nil
+}
+
+// writeFileLocked writes a file's contents, following indirect blocks.
+// Gaps between blocks are holes and read as zeros.
+func (r *reader) writeFileLocked(ctx context.Context, fs *folderState, ptr data.BlockPointer, w io.WriterAt, off int64) error {
+	fb := data.NewFileBlock().(*data.FileBlock)
+	if err := r.getBlockLocked(ctx, fs, ptr, fb); err != nil {
+		return err
+	}
+	if !fb.IsInd {
+		_, err := w.WriteAt(fb.Contents, off)
+		return err
+	}
+	for _, ip := range fb.IPtrs {
+		if err := r.writeFileLocked(ctx, fs, ip.BlockPointer, w, int64(ip.Off)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveLocked maps a /keybase/... path inside a configured folder to its
+// folder and directory entry.
+func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, data.DirEntry, error) {
+	if r.bundle == nil {
+		return nil, data.DirEntry{}, errors.New("fpreader: not configured; open Keybase")
+	}
+	var fs *folderState
+	for _, f := range r.folders {
+		if path == f.Path || strings.HasPrefix(path, f.Path+"/") {
+			fs = f
+			break
+		}
+	}
+	if fs == nil {
+		return nil, data.DirEntry{}, errors.New("does not exist")
+	}
+	entry, err := r.rootLocked(ctx, fs)
+	if err != nil {
+		return nil, data.DirEntry{}, err
+	}
+	rest := strings.Trim(strings.TrimPrefix(path, fs.Path), "/")
+	if rest == "" {
+		return fs, entry, nil
+	}
+	for _, name := range strings.Split(rest, "/") {
+		if entry.Type != data.Dir {
+			return nil, data.DirEntry{}, errors.New("does not exist")
+		}
+		kids, err := r.dirEntriesLocked(ctx, fs, entry.BlockPointer)
+		if err != nil {
+			return nil, data.DirEntry{}, err
+		}
+		next, ok := kids[name]
+		if !ok {
+			return nil, data.DirEntry{}, errors.New("does not exist")
+		}
+		entry = next
+	}
+	return fs, entry, nil
+}
+
+type item struct {
+	Name     string `json:"name"`
+	IsDir    bool   `json:"isDir"`
+	Size     uint64 `json:"size"`
+	MtimeMs  int64  `json:"mtimeMs"`
+	Writable bool   `json:"writable"`
+}
+
+func toItem(name string, e data.DirEntry) item {
+	return item{Name: name, IsDir: e.Type == data.Dir, Size: e.Size, MtimeMs: e.Mtime / int64(time.Millisecond)}
+}
+
+func ctxWithTimeout() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), time.Minute)
+}
+
+func plainErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	// gomobile panics on some error types; hand it a plain one.
+	return errors.New(err.Error())
+}
+
+// List returns the children of a /keybase/... directory as a JSON array of
+// {name,isDir,size,mtimeMs,writable}.
+func List(path string) (string, error) {
+	items, err := list(path)
+	if err != nil {
+		logf("list %s: %v", path, err)
+		return "", plainErr(err)
+	}
+	b, err := json.Marshal(items)
+	return string(b), plainErr(err)
+}
+
+func list(path string) ([]item, error) {
+	ctx, cancel := ctxWithTimeout()
+	defer cancel()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if path == "/keybase/private" || path == "/keybase/team" || path == "/keybase/public" {
+		items := []item{}
+		for _, f := range r.folders {
+			if strings.HasPrefix(f.Path, path+"/") {
+				items = append(items, item{Name: f.Path[len(path)+1:], IsDir: true})
+			}
+		}
+		return items, nil
+	}
+	fs, entry, err := r.resolveLocked(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if entry.Type != data.Dir {
+		return nil, errors.New("not a directory")
+	}
+	kids, err := r.dirEntriesLocked(ctx, fs, entry.BlockPointer)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(kids))
+	for name, e := range kids {
+		// Symlinks aren't served in the spike.
+		if e.Type != data.Sym {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	items := make([]item, 0, len(names))
+	for _, name := range names {
+		items = append(items, toItem(name, kids[name]))
+	}
+	return items, nil
+}
+
+// Stat returns one /keybase/... entry as JSON.
+func Stat(path string) (string, error) {
+	ctx, cancel := ctxWithTimeout()
+	defer cancel()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, entry, err := r.resolveLocked(ctx, path)
+	if err != nil {
+		return "", plainErr(err)
+	}
+	b, err := json.Marshal(toItem(path[strings.LastIndex(path, "/")+1:], entry))
+	return string(b), plainErr(err)
+}
+
+// Download writes a /keybase/... file to localPath.
+func Download(path, localPath string) error {
+	ctx, cancel := ctxWithTimeout()
+	defer cancel()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fs, entry, err := r.resolveLocked(ctx, path)
+	if err != nil {
+		return plainErr(err)
+	}
+	if entry.Type == data.Dir || entry.Type == data.Sym {
+		return errors.New("not a file")
+	}
+	f, err := os.OpenFile(localPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return plainErr(err)
+	}
+	if err := r.writeFileLocked(ctx, fs, entry.BlockPointer, f, 0); err != nil {
+		_ = f.Close()
+		logf("download %s: %v", path, err)
+		return plainErr(err)
+	}
+	// Trailing holes aren't stored as blocks.
+	if err := f.Truncate(int64(entry.Size)); err != nil {
+		_ = f.Close()
+		return plainErr(err)
+	}
+	return plainErr(f.Close())
+}
