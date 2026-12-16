@@ -63,6 +63,9 @@ const makeInitialSfmiStateWithPermissionError = (initialKextPermissionError: boo
 const isConnecting = (status: T.FS.DriverStatus) =>
   status.type === T.FS.DriverStatusType.Disabled && status.isEnabling
 
+// React Compiler can't optimize optional chaining inside the provider's try block.
+const isAborted = (signal?: AbortSignal) => signal?.aborted === true
+
 const refreshDriverStatusImpl = async (
   previousDriverStatus: T.FS.DriverStatus,
   setDriverStatus: (driverStatus: T.FS.DriverStatus) => void,
@@ -210,10 +213,10 @@ export const SystemFileManagerIntegrationProvider = ({
     }
     try {
       const {directMountDir, preferredMountDirs} = await refreshMountDirsInPlatform()
-      if (!signal?.aborted) setMountDirs(directMountDir, preferredMountDirs)
+      if (!isAborted(signal)) setMountDirs(directMountDir, preferredMountDirs)
       return {directMountDir, preferredMountDirs}
     } catch (error) {
-      if (!signal?.aborted) defaultErrorToActionOrThrow(error)
+      if (!isAborted(signal)) defaultErrorToActionOrThrow(error)
       return {
         directMountDir: sfmiStateRef.current.directMountDir,
         preferredMountDirs: sfmiStateRef.current.preferredMountDirs,
