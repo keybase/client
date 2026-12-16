@@ -11,7 +11,7 @@ type Bundle struct {
 	Folders   []Folder `json:"folders"`
 	// Users maps each writer's UID to their device signing keys, once for
 	// all the folders they write to.
-	Users map[string][]WriterKey `json:"users"`
+	Users map[string][]string `json:"users"`
 }
 
 // Folder is one team-keyed KBFS folder.
@@ -24,11 +24,4 @@ type Folder struct {
 	Keys map[int][]byte `json:"keys"`
 	// Writers are the UIDs allowed to write; their keys are in Bundle.Users.
 	Writers []string `json:"writers"`
-}
-
-// WriterKey is a writer's device signing key. A revoked key is trusted only
-// for metadata the server stamped before the revocation.
-type WriterKey struct {
-	KID         string `json:"kid"`
-	RevokedAtMs int64  `json:"revokedAtMs,omitempty"`
 }

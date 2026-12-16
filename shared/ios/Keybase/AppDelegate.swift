@@ -200,7 +200,8 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
     self.writeStartupTimingLog("After Go init")
 
     // SPIKE: show the Keybase location in the Files app.
-    DispatchQueue.global(qos: .utility).async { exportFileProviderKeys() }
+    Keybasego.KeybaseSetFileProviderHost(fileProviderHost)
+    Keybasego.KeybaseFPRefreshFolderKeys()
   }
 
   func notifyAppState(_ application: UIApplication) {
@@ -497,6 +498,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
     // .inactive; notifyAppState would stop the http server.
     Keybasego.KeybaseSetAppStateForeground()
     KbEmitAppLifecycle("active")
+    Keybasego.KeybaseFPRefreshFolderKeys()
   }
 
   override func applicationWillEnterForeground(_ application: UIApplication) {
@@ -530,37 +532,46 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
   }
 }
 
-// SPIKE: the Files app extension can't run the service (the system kills it
-// above 20 MB), so the app hands it this device's key and the keys it has
-// verified for each folder, through the shared keychain. Then it re-adds the
-// Keybase location, which starts the extension with them.
-private func exportFileProviderKeys() {
-  for attempt in 1...12 {
-    var err: NSError?
-    let json = Keybasego.KeybaseFPExportReaderKeys(&err)
-    if let err {
-      // KBFS may still be starting.
-      log.info("file provider export attempt \(attempt): \(err.localizedDescription, privacy: .public)")
-      Thread.sleep(forTimeInterval: 5)
-      continue
-    }
-    let item: [String: Any] = [
+// SPIKE: keeps the Keybase location in the Files app in step with the folder
+// keys Go saves to the shared keychain while a user is logged in.
+private let fileProviderHost = FileProviderHost()
+
+private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHostProtocol {
+  private let queue = DispatchQueue(label: "keybase.fileprovider.host")
+  private let domain = NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("keybase"), displayName: "Keybase")
+
+  func folderKeysChanged() {
+    queue.async { self.reconcile() }
+  }
+
+  // Runs one at a time and reads the item, so the last call leaves the
+  // location matching whatever Go last saved or deleted.
+  private func reconcile() {
+    let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "keybase-fpreader",
       kSecAttrAccount as String: "bundle",
-      kSecAttrAccessGroup as String: "99229SGT5K.group.keybase",
     ]
-    SecItemDelete(item as CFDictionary)
-    var add = item
-    add[kSecValueData as String] = Data(json.utf8)
-    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    let status = SecItemAdd(add as CFDictionary, nil)
-    log.info("file provider keys saved: status=\(status) bytes=\(json.utf8.count)")
-    NSFileProviderManager.removeAllDomains { _ in
-      NSFileProviderManager.add(NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("keybase"), displayName: "Keybase")) { err in
-        if let err { log.error("file provider domain: \(err.localizedDescription, privacy: .public)") }
+    let hasKeys = SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    let done = DispatchSemaphore(value: 0)
+    if hasKeys {
+      NSFileProviderManager.add(domain) { err in
+        if let err { log.error("file provider add: \(err.localizedDescription, privacy: .public)") }
+        // The keys changed: have Files ask the extension again.
+        guard let manager = NSFileProviderManager(for: self.domain) else {
+          done.signal()
+          return
+        }
+        manager.signalEnumerator(for: .workingSet) { _ in done.signal() }
+      }
+    } else {
+      // Also deletes the copies of files the system keeps for the location.
+      NSFileProviderManager.remove(domain, mode: .removeAll) { _, err in
+        if let err { log.info("file provider remove: \(err.localizedDescription, privacy: .public)") }
+        done.signal()
       }
     }
-    return
+    done.wait()
+    log.info("file provider location \(hasKeys ? "added" : "removed", privacy: .public)")
   }
 }

@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,7 +46,7 @@ type folderState struct {
 
 	root    data.DirEntry
 	rootAt  time.Time
-	writers map[keybase1.UID][]WriterKey
+	writers map[keybase1.UID][]string
 }
 
 type reader struct {
@@ -56,6 +58,10 @@ type reader struct {
 	md       *conn
 	block    *conn
 	dirCache map[kbfsblock.ID]*data.DirBlock
+	// revs is the highest revision verified for each folder, kept in
+	// revsPath so a server can't roll a folder back across launches.
+	revs     map[tlf.ID]kbfsmd.Revision
+	revsPath string
 }
 
 var r = &reader{}
@@ -100,11 +106,55 @@ func Configure(bundleJSON, homeDir, sharedHome string, accessGroupOverride bool)
 	r.verKey = kbfscrypto.MakeVerifyingKey(kid)
 	r.folders = folders
 	r.dirCache = map[kbfsblock.ID]*data.DirBlock{}
+	r.revsPath = filepath.Join(homeDir, "revisions.json")
+	r.revs = loadRevisions(r.revsPath)
 	logf("configured %s with %d folders", b.Username, len(folders))
 	return nil
 }
 
-func newFolderState(f Folder, users map[string][]WriterKey) (*folderState, error) {
+func loadRevisions(path string) map[tlf.ID]kbfsmd.Revision {
+	revs := map[tlf.ID]kbfsmd.Revision{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return revs
+	}
+	if err := json.Unmarshal(b, &revs); err != nil {
+		logf("revisions file unreadable, starting over: %v", err)
+	}
+	return revs
+}
+
+func saveRevisions(path string, revs map[tlf.ID]kbfsmd.Revision) error {
+	b, err := json.Marshal(revs)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Reset forgets the bundle, the folder keys and every cached block, and closes
+// the server connections. The extension calls it when the app has removed the
+// keychain item, such as on logout.
+func Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closeLocked()
+	r.bundle = nil
+	r.signer = nil
+	r.folders = nil
+	r.dirCache = nil
+	r.revs = nil
+	if r.revsPath != "" {
+		_ = os.Remove(r.revsPath)
+	}
+	logf("reset")
+}
+
+func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
 	id, err := tlf.ParseID(f.TlfID)
 	if err != nil {
 		return nil, err
@@ -118,7 +168,7 @@ func newFolderState(f Folder, users map[string][]WriterKey) (*folderState, error
 		tlfID:   id,
 		teamID:  tid,
 		keys:    map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey{},
-		writers: map[keybase1.UID][]WriterKey{},
+		writers: map[keybase1.UID][]string{},
 	}
 	for gen, k := range f.Keys {
 		if len(k) != 32 {
@@ -241,28 +291,24 @@ func (r *reader) username() kbun.NormalizedUsername {
 
 func (r *reader) uid() keybase1.UID { return keybase1.UID(r.bundle.UID) }
 
-// trusted reports whether key is one of uid's device keys in this folder and
-// was not yet revoked at the server time at.
-func (fs *folderState) trusted(uid keybase1.UID, key kbfscrypto.VerifyingKey, at keybase1.Time) bool {
-	for _, k := range fs.writers[uid] {
-		if k.KID == key.KID().String() && (k.RevokedAtMs == 0 || int64(at) < k.RevokedAtMs) {
-			return true
-		}
-	}
-	return false
+// trusted reports whether key is one of the current device keys of uid, a
+// current writer of this folder. Metadata from a revoked device or a removed
+// writer is refused, even if it was written before the revocation or
+// removal: telling those apart needs the merkle checks of the full client.
+func (fs *folderState) trusted(uid keybase1.UID, key kbfscrypto.VerifyingKey) bool {
+	return slices.Contains(fs.writers[uid], key.KID().String())
 }
 
 // teamChecker answers kbfsmd's membership questions from the folder's
-// trusted writer keys, at the server time of the metadata being checked.
+// trusted writer keys.
 type teamChecker struct {
 	fs *folderState
-	at keybase1.Time
 }
 
 func (c teamChecker) IsTeamWriter(_ context.Context, tid keybase1.TeamID, uid keybase1.UID,
 	key kbfscrypto.VerifyingKey, _ keybase1.OfflineAvailability,
 ) (bool, error) {
-	return tid == c.fs.teamID && c.fs.trusted(uid, key, c.at), nil
+	return tid == c.fs.teamID && c.fs.trusted(uid, key), nil
 }
 
 func (c teamChecker) NoLongerTeamWriter(context.Context, keybase1.TeamID, tlf.Type, keybase1.UID,
@@ -318,14 +364,18 @@ func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry
 	if rmds.MD.TypeForKeying() != tlf.TeamKeying {
 		return data.DirEntry{}, errors.New("only team-keyed folders are supported")
 	}
-	checker := teamChecker{fs: fs, at: head.Timestamp}
+	checker := teamChecker{fs: fs}
 	if err := rmds.IsValidAndSigned(ctx, codecHandle, checker, nil, keybase1.OfflineAvailability_NONE); err != nil {
 		return data.DirEntry{}, fmt.Errorf("metadata verification: %w", err)
 	}
 	// IsValidAndSigned checks the writer's key; the outer signature must be
 	// from a trusted device of the last modifying user too.
-	if !fs.trusted(rmds.MD.GetLastModifyingUser(), rmds.SigInfo.VerifyingKey, head.Timestamp) {
-		return data.DirEntry{}, errors.New("metadata signed by an untrusted key")
+	if !fs.trusted(rmds.MD.GetLastModifyingUser(), rmds.SigInfo.VerifyingKey) {
+		return data.DirEntry{}, errors.New("last changed from a device that is no longer trusted; open Keybase")
+	}
+	rev := rmds.MD.RevisionNumber()
+	if rev < r.revs[fs.tlfID] {
+		return data.DirEntry{}, fmt.Errorf("server sent revision %d, older than %d already seen", rev, r.revs[fs.tlfID])
 	}
 	key, ok := fs.keys[rmds.MD.LatestKeyGeneration()]
 	if !ok {
@@ -342,6 +392,12 @@ func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry
 	var pmd privateMetadata
 	if err := codecHandle.Decode(pmdBytes, &pmd); err != nil {
 		return data.DirEntry{}, err
+	}
+	if rev > r.revs[fs.tlfID] {
+		r.revs[fs.tlfID] = rev
+		if err := saveRevisions(r.revsPath, r.revs); err != nil {
+			logf("saving revisions: %v", err)
+		}
 	}
 	fs.root, fs.rootAt = pmd.Dir, time.Now()
 	logf("%s: head revision %d", fs.Path, rmds.MD.RevisionNumber())

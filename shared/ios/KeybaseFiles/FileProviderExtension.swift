@@ -22,26 +22,41 @@ private var extHome: String {
 }
 
 private let configureLock = NSLock()
-private var configured = false
+// The modification date of the keychain item the reader was configured from.
+private var configuredFrom: Date?
 
-// Loads the folder keys the app saved to the shared keychain into the reader.
+private let keysQuery: [String: Any] = [
+  kSecClass as String: kSecClassGenericPassword,
+  kSecAttrService as String: "keybase-fpreader",
+  kSecAttrAccount as String: "bundle",
+]
+
+// The app saves the folder keys while a user is logged in and deletes them on
+// logout or account switch. Checked before every request: only the item's
+// attributes are read unless it changed.
 private func ensureConfigured() throws {
   configureLock.lock()
   defer { configureLock.unlock() }
-  if configured { return }
+  var attrsQuery = keysQuery
+  attrsQuery[kSecReturnAttributes as String] = true
+  var attrs: CFTypeRef?
+  let status = SecItemCopyMatching(attrsQuery as CFDictionary, &attrs)
+  guard status == errSecSuccess, let modified = (attrs as? [String: Any])?[kSecAttrModificationDate as String] as? Date
+  else {
+    if configuredFrom != nil {
+      FpreaderReset()
+      configuredFrom = nil
+    }
+    log.error("no folder keys from the app: status=\(status)")
+    throw NSFileProviderError(.notAuthenticated) as NSError
+  }
+  if modified == configuredFrom { return }
   var logErr: NSError?
   FpreaderSetLogFile((extHome as NSString).appendingPathComponent("fpreader.log"), &logErr)
-  let query: [String: Any] = [
-    kSecClass as String: kSecClassGenericPassword,
-    kSecAttrService as String: "keybase-fpreader",
-    kSecAttrAccount as String: "bundle",
-    kSecAttrAccessGroup as String: "99229SGT5K.group.keybase",
-    kSecReturnData as String: true,
-  ]
+  var dataQuery = keysQuery
+  dataQuery[kSecReturnData as String] = true
   var out: CFTypeRef?
-  let status = SecItemCopyMatching(query as CFDictionary, &out)
-  guard status == errSecSuccess, let data = out as? Data else {
-    log.error("no folder keys from the app: status=\(status)")
+  guard SecItemCopyMatching(dataQuery as CFDictionary, &out) == errSecSuccess, let data = out as? Data else {
     throw NSFileProviderError(.notAuthenticated) as NSError
   }
   // Matches the app: libkb's keychain items carry no access group on the
@@ -53,8 +68,12 @@ private func ensureConfigured() throws {
   #endif
   var err: NSError?
   FpreaderConfigure(String(decoding: data, as: UTF8.self), extHome, sharedHome, accessGroupOverride, &err)
-  if let err { throw goError(err) }
-  configured = true
+  if let err {
+    FpreaderReset()
+    configuredFrom = nil
+    throw goError(err)
+  }
+  configuredFrom = modified
 }
 
 private func footprintKB() -> UInt64 {
