@@ -101,6 +101,7 @@ export const SmallTeamRow = (p: SmallTeamRowProps) => {
             isSelected={isSelected}
             backgroundColor={backgroundColor}
             gear={gear}
+            plain={plain}
           />
         </Kb.Box2>
         <BottomLineDisplay
@@ -140,13 +141,14 @@ type TopLineProps = {
   isSelected: boolean
   backgroundColor?: string
   gear?: GearProps
+  plain?: boolean
 }
 
 const TopLine = (p: TopLineProps) => {
   const styles = useStyles()
   const theme = Kb.Styles.useTheme()
   const {isSelected, backgroundColor, participants, teamDisplayName, timestamp} = p
-  const {hasBadge, hasUnread, gear} = p
+  const {hasBadge, hasUnread, gear, plain} = p
   const showBold = !isSelected && hasUnread
   const subColor = isSelected
     ? theme.white
@@ -207,7 +209,13 @@ const TopLine = (p: TopLineProps) => {
       {gear && (
         <TopLineGear subColor={subColor} isSelected={isSelected} showPopup={gear.showPopup} popupAnchor={gear.popupAnchor} />
       )}
-      {hasBadge ? <Kb.Box2 direction="horizontal" key="unreadDot" style={styles.unreadDotStyle} /> : null}
+      {hasBadge ? (
+        <Kb.Box2
+          direction="horizontal"
+          key="unreadDot"
+          style={plain ? Kb.Styles.collapseStyles([styles.unreadDotStyle, styles.unreadDotPlain]) : styles.unreadDotStyle}
+        />
+      ) : null}
     </Kb.Box2>
   )
 }
@@ -501,6 +509,7 @@ const useStyles = Kb.Styles.createStyleHook(
       timestamp: {
         color: theme.blueDark,
       },
+      unreadDotPlain: {backgroundColor: theme.blue},
       unreadDotStyle: {
         backgroundColor: theme.orange,
         borderRadius: 6,
