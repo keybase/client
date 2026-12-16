@@ -28,7 +28,7 @@ import {
 } from '@/util/fs-platform'
 import {requestPermissionsToWrite} from '@/util/platform-specific'
 import {clientID as fsClientID, makeUUID} from './client'
-import {useFsDaemonActions, useKbfsDaemonStatus} from './daemon'
+import {useFsConnectionGeneration, useFsDaemonActions, useKbfsDaemonStatus} from './daemon'
 
 const isPathItem = (path: T.FS.Path) => T.FS.getPathLevel(path) > 2 || FS.hasSpecialFileElement(path)
 
@@ -778,17 +778,22 @@ const useFsSubscriptionEffect = ({
   errorPath,
   onSubscribed,
   subscribe,
-  subscriptionKey,
+  subscriptionKey: topicKey,
 }: {
   enabled?: boolean
   errorPath?: T.FS.Path
   // called once the service holds the subscription and it is still wanted: a change made before
-  // then sent no notification, so whatever was loaded before it is reloaded here
+  // then sent no notification, so whatever was loaded before it is reloaded here. On a first mount
+  // this repeats the mount load, which runs first so the screen paints without waiting on the
+  // subscribe; the repeat covers what changed between the two.
   onSubscribed?: () => void
   subscribe: (subscriptionID: string) => Promise<unknown>
   subscriptionKey: string
 }) => {
-  const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const handshakeGeneration = useFsConnectionGeneration()
+  const subscriptionKey = `${topicKey}@${handshakeGeneration}`
+  const kbfsConnected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const connected = handshakeGeneration !== undefined && kbfsConnected
   const routeData = React.useContext(FsDataContext)
   const username = useCurrentUserState(s => s.username)
   const subscriptionManager = routeData?.subscriptionManager
@@ -838,6 +843,8 @@ const useFsSubscriptionEffect = ({
         if (!manager) {
           if (subscription.count === 0) {
             unsubscribeFsSubscription(subscriptionID)
+          } else {
+            onSubscribedEvent()
           }
           return
         }
@@ -913,9 +920,14 @@ type FsPathItemOptions = {
   subscribe?: boolean
 }
 
-const useFsNonPathSubscriptionEffect = (topic: T.RPCGen.SubscriptionTopic, enabled = true) => {
+const useFsNonPathSubscriptionEffect = (
+  topic: T.RPCGen.SubscriptionTopic,
+  enabled: boolean,
+  onSubscribed: () => void
+) => {
   useFsSubscriptionEffect({
     enabled,
+    onSubscribed,
     subscribe: async subscriptionID => {
       await T.RPCGen.SimpleFSSimpleFSSubscribeNonPathRpcPromise({
         clientID: fsClientID,
@@ -1011,7 +1023,7 @@ export const useFsScreenCoordinator = (path: T.FS.Path, loadChildren = true) => 
     focused && pathIsItem && loadsChildren,
     () => routeData?.loadFolderChildren(path, true)
   )
-  useFsNonPathSubscriptionEffect(T.RPCGen.SubscriptionTopic.favorites, focused)
+  useFsNonPathSubscriptionEffect(T.RPCGen.SubscriptionTopic.favorites, focused, () => routeData?.loadTlfs())
 
   useEngineActionListener(
     'keybase.1.NotifyFS.FSSubscriptionNotifyPath',
@@ -1142,7 +1154,7 @@ export const useFsOnlineStatus = () => {
     }
     C.ignorePromise(checkOnlineStatus(retries))
   })
-  useFsNonPathSubscriptionEffect(T.RPCGen.SubscriptionTopic.onlineStatus)
+  useFsNonPathSubscriptionEffect(T.RPCGen.SubscriptionTopic.onlineStatus, true, () => loadOnlineStatus(1))
   useEngineActionListener(
     'keybase.1.NotifyFS.FSSubscriptionNotify',
     action => {
@@ -1226,7 +1238,9 @@ export const useFsDownloadStatus = () => {
   const routeData = React.useContext(FsDataContext)
   const loadDownloadStatus = routeData?.loadDownloadStatus
   const focused = useSafeIsFocused()
-  useFsNonPathSubscriptionEffect(T.RPCGen.SubscriptionTopic.downloadStatus, !!loadDownloadStatus)
+  useFsNonPathSubscriptionEffect(T.RPCGen.SubscriptionTopic.downloadStatus, !!loadDownloadStatus, () =>
+    loadDownloadStatus?.()
+  )
   useEngineActionListener(
     'keybase.1.NotifyFS.FSSubscriptionNotify',
     action => {
