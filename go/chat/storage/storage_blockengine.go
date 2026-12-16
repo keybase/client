@@ -241,8 +241,8 @@ func (be *blockEngine) readBlock(ctx context.Context, bi blockIndex, id int) (re
 			NewInternalError(ctx, be.DebugLabeler, "readBlock: failed to read raw: %s", ierr.Error())
 	}
 	if !found {
-		// Didn't find it for some reason
-		return res, NewInternalError(ctx, be.DebugLabeler, "readBlock: block not found: id: %d", id)
+		// The DB cleaner can evict a block without evicting its index.
+		return res, MissError{Msg: fmt.Sprintf("readBlock: block not found: id: %d", id)}
 	}
 
 	// Decode boxed block
@@ -359,7 +359,12 @@ func (be *blockEngine) writeMessagesIDMap(ctx context.Context, convID chat1.Conv
 		if _, ok := err.(MissError); !ok {
 			return err
 		}
-		docreate = true
+		if blockID := be.getBlockNumber(maxID); blockID <= bi.MaxBlock {
+			// Refill an evicted block without moving the index backwards.
+			maxB = block{BlockID: blockID}
+		} else {
+			docreate = true
+		}
 	}
 	if docreate {
 		newBlockID := be.getBlockNumber(maxID)
