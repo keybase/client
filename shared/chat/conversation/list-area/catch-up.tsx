@@ -5,6 +5,7 @@ import * as T from '@/constants/types'
 import {OrangeLineContext} from '../orange-line-context'
 import {useChatThreadRouteParams} from '../thread-search-route'
 import {useConversationCenterActions} from '../center-context'
+import {useConversationThreadSelector} from '../thread-context'
 
 const noOrdinal = T.Chat.numberToOrdinal(0)
 
@@ -97,6 +98,20 @@ export const useCatchUp = (p: {lineUncovered?: (orangeLineOrdinal: T.Chat.Ordina
   React.useEffect(() => {
     recompute()
   }, [dismissedOrdinal, loaded, orangeLineOrdinal, threadSearchVisible])
+
+  // Sending a message is catching up too. Only the user's own sends sit pending in the outbox, so a
+  // pending newest row is one they just sent.
+  const sentOrdinal = useConversationThreadSelector(s => {
+    const newest = s.messageOrdinals?.at(-1)
+    return newest !== undefined && s.messageMap.get(newest)?.submitState === 'pending' ? newest : noOrdinal
+  })
+  const [lastSentOrdinal, setLastSentOrdinal] = React.useState(sentOrdinal)
+  if (sentOrdinal !== lastSentOrdinal) {
+    setLastSentOrdinal(sentOrdinal)
+    if (T.Chat.ordinalToNumber(sentOrdinal)) {
+      setDismissedOrdinal(orangeLineOrdinal)
+    }
+  }
 
   // Held in state rather than a useCallback so the identity is stable for the lists, which capture
   // this once inside their own scroll handlers.
