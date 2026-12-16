@@ -23,6 +23,7 @@ import (
 	"github.com/keybase/client/go/logger"
 	"github.com/keybase/client/go/mounter"
 	"github.com/keybase/client/go/protocol/keybase1"
+	kbupdater "github.com/keybase/client/go/updater/keybase"
 )
 
 // defaultLaunchdWait is how long we should wait after install & start.
@@ -1215,11 +1216,20 @@ func installUpdaterService(context Context, service launchd.Service, plist launc
 
 // UninstallUpdaterService removes updater launchd service
 func UninstallUpdaterService(context Context, log Log) error {
-	runMode := context.GetRunMode()
-	pidFile := filepath.Join(context.GetCacheDir(), "updater.pid")
-	err0 := fallbackKillProcess(context, log, DefaultUpdaterLabel(runMode), "", pidFile)
-	err1 := launchd.Uninstall(DefaultUpdaterLabel(runMode), defaultLaunchdWait, log)
+	label := DefaultUpdaterLabel(context.GetRunMode())
+	err0 := stopFallbackUpdater(context, log, label)
+	err1 := launchd.Uninstall(label, defaultLaunchdWait, log)
 	return libkb.CombineErrors(err0, err1)
+}
+
+func stopFallbackUpdater(context Context, log Log, label string) error {
+	// Match the updater's lockPID. On macOS its cache is under $TMPDIR.
+	cacheDir, err := kbupdater.CacheDir("Keybase")
+	if err != nil {
+		return err
+	}
+	pidFile := filepath.Join(cacheDir, "updater.pid")
+	return fallbackKillProcess(context, log, label, "", pidFile)
 }
 
 // kbfsBinName returns the name for the KBFS executable
