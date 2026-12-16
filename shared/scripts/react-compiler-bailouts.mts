@@ -46,7 +46,7 @@ type CompilerEvent = {
 }
 
 const exts = new Set(['.tsx', '.ts'])
-const skipDirs = new Set(['node_modules', '.git', 'dist'])
+const skipDirs = new Set(['node_modules', '.git', 'dist', 'Pods'])
 
 const collectFiles = (path: string, out: Array<string>) => {
   const st = statSync(path)
