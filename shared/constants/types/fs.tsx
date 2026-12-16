@@ -311,6 +311,8 @@ export type Uploads = Readonly<{
   totalSyncingBytes: number
   endEstimate?: number
   syncingPaths: ReadonlySet<Path>
+  // the syncingPaths that are files
+  syncingFilePaths: ReadonlyArray<Path>
 }>
 
 // 'both' is only supported on macOS
