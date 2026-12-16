@@ -128,6 +128,7 @@ const ChatPreview = (p: {conversationsToSend: ReadonlyArray<Conversation>; convL
           isPinned={c.isPinned}
           isSelected={false}
           textClickThrough={true}
+          plain={true}
           onClick={() => R.remoteDispatch(RemoteGen.createOpenChatFromWidget({conversationIDKey: c.conversationIDKey}))}
         />
       ))}
