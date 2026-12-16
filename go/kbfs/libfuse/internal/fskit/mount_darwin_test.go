@@ -507,7 +507,9 @@ func (d slowDir) Lookup(ctx context.Context, req *fuse.LookupRequest, resp *fuse
 }
 
 // Send complete frames with several requests outstanding, as the extension does.
-func pipeline(t *testing.T, root fs.Node, count int) (func(uint32, request), func(uint32) response, func()) {
+func pipeline(t *testing.T, root fs.Node, count int) (
+	func(uint32, request), func(uint32, syscall.Errno) response, func(),
+) {
 	t.Helper()
 	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: root}}, t.TempDir(), t.TempDir(), nil, nil)
 	require.NoError(t, err)
@@ -555,13 +557,13 @@ func pipeline(t *testing.T, root fs.Node, count int) (func(uint32, request), fun
 			replies <- result{binary.LittleEndian.Uint32(h[4:]), r}
 		}
 	}()
-	receive := func(id uint32) response {
+	receive := func(id uint32, wantErrno syscall.Errno) response {
 		t.Helper()
 		select {
 		case got, ok := <-replies:
 			require.True(t, ok, "missing response for request %d", id)
 			require.Equal(t, id, got.id)
-			require.Zero(t, got.reply.Errno)
+			require.Equal(t, wantErrno, got.reply.Errno)
 			return got.reply
 		case <-time.After(3 * time.Second):
 			t.Fatalf("request %d stalled behind another request", id)
@@ -587,7 +589,7 @@ func TestConcurrentBridge(t *testing.T) {
 	send, receive, _ := pipeline(t, slowDir{slow: slow}, 4)
 	defer close(slow.unblock)
 	send(1, request{Op: "lookup", ID: rootID, Name: "slow"})
-	slowID := receive(1).Attr.ID
+	slowID := receive(1, 0).Attr.ID
 	send(2, request{Op: "read", ID: slowID, Length: 4})
 	select {
 	case <-slow.started:
@@ -595,11 +597,11 @@ func TestConcurrentBridge(t *testing.T) {
 		t.Fatal("read didn't start")
 	}
 	send(3, request{Op: "lookup", ID: rootID, Name: "test"})
-	id := receive(3).Attr.ID
+	id := receive(3, 0).Attr.ID
 	send(4, request{Op: "read", ID: id, Length: 256 << 10})
-	require.Equal(t, bytes.Repeat([]byte{0, 255}, 128<<10), receive(4).Data)
+	require.Equal(t, bytes.Repeat([]byte{0, 255}, 128<<10), receive(4, 0).Data)
 	slow.unblock <- struct{}{}
-	require.Equal(t, "slow", string(receive(2).Data))
+	require.Equal(t, "slow", string(receive(2, 0).Data))
 }
 
 func TestDisconnectWithPendingReads(t *testing.T) {
@@ -617,6 +619,35 @@ func TestDisconnectWithPendingReads(t *testing.T) {
 		}
 	}
 	disconnect()
+}
+
+type timedOutFile struct {
+	testFile
+	pending [][]byte
+}
+
+func (f *timedOutFile) Write(_ context.Context, req *fuse.WriteRequest, _ *fuse.WriteResponse) error {
+	// KBFS can return on cancellation while its worker still holds req.Data.
+	f.pending = append(f.pending, req.Data)
+	return context.DeadlineExceeded
+}
+
+func TestTimedOutWriteKeepsPayload(t *testing.T) {
+	f := &timedOutFile{}
+	// Exceed the number of in-flight frames so a recycled buffer would
+	// have to be reused, regardless of when workers finish sending replies.
+	const count = maxInFlight + 1
+	send, receive, disconnect := pipeline(t, f, count)
+	for i := range count {
+		id := uint32(i + 1)
+		send(id, request{Op: "write", ID: rootID, Data: []byte{byte(i)}})
+		receive(id, syscall.ETIMEDOUT)
+	}
+	disconnect()
+	require.Len(t, f.pending, count)
+	for i, data := range f.pending {
+		require.Equal(t, []byte{byte(i)}, data)
+	}
 }
 
 type orderedFile struct {
@@ -651,7 +682,7 @@ func TestConcurrentWriteOrdering(t *testing.T) {
 	send(5, request{Op: "getattr", ID: rootID})
 	f.unblock <- struct{}{}
 	for i := range 5 {
-		receive(uint32(i + 1))
+		receive(uint32(i+1), 0)
 	}
 	disconnect()
 	close(f.events)

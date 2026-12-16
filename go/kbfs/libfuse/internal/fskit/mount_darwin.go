@@ -336,7 +336,9 @@ func (m *Mount) serve(ctx context.Context, s *server) (err error) {
 				}
 			}
 			replyMu.Unlock()
-			if cap(body) <= 2<<20 {
+			// r.Data aliases body. After cancellation, a KBFS write can
+			// still be reading it even though the handler returned an error.
+			if cap(body) <= 2<<20 && (out.Errno == 0 || len(r.Data) == 0) {
 				select {
 				case buffers <- body:
 				default:
