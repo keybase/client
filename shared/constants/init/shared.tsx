@@ -300,9 +300,9 @@ const onBootstrapStatusChanged = (
     userSwitching,
     userSwitchingTo,
   } = useConfigState.getState();
-  // Mid-switch, only the target's session applies: a logged-out status, or one for the account
-  // being left (a read in flight when the switch began). onUserSwitchingChanged applies the
-  // latest status once the switch ends.
+  // Mid-switch, only the target's session applies: not the switch's own logout, nor the account
+  // being left (sent before that logout). onUserSwitchingChanged applies the latest status once the
+  // switch ends.
   if (userSwitching && (!loggedIn || username !== userSwitchingTo)) {
     logger.info(
       "[Bootstrap] ignoring a status other than the switch target's during account switch",
@@ -310,10 +310,10 @@ const onBootstrapStatusChanged = (
     return;
   }
 
-  // Logged in as someone else than the user we hold is a logout and then a login, however the
-  // notifications in between reached us. Logging out clears the previous account's stores, the
-  // daemon's status among them, so put this status back and let that change apply it. Read the
-  // held uid before anything below writes the current user.
+  // Logged in as someone else than the user we hold is a logout and then a login. The service reads
+  // the session when it sends it, so the status sent for the logout can already be the next login.
+  // Log the previous account out of our stores first. Read the held uid before anything below
+  // writes the current user.
   const currentUid = useCurrentUserState.getState().uid;
   if (
     loggedIn &&
@@ -325,8 +325,6 @@ const onBootstrapStatusChanged = (
       "[Bootstrap] the session is another user now, logging out the previous one",
     );
     configDispatch.setLoggedIn(false);
-    useDaemonState.getState().dispatch.setBootstrapStatus(bootstrap);
-    return;
   }
 
   useCurrentUserState
@@ -336,17 +334,23 @@ const onBootstrapStatusChanged = (
     configDispatch.setDefaultUsername(username);
   }
   configDispatch.setLoggedIn(loggedIn);
+};
 
-  if (bootstrap.httpSrvInfo) {
-    configDispatch.setHTTPSrvInfo(
-      bootstrap.httpSrvInfo.address,
-      bootstrap.httpSrvInfo.token,
-    );
+// Only a read's reply carries the HTTP server, and HTTPSrvInfoUpdate replaces it after that (iOS
+// restarts the server with a new token on every foreground), so a status applied again must not
+// put the copy it holds back.
+const onHTTPSrvInfoChanged = (
+  info: T.RPCGen.BootstrapStatus["httpSrvInfo"] | undefined,
+) => {
+  if (info) {
+    useConfigState
+      .getState()
+      .dispatch.setHTTPSrvInfo(info.address, info.token);
   }
 };
 
-// A switch that failed after the service logged out has a logged-out status nothing applied, and
-// a read after the switch returns the same status, which does not count as a change.
+// Mid-switch only the target's status applies, and a switch that fails before the service changes
+// the session gets no status at all, so the latest one applies once the switch ends.
 const onUserSwitchingChanged = (
   userSwitching: ConfigState["userSwitching"],
 ) => {
@@ -534,51 +538,38 @@ const onNavStateChanged = (
   onChatRouteChanged(prev, next);
 };
 
+let connections = 0;
 export const onEngineConnected = () => {
-  {
-    const registerUIs = async () => {
-      try {
-        await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
-        await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
-        logger.info("Registered Chat UI");
-        await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
-        logger.info("Registered home UI");
-        await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
-        logger.info("Registered secret ui");
-        await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
-        logger.info("Registered identify ui");
-        await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
-        logger.info("Registered rekey ui");
-      } catch (error) {
-        logger.error("Error in registering UIs:", error);
-      }
-    };
-    ignorePromise(registerUIs());
-  }
+  const connection = ++connections;
   useConfigState.getState().dispatch.onEngineConnected();
-  useDaemonState.getState().dispatch.startHandshake();
-  {
-    const notifyCtl = async () => {
-      try {
-        // prettier-ignore
-        await T.RPCGen.notifyCtlSetNotificationsRpcPromise({
-          channels: {
-            allowChatNotifySkips: true, app: true, audit: true, badges: true, chat: true, chatarchive: true,
-            chatattachments: true, chatdev: false, chatemoji: false, chatemojicross: false, chatkbfsedits: false,
-            deviceclone: false, ephemeral: false, favorites: false, featuredBots: false, kbfs: true, kbfsdesktop: !isMobile,
-            devicehistory: true, kbfslegacy: false, kbfsrequest: false, kbfssubscription: true, keyfamily: false, notifysimplefs: true,
-            paperkeys: false, pgp: true, reachability: false, runtimestats: false, saltpack: true, service: true, session: true,
-            team: true, teambot: false, tracking: true, users: true, wallet: false,
-          },
-        })
-      } catch (error) {
-        if (error) {
-          logger.warn("error in toggling notifications: ", error);
-        }
+  const daemon = useDaemonState.getState().dispatch;
+  daemon.startHandshake();
+  const subscribed = daemon.whenSubscribed();
+  const registerUIs = async () => {
+    try {
+      // Registering the identify UI is when the service resends the badge state, so it must
+      // come after the subscription or the badges it sends are dropped
+      await subscribed;
+      // A newer connection registers its own UIs
+      if (connection !== connections) {
+        return;
       }
-    };
-    ignorePromise(notifyCtl());
-  }
+      await T.RPCGen.delegateUiCtlRegisterChatUIRpcPromise();
+      await T.RPCGen.delegateUiCtlRegisterLogUIRpcPromise();
+      logger.info("Registered Chat UI");
+      await T.RPCGen.delegateUiCtlRegisterHomeUIRpcPromise();
+      logger.info("Registered home UI");
+      await T.RPCGen.delegateUiCtlRegisterSecretUIRpcPromise();
+      logger.info("Registered secret ui");
+      await T.RPCGen.delegateUiCtlRegisterIdentify3UIRpcPromise();
+      logger.info("Registered identify ui");
+      await T.RPCGen.delegateUiCtlRegisterRekeyUIRpcPromise();
+      logger.info("Registered rekey ui");
+    } catch (error) {
+      logger.error("Error in registering UIs:", error);
+    }
+  };
+  ignorePromise(registerUIs());
 };
 
 export const onEngineDisconnected = () => {
@@ -638,6 +629,11 @@ export const initSharedSubscriptions = (
     ),
     subscribeValue(
       useDaemonState,
+      (s) => s.bootstrapStatus?.httpSrvInfo,
+      onHTTPSrvInfoChanged,
+    ),
+    subscribeValue(
+      useDaemonState,
       (s) => s.handshakeState,
       onHandshakeStateChanged,
     ),
@@ -668,11 +664,10 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
     routeChatNotification(action);
   }
   switch (action.type) {
-    // These can reach us out of order with each other, so none of them sets the session: each only
-    // says it changed, and the daemon's reply to the latest read is what applies.
-    case "keybase.1.NotifySession.loggedIn":
-    case "keybase.1.NotifySession.loggedOut":
-      useDaemonState.getState().dispatch.refreshSessionFromDaemon(action.type);
+    case "keybase.1.NotifySession.sessionChanged":
+      useDaemonState
+        .getState()
+        .dispatch.onSessionChanged(action.payload.params.status);
       break;
     case "keybase.1.NotifyBadges.badgeState":
       {

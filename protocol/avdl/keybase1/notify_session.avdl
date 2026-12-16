@@ -1,9 +1,15 @@
 
 @namespace("keybase.1")
 protocol NotifySession {
+  import idl "config.avdl";
 
   @notify("")
   void loggedOut();
   void loggedIn(string username, boolean signedUp); // signedUp if this is due to a signup
   void clientOutOfDate(string upgradeTo, string upgradeURI, string upgradeMsg);
+
+  // Sent after a login or logout, and wherever else the session may have changed, in order on each
+  // connection. The status is read when the notification is built, so it can already include a
+  // later change, and one superseded by a newer read, or whose read fails, is not sent.
+  void sessionChanged(BootstrapStatus status) oneway;
 }

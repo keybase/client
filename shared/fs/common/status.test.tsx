@@ -143,9 +143,11 @@ test('a reconnect subscribes again and rereads the journal', async () => {
     )
   fake.answer('keybase.1.config.getBootstrapStatus', () => ({
     loggedIn: true,
+    sessionSeq: 0,
     uid: 'uid',
     username: 'testuser',
   }))
+  fake.answer('keybase.1.notifyCtl.setNotifications', () => null)
   useDaemonState.getState().dispatch.initBootstrapSteps([])
   act(() => useDaemonState.getState().dispatch.startHandshake())
   await flush()
