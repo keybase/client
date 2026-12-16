@@ -1,5 +1,5 @@
-// SPIKE: read-only Keybase location in the Files app. Every call goes to the
-// Keybase app's service through the Go framework's FP* thin client.
+// SPIKE: read-only Keybase location in the Files app. The extension runs its
+// own cut-down service and KBFS through the Go framework (FPStart).
 
 import FileProvider
 import Foundation
@@ -12,6 +12,25 @@ private let rootPath = "/keybase"
 
 private var sharedHome: String {
   FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase")?.path ?? ""
+}
+
+// Brings up the extension's own service and KBFS once; every caller blocks
+// until it is up.
+private func ensureStarted() throws {
+  // The extension's own databases and caches; only config and keychain are
+  // shared with the app.
+  let home = (sharedHome as NSString).appendingPathComponent("fileprovider-home")
+  try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+  let logFile = (home as NSString).appendingPathComponent("fileprovider.log")
+  var err: NSError?
+  let start = Date()
+  KeybaseFPStart(home, sharedHome, logFile, &err)
+  if let err {
+    log.error("FPStart failed: \(err.localizedDescription, privacy: .public)")
+    throw goError(err)
+  }
+  let waited = Date().timeIntervalSince(start)
+  if waited > 0.05 { log.info("FPStart waited \(waited, privacy: .public)s") }
 }
 
 private func logMemory(_ label: String) {
@@ -78,7 +97,10 @@ final class Item: NSObject, NSFileProviderItem {
     entry.isDir ? [.allowsReading, .allowsContentEnumerating] : [.allowsReading]
   }
   var documentSize: NSNumber? { entry.isDir ? nil : NSNumber(value: entry.size) }
-  var contentModificationDate: Date? { Date(timeIntervalSince1970: Double(entry.mtimeMs) / 1000) }
+  // KBFS reports 0 for its virtual folders; the system can't set that date.
+  var contentModificationDate: Date? {
+    entry.mtimeMs > 0 ? Date(timeIntervalSince1970: Double(entry.mtimeMs) / 1000) : nil
+  }
   // No change tracking in the spike: a version from size+mtime is enough for
   // the system to notice a re-listed file differs.
   var itemVersion: NSFileProviderItemVersion {
@@ -92,6 +114,12 @@ private func rootItem() -> Item {
 }
 
 private func list(_ dir: String) throws -> [Item] {
+  if dir == rootPath {
+    return ["private", "public", "team"].map {
+      Item(path: "\(rootPath)/\($0)", entry: Entry(name: $0, isDir: true, size: 0, mtimeMs: 0, writable: false))
+    }
+  }
+  try ensureStarted()
   var err: NSError?
   let json = KeybaseFPList(sharedHome, dir, &err)
   if err != nil { throw goError(err) }
@@ -140,6 +168,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
   required init(domain: NSFileProviderDomain) {
     super.init()
     logMemory("init")
+    DispatchQueue.global(qos: .userInitiated).async {
+      try? ensureStarted()
+      logMemory("after start")
+    }
   }
 
   func invalidate() {}
@@ -151,7 +183,15 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       return Progress()
     }
     let p = path(for: identifier)
+    if let top = try? list(rootPath).first(where: { $0.path == p }) {
+      completionHandler(top, nil)
+      return Progress()
+    }
     DispatchQueue.global(qos: .userInitiated).async {
+      do { try ensureStarted() } catch {
+        completionHandler(nil, error)
+        return
+      }
       var err: NSError?
       let json = KeybaseFPStat(sharedHome, p, &err)
       if err != nil {
@@ -174,10 +214,12 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     let p = path(for: itemIdentifier)
     let progress = Progress(totalUnitCount: 1)
     DispatchQueue.global(qos: .userInitiated).async {
+      do { try ensureStarted() } catch {
+        completionHandler(nil, nil, error)
+        return
+      }
       let start = Date()
-      // The app process writes the decrypted file here, so it must be in the
-      // shared container.
-      let dir = URL(fileURLWithPath: sharedHome).appendingPathComponent("Library/Caches/fileprovider/\(UUID().uuidString)")
+      let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       let dest = dir.appendingPathComponent((p as NSString).lastPathComponent)
       var err: NSError?

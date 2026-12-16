@@ -89,6 +89,15 @@ func startFileProviderListener(sharedHome string) {
 }
 
 func fpDial(sharedHome string) (keybase1.SimpleFSClient, func(), error) {
+	if fpStandalone {
+		c, err := fpLoopbackConn()
+		if err != nil {
+			return keybase1.SimpleFSClient{}, nil, err
+		}
+		xp := rpc.NewTransport(c, nil, nil, libkb.WrapError, rpc.DefaultMaxFrameLength)
+		cli := keybase1.SimpleFSClient{Cli: rpc.NewClient(xp, libkb.ErrorUnwrapper{}, nil)}
+		return cli, func() { _ = c.Close() }, nil
+	}
 	b, err := os.ReadFile(filepath.Join(sharedHome, fpEndpointFile))
 	if err != nil {
 		return keybase1.SimpleFSClient{}, nil, err
