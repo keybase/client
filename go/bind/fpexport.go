@@ -29,6 +29,31 @@ const (
 	fpKeychainAccount = "bundle"
 )
 
+// fpConfigPath is the GUI config setting for showing Keybase in the Files
+// app. On unless the user turned it off.
+const fpConfigPath = "ui.iosFilesApp"
+
+func fpEnabled() bool {
+	on, isSet := kbCtx.Env.GetGUIConfig().GetBoolAtPath(fpConfigPath)
+	return on || !isSet
+}
+
+// FPSetEnabled saves whether Keybase shows in the Files app, and applies it:
+// off deletes the extension's keys and removes the location, on exports them.
+func FPSetEnabled(on bool) error {
+	if err := kbCtx.Env.GetGUIConfig().SetBoolAtPath(fpConfigPath, on); err != nil {
+		return errors.New(err.Error())
+	}
+	if !on {
+		if err := fpClear(); err != nil {
+			return errors.New(err.Error())
+		}
+		return nil
+	}
+	go fpRefresh()
+	return nil
+}
+
 // FileProviderHost is implemented by the iOS app, which owns the Files
 // location.
 type FileProviderHost interface {
@@ -53,7 +78,7 @@ var fp struct {
 // fpRefreshEvery limits how often launch and foreground export again.
 const fpRefreshEvery = 10 * time.Minute
 
-var errFPSuperseded = errors.New("fileprovider: logged out during export")
+var errFPSuperseded = errors.New("fileprovider: logged out or turned off during export")
 
 // SetFileProviderHost registers the app's host and the login and logout
 // hooks that keep the extension's keychain item in step with the active
@@ -76,6 +101,12 @@ func (fpHook) OnLogin(libkb.MetaContext) error {
 // OnLogout runs on every logout, including account switches (which keep the
 // old account's unlock secret), device revocation and account reset.
 func (fpHook) OnLogout(libkb.MetaContext) error {
+	return fpClear()
+}
+
+// fpClear deletes the extension's keys, stops any export in flight from
+// saving, and has the app remove the Files location.
+func fpClear() error {
 	fp.mu.Lock()
 	fp.gen++
 	fp.savedAt = time.Time{}
@@ -91,6 +122,13 @@ func (fpHook) OnLogout(libkb.MetaContext) error {
 // FPRefreshFolderKeys exports the folder keys again in the background, for
 // app launch and foreground.
 func FPRefreshFolderKeys() {
+	if !fpEnabled() {
+		// Turned off, maybe while an older build was running.
+		if err := fpClear(); err != nil {
+			log("fileprovider: clear: %v", err)
+		}
+		return
+	}
 	fp.mu.Lock()
 	recent := time.Since(fp.savedAt) < fpRefreshEvery
 	fp.mu.Unlock()
@@ -115,6 +153,9 @@ func fpRefresh() {
 	var gen uint64
 	var err error
 	for range 12 {
+		if !fpEnabled() {
+			return
+		}
 		fp.mu.Lock()
 		gen = fp.gen
 		fp.mu.Unlock()
@@ -123,7 +164,8 @@ func fpRefresh() {
 			return
 		}
 		if errors.Is(err, errFPSuperseded) {
-			// Logged out meanwhile: export for whoever is active now.
+			// Logged out or turned off meanwhile: start over for whoever is
+			// active now, if still on.
 			continue
 		}
 		// KBFS may still be starting.
@@ -158,7 +200,7 @@ func fpExportAndSave(gen uint64) error {
 		return err
 	}
 	fp.mu.Lock()
-	if fp.gen != gen || !kbCtx.ActiveDevice.UID().Equal(uid) {
+	if fp.gen != gen || !kbCtx.ActiveDevice.UID().Equal(uid) || !fpEnabled() {
 		fp.mu.Unlock()
 		return errFPSuperseded
 	}

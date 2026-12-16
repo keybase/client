@@ -359,6 +359,8 @@ export const SETTINGS_FILES             = 'settings-files'
 export const SETTINGS_FILES_WARN_SWITCH = 'settings-files-warn-switch'
 export const SETTINGS_FILES_THRESHOLD = 'settings-files-threshold'
 export const SETTINGS_FILES_CELLULAR_SWITCH = 'settings-files-cellular-switch'
+// iOS: the switch for showing Keybase in the Files app
+export const SETTINGS_FILES_FILES_APP_SWITCH = 'settings-files-files-app-switch'
 // Settings-list ROW testIDs (distinct from the subpage content above). Needed
 // for Chat/Files because their row text collides with the bottom tab bar's
 // "Chat"/"Files" tabs, making a text match ambiguous.
