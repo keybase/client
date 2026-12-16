@@ -44,8 +44,15 @@ private func ensureConfigured() throws {
     log.error("no folder keys from the app: status=\(status)")
     throw NSFileProviderError(.notAuthenticated) as NSError
   }
+  // Matches the app: libkb's keychain items carry no access group on the
+  // simulator.
+  #if targetEnvironment(simulator)
+    let accessGroupOverride = true
+  #else
+    let accessGroupOverride = false
+  #endif
   var err: NSError?
-  FpreaderConfigure(String(decoding: data, as: UTF8.self), &err)
+  FpreaderConfigure(String(decoding: data, as: UTF8.self), extHome, sharedHome, accessGroupOverride, &err)
   if let err { throw goError(err) }
   configured = true
 }

@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/keybase/client/go/fpreader"
@@ -38,16 +37,11 @@ func fpExport(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	nacl, ok := key.(libkb.NaclSigningKeyPair)
-	if !ok || nacl.Private == nil {
-		return nil, fmt.Errorf("unexpected signing key type %T", key)
-	}
 	bundle := fpreader.Bundle{
-		UID:         ad.UID().String(),
-		Username:    kbCtx.Env.GetUsername().String(),
-		DeviceKID:   nacl.GetKID().String(),
-		SigningSeed: nacl.Private[:32],
-		Users:       map[string][]fpreader.WriterKey{},
+		UID:       ad.UID().String(),
+		Username:  kbCtx.Env.GetUsername().String(),
+		DeviceKID: key.GetKID().String(),
+		Users:     map[string][]fpreader.WriterKey{},
 	}
 	for _, kind := range []string{"private", "team"} {
 		names, err := fpListNames(ctx, "/"+kind)

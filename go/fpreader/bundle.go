@@ -1,14 +1,14 @@
 package fpreader
 
-// Bundle is what the app hands the extension: this device's identity and
-// signing key, and for each folder the keys the app has already verified.
-// The extension trusts nothing about a folder beyond what is in here.
+// Bundle is what the app hands the extension: which device this is, and for
+// each folder the keys the app has already verified. It holds no device key:
+// the extension unlocks that from libkb's own storage when it signs. The
+// extension trusts nothing about a folder beyond what is in here.
 type Bundle struct {
-	UID         string   `json:"uid"`
-	Username    string   `json:"username"`
-	DeviceKID   string   `json:"deviceKID"`
-	SigningSeed []byte   `json:"signingSeed"`
-	Folders     []Folder `json:"folders"`
+	UID       string   `json:"uid"`
+	Username  string   `json:"username"`
+	DeviceKID string   `json:"deviceKID"`
+	Folders   []Folder `json:"folders"`
 	// Users maps each writer's UID to their device signing keys, once for
 	// all the folders they write to.
 	Users map[string][]WriterKey `json:"users"`

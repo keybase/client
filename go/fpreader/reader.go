@@ -50,7 +50,7 @@ type folderState struct {
 type reader struct {
 	mu       sync.Mutex
 	bundle   *Bundle
-	signer   kbfscrypto.SigningKeySigner
+	signer   *deviceSigner
 	verKey   kbfscrypto.VerifyingKey
 	folders  []*folderState
 	md       *conn
@@ -60,24 +60,26 @@ type reader struct {
 
 var r = &reader{}
 
-// Configure loads the bundle the app exported (FPExportReaderKeys). Calls
-// with the same bundle are cheap.
-func Configure(bundleJSON string) error {
+// Configure loads the bundle the app exported (FPExportReaderKeys). homeDir
+// is the extension's own directory and sharedHome the app group's, where
+// libkb keeps the device keyring; accessGroupOverride must match the app's
+// (true on the simulator).
+func Configure(bundleJSON, homeDir, sharedHome string, accessGroupOverride bool) error {
 	var b Bundle
 	if err := json.Unmarshal([]byte(bundleJSON), &b); err != nil {
-		return err
+		return plainErr(err)
 	}
-	if len(b.SigningSeed) != 32 {
-		return errors.New("fpreader: bad signing key")
-	}
-	var seed [32]byte
-	copy(seed[:], b.SigningSeed)
-	kp, err := libkb.MakeNaclSigningKeyPairFromSecret(seed)
+	kid, err := keybase1.KIDFromStringChecked(b.DeviceKID)
 	if err != nil {
-		return err
+		return plainErr(err)
 	}
-	if kp.GetKID().String() != b.DeviceKID {
-		return errors.New("fpreader: signing key does not match device")
+	uid, err := keybase1.UIDFromString(b.UID)
+	if err != nil {
+		return plainErr(err)
+	}
+	signer, err := newDeviceSigner(homeDir, sharedHome, accessGroupOverride, b.Username, uid, kid)
+	if err != nil {
+		return plainErr(err)
 	}
 	folders := make([]*folderState, 0, len(b.Folders))
 	for _, f := range b.Folders {
@@ -94,8 +96,8 @@ func Configure(bundleJSON string) error {
 	// Only identity is kept; the folders hold what they need.
 	b.Folders, b.Users = nil, nil
 	r.bundle = &b
-	r.signer = kbfscrypto.SigningKeySigner{Key: kbfscrypto.NewSigningKey(kp)}
-	r.verKey = kbfscrypto.MakeVerifyingKey(kp.GetKID())
+	r.signer = signer
+	r.verKey = kbfscrypto.MakeVerifyingKey(kid)
 	r.folders = folders
 	r.dirCache = map[kbfsblock.ID]*data.DirBlock{}
 	logf("configured %s with %d folders", b.Username, len(folders))
