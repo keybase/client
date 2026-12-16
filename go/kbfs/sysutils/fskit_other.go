@@ -8,3 +8,6 @@ package sysutils
 
 // IsFSKitMac is false outside macOS.
 func IsFSKitMac() bool { return false }
+
+// HasBundledFSKit is false outside macOS.
+func HasBundledFSKit(string) bool { return false }

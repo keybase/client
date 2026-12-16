@@ -164,7 +164,9 @@ func writeReply(w *bufio.Writer, id uint32, out response) error {
 		return err
 	}
 	if len(meta)+len(out.Data) > maxReply {
-		return syscall.EOVERFLOW
+		// No bytes have been sent yet. A huge directory listing must not
+		// disconnect the entire volume and fail unrelated requests.
+		return writeReply(w, id, response{Errno: syscall.EOVERFLOW})
 	}
 	header := append(w.AvailableBuffer(), frameMagic...)
 	header = binary.LittleEndian.AppendUint32(header, id)

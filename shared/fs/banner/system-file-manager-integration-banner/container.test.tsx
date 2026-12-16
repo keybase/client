@@ -8,7 +8,7 @@ import {SystemFileManagerIntegrationProvider} from '@/fs/common/sfmi'
 import {useShellState} from '@/stores/shell'
 import {installFakeEngine} from '@/test/fake-engine'
 import {flush, tick} from '@/test/flush'
-import KB2 from '@/util/electron'
+import KB2, {type FSKitRequest} from '@/util/electron'
 import {resetAllStores} from '@/util/zustand'
 import Banner from './container'
 
@@ -119,7 +119,7 @@ test('macOS 27 offers registration and reconnects when the user returns after ap
 
 test('backing out of Settings leaves a working button and does not prompt again on focus', async () => {
   jest.replaceProperty(Platform, 'isFSKitMac', true)
-  const darwinFSKit = jest.fn().mockResolvedValue('disabled')
+  const darwinFSKit = jest.fn<Promise<T.FS.FSKitStatus>, [FSKitRequest]>().mockResolvedValue('disabled')
   KB2.functions.darwinFSKit = darwinFSKit
   await showBanner()
   fireEvent.click(screen.getByText('Open System Settings'))
@@ -152,4 +152,33 @@ test('an enabled extension with a failed mount offers a retry instead of reporti
   fireEvent.click(screen.getByText('Try again'))
   await flush(16)
   expect(screen.getByText(/Keybase is enabled in your Finder/)).toBeTruthy()
+})
+
+test('a focus check cannot interrupt or overwrite a pending Finder connection', async () => {
+  jest.replaceProperty(Platform, 'isFSKitMac', true)
+  const focusCheck = Promise.withResolvers<T.FS.FSKitStatus>()
+  const install = Promise.withResolvers<T.FS.FSKitStatus>()
+  const check = jest
+    .fn<Promise<T.FS.FSKitStatus>, [FSKitRequest]>()
+    .mockResolvedValueOnce('enabled')
+    .mockReturnValueOnce(focusCheck.promise)
+    .mockReturnValueOnce(install.promise)
+    .mockResolvedValue('mounted')
+  KB2.functions.darwinFSKit = check
+  await showBanner()
+  const refocus = async () => {
+    act(() => useShellState.getState().dispatch.changedFocus(false))
+    act(() => useShellState.getState().dispatch.changedFocus(true))
+    await flush()
+  }
+  await refocus()
+  fireEvent.click(screen.getByText('Connect to Finder'))
+  await flush()
+  await refocus()
+  expect(check.mock.calls.map(([request]) => request.action)).toEqual(['initialStatus', 'status', 'install'])
+  install.resolve('mounted')
+  await flush(12)
+  focusCheck.resolve('disabled')
+  await flush(10)
+  screen.getByText(/Keybase is enabled in your Finder/)
 })

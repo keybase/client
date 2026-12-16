@@ -5,6 +5,7 @@
 package fskit
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -163,6 +164,48 @@ func TestBadFrame(t *testing.T) {
 	}
 }
 
+func TestOversizedReply(t *testing.T) {
+	// An oversized result is an error for this request, not a broken pipe.
+	var buf bytes.Buffer
+	w := bufio.NewWriter(&buf)
+	require.NoError(t, writeReply(w, 42, response{Data: make([]byte, maxReply)}))
+	require.NoError(t, writeReply(w, 43, response{}))
+	for i, want := range []syscall.Errno{syscall.EOVERFLOW, 0} {
+		header := buf.Next(16)
+		require.Len(t, header, 16)
+		require.Equal(t, uint32(42+i), binary.LittleEndian.Uint32(header[4:]))
+		require.Zero(t, binary.LittleEndian.Uint32(header[12:]))
+		var got response
+		require.NoError(t, json.Unmarshal(buf.Next(int(binary.LittleEndian.Uint32(header[8:]))), &got))
+		require.Equal(t, want, got.Errno)
+	}
+}
+
+type snapshotFile struct {
+	testFile
+	value string
+}
+
+func (f *snapshotFile) ReadAll(context.Context) ([]byte, error)             { return []byte(f.value), nil }
+func (f *snapshotFile) Release(context.Context, *fuse.ReleaseRequest) error { return nil }
+
+func TestOpenSnapshotSurvivesLookup(t *testing.T) {
+	s := server{fs: testFS{}, nodes: make(map[uint64]*node), ids: make(map[entry]uint64)}
+	ctx := t.Context()
+	first, err := s.child(ctx, rootID, ".kbfs_error", &snapshotFile{value: "original"})
+	require.NoError(t, err)
+	readPart := func(offset int64) string {
+		var out response
+		require.NoError(t, s.handle(ctx, request{Op: "read", ID: first.ID, Offset: offset, Length: 4}, &out))
+		return string(out.Data)
+	}
+	prefix := readPart(0)
+	second, err := s.child(ctx, rootID, ".kbfs_error", &snapshotFile{value: "replaced"})
+	require.NoError(t, err)
+	require.Equal(t, first.ID, second.ID)
+	require.Equal(t, "original", prefix+readPart(4))
+}
+
 func TestCloseBeforeConnect(t *testing.T) {
 	m := startTestMount(t)
 	m.Close()
@@ -219,6 +262,32 @@ type syncFile struct {
 func (f *syncFile) Fsync(context.Context, *fuse.FsyncRequest) error {
 	f.syncs++
 	return f.err
+}
+
+type truncatableFile struct{ syncFile }
+
+func (*truncatableFile) Setattr(context.Context, *fuse.SetattrRequest, *fuse.SetattrResponse) error {
+	return nil
+}
+
+func TestRetryMetadataSync(t *testing.T) {
+	f := &truncatableFile{}
+	s := server{fs: testFS{}, nodes: map[uint64]*node{
+		rootID: {Node: testDir{}},
+		4:      {Node: f, parent: rootID},
+	}}
+	ctx := t.Context()
+	sync := func() error {
+		return s.handle(ctx, request{Op: "sync", ID: rootID}, &response{})
+	}
+	f.err = syscall.ENOSPC
+	err := s.handle(ctx, request{Op: "setattr", ID: 4, Size: new(uint64)}, &response{})
+	require.ErrorIs(t, err, syscall.ENOSPC)
+	require.ErrorIs(t, sync(), syscall.ENOSPC)
+	f.err = nil
+	require.NoError(t, sync())
+	require.NoError(t, sync())
+	require.Equal(t, 3, f.syncs)
 }
 
 func TestWriteBatch(t *testing.T) {

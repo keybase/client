@@ -6,4 +6,8 @@
 
 package libfuse
 
+import "os"
+
 var makeFS = makeFuseFS
+
+func syncMountedFile(f *os.File) error { return f.Sync() }

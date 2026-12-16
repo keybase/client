@@ -36,7 +36,7 @@ type server struct {
 	mu          sync.RWMutex // nodes, ids, next and dirty
 	fs          filesystem
 	nodes       map[uint64]*node
-	dirty       map[uint64]fs.Node
+	dirty       map[uint64]fs.NodeFsyncer
 	ids         map[entry]uint64
 	next        uint64
 	aliases     inodeAliases
@@ -251,7 +251,6 @@ func (s *server) child(ctx context.Context, parent uint64, name string, child fs
 		return nil, err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	n.synthetic = a.ID == 0
 	if n.synthetic {
 		// A symlink replacing a file must not inherit its live inode.
@@ -259,6 +258,16 @@ func (s *server) child(ctx context.Context, parent uint64, name string, child fs
 			delete(s.ids, key)
 		}
 		a.ID = s.reserveIDLocked(key)
+		// A synthetic handle such as .kbfs_error keeps its snapshot until
+		// Release. A second lookup must not swap it out mid-read.
+		if old := s.nodes[a.ID]; old != nil {
+			_, wasHandle := old.Node.(fs.HandleReleaser)
+			_, isHandle := child.(fs.HandleReleaser)
+			if wasHandle && isHandle {
+				s.mu.Unlock()
+				return attributes(ctx, old, a.ID, name)
+			}
+		}
 	} else {
 		a.ID = s.aliases.resolve(a.ID)
 		if old := s.nodes[a.ID]; old != nil {
@@ -275,6 +284,7 @@ func (s *server) child(ctx context.Context, parent uint64, name string, child fs
 	}
 	s.ids[key] = a.ID
 	s.nodes[a.ID] = n
+	s.mu.Unlock()
 	return a, nil
 }
 
@@ -306,12 +316,24 @@ func read(ctx context.Context, node fs.Node, req request) ([]byte, error) {
 	return nil, syscall.ENOTSUP
 }
 
-// Metadata mutations still sync immediately. File data is batched by KBFS.
-func syncNode(ctx context.Context, n fs.Node) error {
-	if f, ok := n.(fs.NodeFsyncer); ok {
-		return f.Fsync(ctx, &fuse.FsyncRequest{Header: fuse.Header{Pid: uint32(os.Getpid())}})
+func (s *server) markDirty(id uint64, n fs.Node) {
+	f, ok := n.(fs.NodeFsyncer)
+	if !ok {
+		return
 	}
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirty == nil {
+		s.dirty = make(map[uint64]fs.NodeFsyncer)
+	}
+	s.dirty[id] = f
+}
+
+// Flush metadata immediately. A failed flush still needs to be retried on
+// the next volume sync or disconnect, just like a failed data writeback.
+func (s *server) syncMetadata(ctx context.Context, id uint64, n fs.Node) error {
+	s.markDirty(id, n)
+	return s.syncFile(ctx, id)
 }
 
 // FSKit syncs the whole volume. Keep failed writes pending for a later
@@ -323,7 +345,7 @@ func (s *server) syncFile(ctx context.Context, id uint64) error {
 	if n == nil {
 		return nil
 	}
-	if err := syncNode(ctx, n); err != nil {
+	if err := n.Fsync(ctx, &fuse.FsyncRequest{Header: fuse.Header{Pid: uint32(os.Getpid())}}); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -460,13 +482,8 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 			return err
 		}
 		out.Count = resp.Size
-		if _, ok := n.(fs.NodeFsyncer); ok && resp.Size > 0 {
-			s.mu.Lock()
-			if s.dirty == nil {
-				s.dirty = make(map[uint64]fs.Node)
-			}
-			s.dirty[r.ID] = n
-			s.mu.Unlock()
+		if resp.Size > 0 {
+			s.markDirty(r.ID, n)
 		}
 	case "setattr":
 		set, ok := n.(fs.NodeSetattrer)
@@ -499,7 +516,7 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if err := set.Setattr(ctx, &req, &fuse.SetattrResponse{}); err != nil {
 			return err
 		}
-		if err := syncNode(ctx, n); err != nil {
+		if err := s.syncMetadata(ctx, r.ID, n); err != nil {
 			return err
 		}
 		out.Attr, err = attributes(ctx, item, r.ID, "")
@@ -540,14 +557,9 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if err != nil {
 			return err
 		}
+		// The name exists now, even if reading attributes or flushing fails.
 		out.Attr, err = s.child(ctx, r.ID, r.Name, child)
-		if err == nil {
-			err = syncNode(ctx, n)
-		}
-		if err != nil {
-			return err
-		}
-		return s.moveXattrs(nil, childPath(parent, r.Name))
+		return errors.Join(err, s.syncMetadata(ctx, r.ID, n), s.moveXattrs(nil, childPath(parent, r.Name)))
 	case "remove", "rmdir":
 		if r.Name == "" {
 			return syscall.EINVAL
@@ -571,10 +583,7 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		s.mu.Lock()
 		delete(s.ids, entry{r.ID, r.Name})
 		s.mu.Unlock()
-		if err := syncNode(ctx, n); err != nil {
-			return err
-		}
-		return s.moveXattrs(nil, childPath(parent, r.Name))
+		return errors.Join(s.syncMetadata(ctx, r.ID, n), s.moveXattrs(nil, childPath(parent, r.Name)))
 	case "rename":
 		if r.Name == "" || r.NewName == "" {
 			return syscall.EINVAL
@@ -613,10 +622,8 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		s.ids[entry{r.NewParent, r.NewName}] = id
 		s.nodes[id] = &moved
 		s.mu.Unlock()
-		if err := syncNode(ctx, n); err != nil {
-			return err
-		}
-		return s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName))
+		return errors.Join(s.syncMetadata(ctx, r.ID, n),
+			s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName)))
 	default:
 		return syscall.ENOTSUP
 	}

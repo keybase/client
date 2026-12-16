@@ -569,13 +569,14 @@ func syncAll(t *testing.T, tlf string, ty tlf.Type, fs *FS) {
 }
 
 func syncAndClose(t *testing.T, f *os.File) {
+	t.Helper()
 	if f == nil {
 		return
 	}
-	err := f.Sync()
-	require.NoError(t, err)
-	err = f.Close()
-	require.NoError(t, err)
+	syncErr := syncMountedFile(f)
+	closeErr := f.Close()
+	require.NoError(t, syncErr)
+	require.NoError(t, closeErr)
 }
 
 func syncFilename(t *testing.T, name string) {
@@ -2031,7 +2032,7 @@ func TestFsync(t *testing.T) {
 		require.NoError(t, err,
 			"write error: %v", err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncMountedFile(f); err != nil {
 		require.NoError(t, err,
 			"fsync error: %v", err)
 	}
@@ -3341,7 +3342,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input1), 0)
 		require.False(t, err != nil || n != len(input1),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3357,7 +3358,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input2), 0)
 		require.False(t, err != nil || n != len(input2),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3419,7 +3420,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input3), int64(len(input1)))
 		require.False(t, err != nil || n != len(input3),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3431,7 +3432,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input4), int64(len(input2)))
 		require.False(t, err != nil || n != len(input4),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3519,7 +3520,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input1), 0)
 		require.False(t, err != nil || n != len(input1),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3539,7 +3540,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input2), 0)
 		require.False(t, err != nil || n != len(input2),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3598,7 +3599,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input3), int64(len(input1)))
 		require.False(t, err != nil || n != len(input3),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3610,7 +3611,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input4), int64(len(input2)))
 		require.False(t, err != nil || n != len(input4),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3711,7 +3712,7 @@ func TestDirSyncAll(t *testing.T) {
 	d, err := os.Open(mydir1) //nolint:gosec // G304: Test directory path
 	require.NoError(t, err)
 	defer func() { _ = d.Close() }()
-	err = d.Sync()
+	err = syncMountedFile(d)
 	require.NoError(t, err)
 
 	syncFolderToServer(t, "user1,user2", fs2)

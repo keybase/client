@@ -11,9 +11,23 @@ import (
 	"testing"
 
 	"github.com/blang/semver/v4"
+	"github.com/keybase/client/go/kbfs/sysutils"
 	"github.com/keybase/client/go/libkb"
 	"github.com/stretchr/testify/require"
 )
+
+func TestFSKitRelaunchAfterEject(t *testing.T) {
+	tc := libkb.SetupTest(t, "TestFSKitRelaunchAfterEject", 1)
+	defer tc.Cleanup()
+	contents := t.TempDir()
+	kbfs := filepath.Join(contents, "SharedSupport", "bin", "kbfs")
+	mount := tc.G.Env.GetMountDirDefault()
+	require.False(t, canRecreateFSKitMountDir(tc.G, kbfs, mount, os.ErrNotExist))
+	require.NoError(t, os.MkdirAll(filepath.Join(contents, "Extensions", "KeybaseFS.appex"), 0o700))
+	require.Equal(t, sysutils.IsFSKitMac(), canRecreateFSKitMountDir(tc.G, kbfs, mount, os.ErrNotExist))
+	require.False(t, canRecreateFSKitMountDir(tc.G, kbfs, mount, os.ErrPermission))
+	require.False(t, canRecreateFSKitMountDir(tc.G, kbfs, t.TempDir(), os.ErrNotExist))
+}
 
 func TestStopFallbackUpdater(t *testing.T) {
 	tc := libkb.SetupTest(t, "TestStopFallbackUpdater", 1)

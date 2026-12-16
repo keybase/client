@@ -379,6 +379,8 @@ extension Volume: FSVolume.DataCacheHandler {
     func open(_ item: FSItem, modes: FSVolume.OpenModes, cacheMode: FSVolume.DataCacheMode,
               context: FSContext) async throws -> FSOpenItemResult {
         let file = try item.item()
+        // A stat before open may have cached an older error log size.
+        if file.isErrorFile { invalidate(file.number) }
         lock.withLock { file.isOpen = true }
         return FSOpenItemResult(grantedCoherency: file.coherency(for: cacheMode))
     }

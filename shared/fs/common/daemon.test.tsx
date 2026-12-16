@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 /// <reference types="jest" />
+import * as Platform from '@/constants/platform'
 import * as Tabs from '@/constants/tabs'
 import * as T from '@/constants/types'
 import {act, cleanup, render, screen} from '@testing-library/react'
@@ -10,9 +11,11 @@ import {useRouterState} from '@/stores/router'
 import {installFakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
 import {installNavigation, makeRootState, uninstallNavigation} from '@/test/navigation'
+import KB2 from '@/util/electron'
 import {kbfsNotification} from '@/util/platform-specific/kbfs-notifications'
 import {resetAllStores} from '@/util/zustand'
 import {FsDaemonProvider} from './daemon'
+import {SystemFileManagerIntegrationProvider, useSystemFileManagerIntegration} from './sfmi'
 import {FsStatusProvider, useFsUploadStatus} from './status'
 import {useFilesTabUploadIcon} from './use-files-tab-upload-icon'
 
@@ -65,10 +68,38 @@ const setupStatus = () => {
 
 afterEach(() => {
   cleanup()
+  jest.restoreAllMocks()
+  delete KB2.functions.darwinFSKit
   uninstallNavigation()
   resetAllStores()
   // a reset keeps the nav state, as the navigator outlives an account; each test starts the app afresh
   useRouterState.setState({navState: undefined})
+})
+
+const FinderStatus = () => {
+  const {driverStatus} = useSystemFileManagerIntegration()
+  return <>{driverStatus.type === T.FS.DriverStatusType.Enabled ? 'mounted' : 'not mounted'}</>
+}
+
+test('Finder checks the new mount even when KBFS restarts without a visible disconnect', async () => {
+  jest.replaceProperty(Platform, 'isFSKitMac', true)
+  const {fake, initialized} = setupStatus()
+  fake.answer('keybase.1.kbfsMount.GetCurrentMountDir', () => '/Volumes/Keybase (test)')
+  fake.answer('keybase.1.kbfsMount.GetPreferredMountDirs', () => [])
+  const check = jest.fn().mockResolvedValueOnce('mounted').mockResolvedValue('disabled')
+  KB2.functions.darwinFSKit = check
+  render(
+    <FsDaemonProvider>
+      <SystemFileManagerIntegrationProvider>
+        <FinderStatus />
+      </SystemFileManagerIntegrationProvider>
+    </FsDaemonProvider>
+  )
+  await flush(12)
+  screen.getByText('mounted')
+  await initialized()
+  screen.getByText('not mounted')
+  expect(check).toHaveBeenCalledTimes(2)
 })
 
 test('successful KBFS startup does not display a desktop notification', () => {
@@ -79,22 +110,26 @@ test('successful KBFS startup does not display a desktop notification', () => {
 
 test('a copy started after a fast KBFS restart reaches the upload indicator', async () => {
   const {fake, initialized} = setupStatus()
+  const subscriptions: Array<T.RPCGen.RpcIn<typeof subscribe>> = []
+  fake.answer(subscribe, (params: T.RPCGen.RpcIn<typeof subscribe>) => {
+    subscriptions.push(params)
+    return null
+  })
   render(statusScreen)
   await flush(10)
   screen.getByText('0 bytes, idle')
-  const subscriptions = () => fake.calls.filter(c => c.method === subscribe).map(c => c.params)
-  const before = subscriptions()
+  const before = subscriptions.slice()
   const {filesTabBadge, journalStatus, settings, uploadStatus} = T.RPCGen.SubscriptionTopic
   const topics = new Set([filesTabBadge, journalStatus, settings, uploadStatus])
   expect(new Set(before.map(s => s.topic))).toEqual(topics)
 
   await initialized(T.RPCGen.FSStatusCode.error)
-  expect(subscriptions()).toEqual(before)
+  expect(subscriptions).toEqual(before)
 
   await initialized()
-  const after = subscriptions().slice(before.length)
+  const after = subscriptions.slice(before.length)
   expect(new Set(after.map(s => s.topic))).toEqual(topics)
-  expect(new Set(subscriptions().map(s => s.subscriptionID)).size).toBe(before.length * 2)
+  expect(new Set(subscriptions.map(s => s.subscriptionID)).size).toBe(before.length * 2)
   screen.getByText('0 bytes, idle')
 
   fake.answer('keybase.1.SimpleFS.simpleFSGetFilesTabBadge', () => T.RPCGen.FilesTabBadge.uploading)

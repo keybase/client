@@ -28,6 +28,33 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// On Darwin, os.File.Sync calls runtime.fcntl without notifying the Go
+// scheduler. A GC during that call can stop the very server that must reply
+// to it, since these tests serve the mount in-process. Issue the same full
+// sync through x/sys, which lets the scheduler run while fcntl blocks.
+func syncMountedFile(f *os.File) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var syncErr error
+	err = conn.Control(func(fd uintptr) {
+		for {
+			_, syncErr = unix.FcntlInt(fd, unix.F_FULLFSYNC, 0)
+			if errors.Is(syncErr, unix.ENOTSUP) {
+				syncErr = unix.Fsync(int(fd))
+			}
+			if !errors.Is(syncErr, unix.EINTR) {
+				return
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return syncErr
+}
+
 // Opt in only when the signed KeybaseFS extension is registered and enabled.
 func makeFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (*testMount, *FS, func()) {
 	t.Helper()
@@ -188,7 +215,7 @@ func TestFSKitWriteSync(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.True(t, dirty(), "writes should be batched")
-	require.NoError(t, f.Sync())
+	require.NoError(t, syncMountedFile(f))
 	require.False(t, dirty(), "fsync should flush before returning")
 	_, err = f.WriteString("last")
 	require.NoError(t, err)
@@ -282,6 +309,12 @@ func TestFSKitErrorFileSnapshot(t *testing.T) {
 	}()
 	// Reopening must refresh both the bytes and the kernel's file size.
 	testForErrorText(t, name, later, "root")
+	// A plain stat has no matching close and must not pin an old snapshot.
+	_, err := os.Stat(name)
+	require.NoError(t, err)
+	latest := errors.New("reported before open")
+	config.Reporter().ReportErr(ctx, "", tlf.Private, libkbfs.ReadMode, latest)
+	testForErrorText(t, name, latest, "root")
 }
 
 func TestFSKitFolderListPermissions(t *testing.T) {

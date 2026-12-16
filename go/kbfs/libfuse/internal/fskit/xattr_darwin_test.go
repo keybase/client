@@ -10,8 +10,38 @@ import (
 	"testing"
 
 	"bazil.org/fuse"
+	"bazil.org/fuse/fs"
 	"github.com/stretchr/testify/require"
 )
+
+type renameDir struct{ testDir }
+
+func (*renameDir) Rename(context.Context, *fuse.RenameRequest, fs.Node) error { return nil }
+func (*renameDir) Fsync(context.Context, *fuse.FsyncRequest) error            { return syscall.ENOSPC }
+
+func TestRenameWithFailedSync(t *testing.T) {
+	db, err := openXattrs(t.TempDir())
+	require.NoError(t, err)
+	defer db.Close()
+	s := server{
+		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+		nodes: map[uint64]*node{
+			rootID: {Node: &renameDir{}},
+			4:      {Node: testFile{}, parent: rootID, name: "old"},
+		},
+		ids: map[entry]uint64{{rootID, "old"}: 4},
+	}
+	ctx := t.Context()
+	tag := request{Op: "setxattr", ID: 4, Xattr: "tag", Policy: "set", Data: []byte("blue")}
+	require.NoError(t, s.handle(ctx, tag, &response{}))
+	move := request{Op: "rename", ID: rootID, Name: "old", NewParent: rootID, NewName: "new"}
+	require.Equal(t, syscall.ENOSPC, errno(s.handle(ctx, move, &response{})))
+	require.Equal(t, "new", s.node(4).name)
+	var out response
+	require.NoError(t, s.handle(ctx, request{Op: "getxattr", ID: 4, Xattr: "tag"}, &out))
+	require.Equal(t, tag.Data, out.Data)
+	require.ErrorIs(t, s.handle(ctx, request{Op: "sync", ID: rootID}, &response{}), syscall.ENOSPC)
+}
 
 func TestLocalXattrs(t *testing.T) {
 	dir := t.TempDir()

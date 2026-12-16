@@ -23,6 +23,23 @@ struct Request: Encodable {
     var mtime: Int64?
     var xattr: String?
     var policy: String?
+
+    // Match the namespace and sync barriers in the Go dispatcher.
+    var changesNamespace: Bool {
+        switch op {
+        case "create", "mkdir", "symlink", "rename", "remove", "rmdir": true
+        default: false
+        }
+    }
+
+    var isMutation: Bool {
+        switch op {
+        case "write", "setattr", "setxattr", "release", "sync": true
+        default: changesNamespace
+        }
+    }
+
+    var readsPath: Bool { op == "getxattr" || op == "listxattr" || op == "refresh" }
 }
 
 struct Entry: Decodable {
@@ -79,7 +96,39 @@ final class Bridge: Sendable {
         var pending = [UInt32: Call]()
         var waiting = [Call]()
         var reads = 0
+        var mutations = 0
         var closed = false
+
+        var nextCall: Int? {
+            // Leave room for sync under stalled reads and for independent
+            // reads and metadata when mutations back up behind a sync.
+            guard !waiting.isEmpty else { return nil }
+            if mutations == 0 {
+                return reads < 12 ? 0 : waiting.firstIndex { $0.request.op != "read" }
+            }
+            // A read waiting on a mutation in Go would still occupy a slot.
+            // Defer it here so an unrelated item can use that slot instead.
+            var blocked = Set<UInt64>()
+            var pathsBlocked = false
+            func block(_ request: Request) {
+                if request.op != "sync" { blocked.insert(request.id) }
+                if let parent = request.newParent { blocked.insert(parent) }
+                // A rename can change the paths of an entire subtree.
+                if request.changesNamespace { pathsBlocked = true }
+            }
+            for call in pending.values where call.request.isMutation { block(call.request) }
+            for (index, call) in waiting.enumerated() {
+                let request = call.request
+                if request.isMutation {
+                    if mutations < 12 { return index }
+                    block(request)
+                    continue
+                }
+                if blocked.contains(request.id) || (pathsBlocked && request.readsPath) { continue }
+                if request.op != "read" || reads < 12 { return index }
+            }
+            return nil
+        }
     }
 
     private let state = Mutex(State())
@@ -214,16 +263,10 @@ final class Bridge: Sendable {
     // Register before sending. Queue one receive per frame, but let the
     // reply ID select its caller. Neither queue waits for the other.
     private func schedule(_ state: inout State) {
-        while state.pending.count < 16, let first = state.waiting.first {
-            var index = 0
-            if first.request.op == "read" && state.reads >= 12 {
-                // Leave room for other calls, including unmount's sync.
-                // Preserve the order of mutations relative to each other.
-                guard let next = state.waiting.firstIndex(where: { $0.request.op != "read" }) else { return }
-                index = next
-            }
+        while state.pending.count < 16, let index = state.nextCall {
             let call = state.waiting.remove(at: index)
             if call.request.op == "read" { state.reads += 1 }
+            if call.request.isMutation { state.mutations += 1 }
             repeat { state.nextID &+= 1 } while state.pending[state.nextID] != nil
             let id = state.nextID
             state.pending[id] = call
@@ -267,6 +310,7 @@ final class Bridge: Sendable {
             let call = state.withLock { state -> Call? in
                 guard let call = state.pending.removeValue(forKey: id) else { return nil }
                 if call.request.op == "read" { state.reads -= 1 }
+                if call.request.isMutation { state.mutations -= 1 }
                 schedule(&state)
                 return call
             }

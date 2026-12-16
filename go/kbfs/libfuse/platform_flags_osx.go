@@ -8,8 +8,6 @@ package libfuse
 
 import (
 	"flag"
-	"os"
-	"path/filepath"
 
 	"github.com/keybase/client/go/kbfs/sysutils"
 	"github.com/keybase/client/go/utils"
@@ -31,14 +29,7 @@ func (p PlatformParams) shouldAppendPlatformRootDirs() bool {
 // in the same app. Standalone binaries can opt in with -use-fskit.
 func bundledFSKit() bool {
 	exe, err := utils.BinPath()
-	if err != nil {
-		return false
-	}
-	extension := filepath.Join(filepath.Dir(exe), "..", "..", "Extensions", "KeybaseFS.appex")
-	if info, err := os.Stat(extension); err != nil || !info.IsDir() {
-		return false
-	}
-	return sysutils.IsFSKitMac()
+	return err == nil && sysutils.HasBundledFSKit(exe)
 }
 
 // GetPlatformUsageString returns a string to be included in a usage

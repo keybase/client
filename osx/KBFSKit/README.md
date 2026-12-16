@@ -4,7 +4,7 @@ KeybaseFS is an FSKit extension inside `Keybase.app`. It forwards file operation
 
 Each request and reply starts with `KBF2` and three little-endian 32-bit fields giving the request ID, metadata length and payload length. JSON metadata comes first, followed by raw file or extended attribute bytes. Rebuild the extension and KBFS together. The versioned request pipe (`requests-v2`) prevents older versions from reading the new format. This protocol is local to the Mac and does not change the shared KBFS format.
 
-The extension matches replies by ID, so a slow read can finish after an unrelated lookup. Up to 16 requests can be in flight, including at most 12 file reads to leave room for metadata. KBFS orders conflicting operations on the same item by arrival, coordinates renames with path-based attributes, and treats a volume sync as a barrier for mutations. Each pipe still carries one complete frame at a time.
+The extension matches replies by ID, so a slow read can finish after an unrelated lookup. Up to 16 requests can be in flight. File reads and mutations each have a limit of 12 so that neither can fill the entire window on its own. KBFS orders conflicting operations on the same item by arrival, coordinates renames with path-based attributes, and treats a volume sync as a barrier for mutations. Each pipe still carries one complete frame at a time.
 
 KBFS batches file writes with its background flusher. A blocking FSKit volume sync waits for pending writes and reports errors. Last close flushes the file, and unmount or a lost connection flushes any remaining writes. With journaling enabled, a successful sync commits to the local journal. Uploads can continue in the background.
 

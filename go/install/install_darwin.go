@@ -20,6 +20,7 @@ import (
 
 	"github.com/blang/semver/v4"
 	"github.com/keybase/client/go/install/libnativeinstaller"
+	"github.com/keybase/client/go/kbfs/sysutils"
 	"github.com/keybase/client/go/launchd"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/logger"
@@ -747,6 +748,16 @@ func InstallService(context Context, binPath string, force bool, timeout time.Du
 	return nil
 }
 
+// A clean eject removes the default directory under /Volumes. Bundled KBFS
+// recreates it during FSKit startup, unless launchd passes -mount-type=none.
+func canRecreateFSKitMountDir(context Context, kbfsBinPath, mountDir string, statErr error) bool {
+	if !errors.Is(statErr, os.ErrNotExist) || !sysutils.HasBundledFSKit(kbfsBinPath) {
+		return false
+	}
+	c, ok := context.(interface{ GetEnv() *libkb.Env })
+	return ok && mountDir == c.GetEnv().GetMountDirDefault()
+}
+
 // InstallKBFS installs the KBFS launchd service
 func InstallKBFS(context Context, binPath string, force bool, skipMountIfNotAvailable bool, timeout time.Duration, log Log) (err error) {
 	defer func() {
@@ -783,7 +794,7 @@ func InstallKBFS(context Context, binPath string, force bool, skipMountIfNotAvai
 			if !skipMountIfNotAvailable {
 				return err
 			}
-			skipMount = true
+			skipMount = !canRecreateFSKitMountDir(context, kbfsBinPath, mountDir, err)
 		}
 	}
 
