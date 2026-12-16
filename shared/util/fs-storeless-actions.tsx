@@ -3,7 +3,6 @@ import {ignorePromise} from '@/constants/utils'
 import {errorToActionOrThrowWithHandlers} from '@/fs/common/error-state'
 import {useConfigState} from '@/stores/config'
 import {
-  fuseStatusToDriverStatus,
   openLocalPathInSystemFileManagerDesktop as openLocalPathInSystemFileManagerInPlatform,
   openPathInSystemFileManagerDesktop as openPathInSystemFileManagerInPlatform,
   refreshDriverStatusDesktop as refreshDriverStatusInPlatform,
@@ -45,8 +44,7 @@ export const openPathInSystemFileManagerDesktop = (
 ) => {
   const f = async () => {
     try {
-      const status = await refreshDriverStatusInPlatform()
-      const driverStatus = fuseStatusToDriverStatus(status)
+      const driverStatus = await refreshDriverStatusInPlatform()
       const {directMountDir} =
         driverStatus.type === T.FS.DriverStatusType.Enabled
           ? await refreshMountDirsInPlatform()

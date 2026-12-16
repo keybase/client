@@ -22,6 +22,7 @@ const kb2: KB2['constants'] = {
   // scheme otherwise.
   assetRoot: `${pageOrigin}/`,
   configOverload: {}, // filled in later
+  darwinMajorVersion: platform === 'darwin' ? Number.parseInt(process.getSystemVersion(), 10) : 0,
   dokanPath: path.resolve(
     (env['LOCALAPPDATA'] as string | undefined) ?? '',
     'Keybase',

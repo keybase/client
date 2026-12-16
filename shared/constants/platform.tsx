@@ -23,6 +23,7 @@ const _getRNKB = (): RNKBModule => RNKBmod as unknown as RNKBModule
 // ─── Platform detection ────────────────────────────────────────────────────
 
 export const isDarwin: boolean = isMobile ? false : KB2.constants.platform === 'darwin'
+export const isFSKitMac: boolean = isDarwin && KB2.constants.darwinMajorVersion >= 27
 export const isWindows: boolean = isMobile ? false : KB2.constants.platform === 'win32'
 export const isLinux: boolean = isMobile ? false : KB2.constants.platform === 'linux'
 export const isMac: boolean = isDarwin && !isIOS

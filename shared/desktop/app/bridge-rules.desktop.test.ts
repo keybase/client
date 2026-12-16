@@ -119,6 +119,7 @@ describe('isRequestAllowed', () => {
       for (const a of [
         'uninstallDokan',
         'installCachedDokan',
+        'darwinFSKit',
         'makeRenderer',
         'rendererNewProps',
         'openPathInFinder',

@@ -1457,13 +1457,36 @@ export const useFsWatchDownloadForMobile = isMobile
     }
   : () => false
 
-export const useFuseClosedSourceConsent = (disabled: boolean, invert = false) => {
+export const useFileManagerSetup = (driverStatus: T.FS.DriverStatus, invert = false) => {
   const theme = Kb.Styles.useTheme()
   const [agreed, setAgreed] = React.useState(false)
 
+  if (C.isFSKitMac && driverStatus.type === T.FS.DriverStatusType.Disabled) {
+    const instructions =
+      'In System Settings → General → Login Items & Extensions → File System Extensions, turn on KeybaseFS. Then return to Keybase.'
+    const setup = {
+      disabled: {body: `KeybaseFS is installed. ${instructions}`, buttonText: 'Open System Settings'},
+      enabled: {
+        body: 'KeybaseFS is enabled. Connect to access your Keybase files in Finder.',
+        buttonText: 'Connect to Finder',
+      },
+      error: {body: `Couldn’t connect to KeybaseFS. ${instructions}`, buttonText: 'Try again'},
+      unavailable: {
+        body: 'This copy of Keybase is missing KeybaseFS. Install the latest Apple silicon version of Keybase.',
+        buttonText: undefined,
+      },
+      unregistered: {body: instructions, buttonText: 'Install KeybaseFS'},
+    }[driverStatus.fsKit ?? 'unregistered']
+    return {
+      ...setup,
+      canContinue: !!setup.buttonText && !driverStatus.isEnabling,
+      component: undefined,
+    }
+  }
+
   const component = C.isDarwin ? (
     <Kb.Checkbox
-      disabled={disabled}
+      disabled={driverStatus.type === T.FS.DriverStatusType.Disabled && driverStatus.isEnabling}
       checked={agreed}
       onCheck={(v: boolean) => setAgreed(v)}
       checkboxStyle={invert ? {backgroundColor: theme.white} : undefined}
@@ -1481,6 +1504,8 @@ export const useFuseClosedSourceConsent = (disabled: boolean, invert = false) =>
   ) : undefined
 
   return {
+    body: "Get access to your files and folders just like you normally do with your local files. It's encrypted and secure.",
+    buttonText: 'Yes, enable',
     canContinue: !C.isDarwin || agreed,
     component,
   }

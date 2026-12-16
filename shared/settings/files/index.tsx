@@ -100,8 +100,8 @@ const FinderIntegration = () => {
                 <Kb.Button
                   mode="Secondary"
                   small={true}
-                  type="Danger"
-                  label="Disable Finder integration"
+                  type={Platform.isFSKitMac ? 'Default' : 'Danger'}
+                  label={Platform.isFSKitMac ? 'Manage File System Extensions' : 'Disable Finder integration'}
                   onClick={disable}
                 />
               </Kb.Box2>

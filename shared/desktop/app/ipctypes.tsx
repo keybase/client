@@ -1,4 +1,4 @@
-import type {DesktopNotification, OpenDialogOptions, SaveDialogOptions} from '@/util/electron'
+import type {DesktopNotification, FSKitRequest, OpenDialogOptions, SaveDialogOptions} from '@/util/electron'
 import type * as RPCTypes from '@/constants/rpc/rpc-gen'
 
 export type Action =
@@ -85,4 +85,5 @@ export type Action =
   | {type: 'DEVwriteMenuIcons'}
   | {type: 'readImageFromClipboard'}
   | {type: 'installCachedDokan'}
+  | {type: 'darwinFSKit'; payload: FSKitRequest}
   | {type: 'uninstallDokan'; payload: {execPath: string}}

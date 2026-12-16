@@ -288,10 +288,7 @@ const Disabled = (props: {
   onDismiss: () => void
 }) => {
   const {driverStatus, onEnable, alwaysShow, onDismiss} = props
-  const {canContinue, component} = Kbfs.useFuseClosedSourceConsent(
-    driverStatus.type === T.FS.DriverStatusType.Disabled && driverStatus.isEnabling,
-    true
-  )
+  const {body, buttonText, canContinue, component} = Kbfs.useFileManagerSetup(driverStatus, true)
   if (driverStatus.type !== T.FS.DriverStatusType.Disabled) {
     return <ThisShouldNotHappen />
   }
@@ -300,15 +297,19 @@ const Disabled = (props: {
     <Banner
       background={Background.Blue}
       okIcon={false}
-      title={`Enable Keybase in ${C.fileUIName}?`}
-      body="Get access to your files and folders just like you normally do with your local files. It's encrypted and secure."
+      title={C.isFSKitMac ? 'Use Keybase in Finder' : `Enable Keybase in ${C.fileUIName}?`}
+      body={body}
       bodyExtraComponent={component}
-      button={{
-        action: onEnable,
-        buttonText: 'Yes, enable',
-        disabled: !canContinue,
-        inProgress: driverStatus.isEnabling,
-      }}
+      button={
+        buttonText
+          ? {
+              action: () => onEnable(),
+              buttonText,
+              disabled: !canContinue,
+              inProgress: driverStatus.isEnabling,
+            }
+          : undefined
+      }
       onDismiss={alwaysShow ? undefined : onDismiss}
     />
   )

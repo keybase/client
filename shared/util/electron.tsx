@@ -3,6 +3,9 @@
 // the preload module sets the same global directly.
 import type {Actions} from '../constants/remote-actions'
 import type * as RPCTypes from '@/constants/rpc/rpc-gen'
+import type {FSKitStatus} from '@/constants/types/fs'
+
+export type FSKitRequest = {action: 'status' | 'install' | 'resume' | 'settings'; mountDir: string}
 
 export type OpenDialogOptions = {
   allowFiles?: boolean
@@ -87,6 +90,7 @@ export type KB2 = {
       version: string
     }
     isRenderer: boolean
+    darwinMajorVersion: number
     // host of the local file scheme's URLs for this launch; see util/file-url.tsx
     localFileHost: string
     pathSep: '/' | '\\'
@@ -108,6 +112,7 @@ export type KB2 = {
     closeWindow?: () => void
     showContextMenu?: (url: string) => void
     installCachedDokan?: () => Promise<void>
+    darwinFSKit?: (request: FSKitRequest) => Promise<FSKitStatus>
     uninstallDokan?: (execPath: string) => Promise<void>
     dumpNodeLogger?: () => Promise<void>
     ipcRendererOn?: (channel: RendererChannel, cb: (data: unknown) => void) => (() => void) | undefined

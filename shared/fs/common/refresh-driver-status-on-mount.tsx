@@ -3,10 +3,11 @@ import {useSystemFileManagerIntegration} from './sfmi'
 
 const RefreshDriverStatusOnMount = () => {
   const {refreshDriverStatusDesktop} = useSystemFileManagerIntegration()
+  const refresh = React.useEffectEvent(refreshDriverStatusDesktop)
 
   React.useEffect(() => {
-    refreshDriverStatusDesktop()
-  }, [refreshDriverStatusDesktop])
+    refresh()
+  }, [])
 
   return null
 }
