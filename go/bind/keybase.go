@@ -488,6 +488,10 @@ func Init(homeDir, mobileSharedHome, logFile, runModeStr string,
 		return err
 	}
 
+	if isIOS {
+		startFileProviderListener(mobileSharedHome)
+	}
+
 	go func() {
 		kbfsCtx := env.NewContextFromGlobalContext(kbCtx)
 		kbfsParams := libkbfs.DefaultInitParams(kbfsCtx)
