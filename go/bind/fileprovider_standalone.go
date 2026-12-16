@@ -16,6 +16,7 @@ import (
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/keybase/client/go/service"
+	"github.com/keybase/client/go/teams"
 	"github.com/keybase/client/go/uidmap"
 )
 
@@ -35,6 +36,7 @@ func FPStart(homeDir, sharedHome, logFile string) error {
 func fpStart(homeDir, sharedHome, logFile string) (err error) {
 	begin := time.Now()
 	defer func() { log("fileprovider: FPStart done in %v err=%v", time.Since(begin), err) }()
+	go fpMemSampler()
 
 	kbCtx = libkb.NewGlobalContext()
 	kbCtx.Init()
@@ -58,9 +60,9 @@ func fpStart(homeDir, sharedHome, logFile string) (err error) {
 	}
 	kbCtx.SetService()
 	kbCtx.SetUIRouter(service.NewUIRouter(kbCtx))
-	if err = kbSvc.SetupCriticalSubServices(); err != nil {
-		return err
-	}
+	// Only what KBFS needs. The full SetupCriticalSubServices also starts the
+	// ephemeral key background jobs, which touch the shared device EK store.
+	teams.ServiceInit(kbCtx)
 	// Chat RPC handlers dereference the chat context; set it up but never
 	// start the chat background modules.
 	kbSvc.SetupChatModules(nil)
@@ -104,4 +106,13 @@ func fpStart(homeDir, sharedHome, logFile string) (err error) {
 
 func fpLoopbackConn() (net.Conn, error) {
 	return kbCtx.LoopbackListener.Dial()
+}
+
+// fpMemSampler logs the Go runtime's memory every 250ms: the extension is
+// killed for memory without a crash report, so this is the only record.
+func fpMemSampler() {
+	for {
+		log("fileprovider: mem %s", FPMemStats())
+		time.Sleep(250 * time.Millisecond)
+	}
 }

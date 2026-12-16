@@ -19,7 +19,7 @@ private var sharedHome: String {
 private func ensureStarted() throws {
   // The extension's own databases and caches; only config and keychain are
   // shared with the app.
-  let home = (sharedHome as NSString).appendingPathComponent("fileprovider-home")
+  let home = (sharedHome as NSString).appendingPathComponent("Library/Caches/fileprovider-home")
   try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
   let logFile = (home as NSString).appendingPathComponent("fileprovider.log")
   var err: NSError?
