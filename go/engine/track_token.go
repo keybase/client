@@ -98,6 +98,31 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 		return err
 	}
 
+	// Once the link may be stored, both users' cached copies are stale on
+	// every exit: the server can accept it even when the post or a later step
+	// errors. The track is announced once it is stored, even if a later step
+	// errors, since the self load that finds a link signed by this device does
+	// not announce it. A post whose outcome is unknown is not announced.
+	stored := false
+	announce := false
+	defer func() {
+		if !stored {
+			return
+		}
+		m.G().UserChanged(m.Ctx(), e.them.GetUID())
+		m.G().UserChanged(m.Ctx(), e.arg.Me.GetUID())
+		if !announce {
+			return
+		}
+		following := true
+		if e.arg.Options.ExpiringLocal {
+			// An ignore leaves the follow as it was; the notice is still sent so
+			// open views of them reload.
+			following = e.followsThemRemotely()
+		}
+		m.G().NotifyRouter.HandleTrackingChanged(e.them.GetUID(), e.them.GetNormalizedName(), following)
+	}()
+
 	if err = e.isTrackTokenStale(m, outcome); err != nil {
 		m.Debug("Track statement is stale")
 		return err
@@ -123,8 +148,11 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 	if e.arg.Options.LocalOnly || e.arg.Options.ExpiringLocal {
 		m.Debug("| Local")
 		err = e.storeLocalTrack(m)
+		stored = err == nil
+		announce = stored
 	} else {
-		err = e.storeRemoteTrack(m, signingKeyPub.GetKID())
+		stored = true
+		announce, err = e.storeRemoteTrack(m, signingKeyPub.GetKID())
 		if err == nil {
 			// if the remote track succeeded, remove local tracks
 			// (this also removes any snoozes)
@@ -146,17 +174,6 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 		return err
 	}
 
-	// Remove this after desktop notification change complete:
-	m.G().UserChanged(m.Ctx(), e.them.GetUID())
-
-	// Remove these after desktop notification change complete, but
-	// add in: m.G().BustLocalUserCache(e.arg.Me.GetUID())
-	m.G().UserChanged(m.Ctx(), e.arg.Me.GetUID())
-
-	// Keep these:
-	m.G().NotifyRouter.HandleTrackingChanged(e.arg.Me.GetUID(), e.arg.Me.GetNormalizedName(), false)
-	m.G().NotifyRouter.HandleTrackingChanged(e.them.GetUID(), e.them.GetNormalizedName(), true)
-
 	// Dismiss any associated gregor item.
 	if outcome.ResponsibleGregorItem != nil {
 		err = m.G().GregorState.DismissItem(m.Ctx(), nil,
@@ -164,6 +181,15 @@ func (e *TrackToken) Run(m libkb.MetaContext) (err error) {
 	}
 
 	return err
+}
+
+func (e *TrackToken) followsThemRemotely() bool {
+	idt := e.arg.Me.IDTable()
+	if idt == nil {
+		return false
+	}
+	link, err := idt.TrackChainLinkFor(e.them.GetNormalizedName(), e.them.GetUID())
+	return err == nil && link != nil
 }
 
 func (e *TrackToken) isTrackTokenStale(m libkb.MetaContext, o *libkb.IdentifyOutcome) (err error) {
@@ -217,7 +243,9 @@ func (e *TrackToken) storeLocalTrack(m libkb.MetaContext) error {
 	return libkb.StoreLocalTrack(m, e.arg.Me.GetUID(), e.them.GetUID(), e.arg.Options.ExpiringLocal, e.trackStatement.J)
 }
 
-func (e *TrackToken) storeRemoteTrack(m libkb.MetaContext, pubKID keybase1.KID) (err error) {
+// posted is true once the server accepted the follow post, even if a later
+// check fails.
+func (e *TrackToken) storeRemoteTrack(m libkb.MetaContext, pubKID keybase1.KID) (posted bool, err error) {
 	defer m.Trace("TrackToken#StoreRemoteTrack", &err)()
 
 	// need unlocked signing key
@@ -229,14 +257,14 @@ func (e *TrackToken) storeRemoteTrack(m libkb.MetaContext, pubKID keybase1.KID) 
 	arg := m.SecretKeyPromptArg(ska, "tracking signature")
 	signingKey, err := m.G().Keyrings.GetSecretKeyWithPrompt(m, arg)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if signingKey == nil {
-		return libkb.NoSecretKeyError{}
+		return false, libkb.NoSecretKeyError{}
 	}
 	// double-check that the KID of the unlocked key matches
 	if signingKey.GetKID().NotEqual(pubKID) {
-		return errors.New("unexpeceted KID mismatch between locked and unlocked signing key")
+		return false, errors.New("unexpeceted KID mismatch between locked and unlocked signing key")
 	}
 
 	sigVersion := libkb.SigVersion(*e.arg.Options.SigVersion)
@@ -252,7 +280,7 @@ func (e *TrackToken) storeRemoteTrack(m libkb.MetaContext, pubKID keybase1.KID) 
 		sigVersion,
 	)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	httpsArgs := libkb.HTTPArgs{
@@ -274,16 +302,16 @@ func (e *TrackToken) storeRemoteTrack(m libkb.MetaContext, pubKID keybase1.KID) 
 	})
 	if err != nil {
 		m.Warning("api error: %s", err)
-		return err
+		return false, err
 	}
 	if err = libkb.MerkleCheckPostedUserSig(m, me.GetUID(), e.trackStatement.Seqno, linkID); err != nil {
-		return err
+		return true, err
 	}
 
 	me.SigChainBump(linkID, sigID, false)
 	m.G().IdentifyDispatch.NotifyTrackingSuccess(m, e.them.GetUID())
 
-	return err
+	return true, nil
 }
 
 func (e *TrackToken) removeLocalTracks(m libkb.MetaContext) (err error) {
