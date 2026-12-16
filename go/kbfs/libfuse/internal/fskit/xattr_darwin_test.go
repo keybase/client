@@ -14,28 +14,43 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type renameDir struct{ testDir }
+type renameDir struct {
+	testDir
+	renameErr error
+}
 
-func (*renameDir) Rename(context.Context, *fuse.RenameRequest, fs.Node) error { return nil }
-func (*renameDir) Fsync(context.Context, *fuse.FsyncRequest) error            { return syscall.ENOSPC }
+func (d *renameDir) Rename(context.Context, *fuse.RenameRequest, fs.Node) error {
+	return d.renameErr
+}
+
+func (*renameDir) Fsync(context.Context, *fuse.FsyncRequest) error { return syscall.ENOSPC }
 
 func TestRenameWithFailedSync(t *testing.T) {
 	db, err := openXattrs(t.TempDir())
 	require.NoError(t, err)
 	defer db.Close()
+	dir := &renameDir{renameErr: syscall.EACCES}
 	s := server{
 		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
 		nodes: map[uint64]*node{
-			rootID: {Node: &renameDir{}},
+			rootID: {Node: dir},
 			4:      {Node: testFile{}, parent: rootID, name: "old"},
+			6:      {Node: testFile{}, parent: rootID, name: "new"},
 		},
-		ids: map[entry]uint64{{rootID, "old"}: 4},
+		ids: map[entry]uint64{{rootID, "old"}: 4, {rootID, "new"}: 6},
 	}
 	ctx := t.Context()
 	tag := request{Op: "setxattr", ID: 4, Xattr: "tag", Policy: "set", Data: []byte("blue")}
 	require.NoError(t, s.handle(ctx, tag, &response{}))
 	move := request{Op: "rename", ID: rootID, Name: "old", NewParent: rootID, NewName: "new"}
-	require.Equal(t, syscall.ENOSPC, errno(s.handle(ctx, move, &response{})))
+	require.ErrorIs(t, s.handle(ctx, move, &response{}), syscall.EACCES)
+	require.Equal(t, uint64(6), s.ids[entry{rootID, "new"}])
+	require.Empty(t, s.dirty)
+
+	dir.renameErr = nil
+	require.NoError(t, s.handle(ctx, move, &response{}))
+	require.NotContains(t, s.ids, entry{rootID, "old"})
+	require.Equal(t, uint64(4), s.ids[entry{rootID, "new"}])
 	require.Equal(t, "new", s.node(4).name)
 	var out response
 	require.NoError(t, s.handle(ctx, request{Op: "getxattr", ID: 4, Xattr: "tag"}, &out))

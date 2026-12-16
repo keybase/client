@@ -20,6 +20,7 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"github.com/keybase/client/go/logger"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
@@ -622,8 +623,17 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		s.ids[entry{r.NewParent, r.NewName}] = id
 		s.nodes[id] = &moved
 		s.mu.Unlock()
-		return errors.Join(s.syncMetadata(ctx, r.ID, n),
-			s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName)))
+		// The rename already took effect. Reporting failure here can make
+		// macOS reopen the unlinked destination on the next save.
+		if err := s.syncMetadata(ctx, r.ID, n); err != nil {
+			// The directory stays dirty until a volume sync succeeds.
+			logger.New("fskit").CWarningf(ctx, "Directory sync after rename failed: %v", err)
+		}
+		if err := s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName)); err != nil {
+			// Don't retry a path-based move after either name may have been reused.
+			logger.New("fskit").CWarningf(ctx, "Moving local extended attributes after rename failed: %v", err)
+		}
+		return nil
 	default:
 		return syscall.ENOTSUP
 	}
