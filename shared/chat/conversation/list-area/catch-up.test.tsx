@@ -118,6 +118,52 @@ const outgoingText = (body: string): T.RPCChat.IncomingMessage => ({
   pagination: null,
 })
 
+const receivedText = (body: string): T.RPCChat.IncomingMessage => {
+  const message = {
+    ...outgoingText(body),
+    message: {
+      state: T.RPCChat.MessageUnboxedState.valid,
+      valid: {
+        atMentions: null,
+        bodySummary: body,
+        botUsername: '',
+        channelMention: T.RPCChat.ChannelMention.none,
+        channelNameMentions: null,
+        ctime: 200,
+        decoratedTextBody: null,
+        etime: 0,
+        explodedBy: null,
+        hasPairwiseMacs: false,
+        isCollapsed: false,
+        isDeleteable: true,
+        isEditable: true,
+        isEphemeral: false,
+        isEphemeralExpired: false,
+        messageBody: {
+          messageType: T.RPCChat.MessageType.text,
+          text: {body, payments: null, replyTo: null, replyToUID: null, teamMentions: null, userMentions: null},
+        },
+        messageID: 91,
+        outboxID: '',
+        paymentInfos: null,
+        pinnedMessageID: null,
+        reactions: {},
+        replyTo: null,
+        requestInfo: null,
+        senderDeviceID: new Uint8Array([1]),
+        senderDeviceName: 'testuser2-device',
+        senderDeviceRevokedAt: null,
+        senderDeviceType: 'desktop',
+        senderUID: new Uint8Array([2]),
+        senderUsername: 'testuser2',
+        superseded: false,
+        unfurls: null,
+      },
+    },
+  }
+  return message as T.RPCChat.IncomingMessage
+}
+
 let seen: ReturnType<typeof useCatchUp> | undefined
 let seenCenter: ReturnType<typeof useConversationCenter> | undefined
 
@@ -270,6 +316,23 @@ describe('useCatchUp', () => {
       seen?.onViewableOrdinalsChanged(ord(50), ord(90.001))
     })
     expect(seen?.showCatchUp).toBe(false)
+  })
+
+  test('a message from someone else leaves the pill up', () => {
+    render(<Tree orangeLineOrdinal={ord(10)} />)
+    act(() => {
+      seen?.onViewableOrdinalsChanged(ord(50), ord(90))
+    })
+    act(() => {
+      routeChatNotification({
+        payload: {params: {activity: {activityType: T.RPCChat.ChatActivityType.incomingMessage, incomingMessage: receivedText('yo')}}},
+        type: 'chat.1.NotifyChat.NewChatActivity',
+      } as never)
+    })
+    act(() => {
+      seen?.onViewableOrdinalsChanged(ord(50), ord(91))
+    })
+    expect(seen?.showCatchUp).toBe(true)
   })
 
   test('tapping centers on the orange line with no highlight', async () => {

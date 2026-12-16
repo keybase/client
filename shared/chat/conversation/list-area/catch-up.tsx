@@ -100,7 +100,7 @@ export const useCatchUp = (p: {lineUncovered?: (orangeLineOrdinal: T.Chat.Ordina
   }, [dismissedOrdinal, loaded, orangeLineOrdinal, threadSearchVisible])
 
   // Sending a message is catching up too. Only the user's own sends sit pending in the outbox, so a
-  // pending newest row is one they just sent.
+  // newest row turning pending is the user sending (or retrying) a message.
   const sentOrdinal = useConversationThreadSelector(s => {
     const newest = s.messageOrdinals?.at(-1)
     return newest !== undefined && s.messageMap.get(newest)?.submitState === 'pending' ? newest : noOrdinal
@@ -108,7 +108,7 @@ export const useCatchUp = (p: {lineUncovered?: (orangeLineOrdinal: T.Chat.Ordina
   const [lastSentOrdinal, setLastSentOrdinal] = React.useState(sentOrdinal)
   if (sentOrdinal !== lastSentOrdinal) {
     setLastSentOrdinal(sentOrdinal)
-    if (T.Chat.ordinalToNumber(sentOrdinal)) {
+    if (sentOrdinal !== noOrdinal) {
       setDismissedOrdinal(orangeLineOrdinal)
     }
   }
