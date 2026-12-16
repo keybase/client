@@ -1,32 +1,30 @@
 package chat
 
 import (
-	"context"
 	"testing"
 	"time"
 
-	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/chat1"
 	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/stretchr/testify/require"
 )
 
-type teamChangedByIDListener struct {
+type teamChangedListener struct {
 	libkb.NoopNotifyListener
-	ch chan keybase1.TeamChangedByIDArg
+	ch chan keybase1.TeamChangedArg
 }
 
-func (l *teamChangedByIDListener) TeamChangedByID(teamID keybase1.TeamID, _ keybase1.Seqno, _ bool,
-	changes keybase1.TeamChangeSet, _ keybase1.Seqno, source keybase1.TeamChangedSource,
+func (l *teamChangedListener) TeamChanged(teamID keybase1.TeamID, kinds keybase1.TeamChangedKinds,
+	_ keybase1.UserTeamVersion,
 ) {
 	select {
-	case l.ch <- keybase1.TeamChangedByIDArg{TeamID: teamID, Changes: changes, Source: source}:
+	case l.ch <- keybase1.TeamChangedArg{TeamID: teamID, Kinds: kinds}:
 	default:
 	}
 }
 
-func (l *teamChangedByIDListener) drain() {
+func (l *teamChangedListener) drain() {
 	for {
 		select {
 		case <-l.ch:
@@ -36,19 +34,18 @@ func (l *teamChangedByIDListener) drain() {
 	}
 }
 
-// requireChannelsChanged waits for the empty, locally sourced change set that a
-// channel change sends; server team.change notices for the team are skipped.
-func (l *teamChangedByIDListener) requireChannelsChanged(t *testing.T, teamID keybase1.TeamID, what string) {
+// requireChannelsChanged waits for the channels-only teamChanged that a channel
+// change sends; other team changes (server team.change notices) are skipped.
+func (l *teamChangedListener) requireChannelsChanged(t *testing.T, teamID keybase1.TeamID, what string) {
 	timeout := time.After(20 * time.Second)
 	for {
 		select {
 		case arg := <-l.ch:
-			if arg.TeamID.Eq(teamID) && arg.Source == keybase1.TeamChangedSource_LOCAL &&
-				arg.Changes == (keybase1.TeamChangeSet{}) {
+			if arg.TeamID.Eq(teamID) && arg.Kinds == (keybase1.TeamChangedKinds{Channels: true}) {
 				return
 			}
 		case <-timeout:
-			require.Fail(t, "no teamChangedByID after "+what)
+			require.Fail(t, "no teamChanged after "+what)
 		}
 	}
 }
@@ -62,7 +59,7 @@ func TestChatSrvTeamChannelChangesNotifyTeam(t *testing.T) {
 	tc := ctc.as(t, users[0])
 	ctx := tc.startCtx
 
-	listener := &teamChangedByIDListener{ch: make(chan keybase1.TeamChangedByIDArg, 100)}
+	listener := &teamChangedListener{ch: make(chan keybase1.TeamChangedArg, 100)}
 	tc.h.G().NotifyRouter.AddListener(listener)
 
 	general := mustCreateConversationForTest(t, ctc, users[0], chat1.TopicType_CHAT,
@@ -110,52 +107,4 @@ func TestChatSrvTeamChannelChangesNotifyTeam(t *testing.T) {
 	})
 	require.NoError(t, err)
 	listener.requireChannelsChanged(t, teamID, "delete")
-}
-
-type blockingTeamChangedByIDListener struct {
-	libkb.NoopNotifyListener
-	release chan struct{}
-	done    chan struct{}
-}
-
-func (l *blockingTeamChangedByIDListener) TeamChangedByID(keybase1.TeamID, keybase1.Seqno, bool,
-	keybase1.TeamChangeSet, keybase1.Seqno, keybase1.TeamChangedSource,
-) {
-	<-l.release
-	close(l.done)
-}
-
-// The notice goes out from the outbox loop and chat RPCs, and delivery waits on
-// every team listener: a slow one must not hold the caller.
-func TestNotifyTeamChannelsChangedDoesNotBlock(t *testing.T) {
-	tc := libkb.SetupTest(t, "notifyTeamChannelsChanged", 0)
-	defer tc.Cleanup()
-	tc.G.ConnectionManager = libkb.NewConnectionManager()
-	tc.G.NotifyRouter = libkb.NewNotifyRouter(tc.G)
-	g := globals.NewContext(tc.G, &globals.ChatContext{})
-	listener := &blockingTeamChangedByIDListener{release: make(chan struct{}), done: make(chan struct{})}
-	g.NotifyRouter.AddListener(listener)
-
-	teamID := keybase1.MakeTestTeamID(1, false)
-	ctx, cancel := context.WithCancel(context.Background())
-	returned := make(chan struct{})
-	go func() {
-		notifyTeamChannelsChanged(ctx, g, chat1.ConversationMembersType_TEAM, chat1.TopicType_CHAT,
-			chat1.TLFID(teamID.ToBytes()))
-		close(returned)
-	}()
-	select {
-	case <-returned:
-	case <-time.After(10 * time.Second):
-		close(listener.release)
-		require.Fail(t, "notifyTeamChannelsChanged waited on a listener")
-	}
-	// the caller's context ending must not drop the notice
-	cancel()
-	close(listener.release)
-	select {
-	case <-listener.done:
-	case <-time.After(10 * time.Second):
-		require.Fail(t, "the notice was never delivered")
-	}
 }
