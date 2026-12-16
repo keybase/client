@@ -83,6 +83,20 @@ fi
 
 if [ "$platform" = "darwin" ] || [ "$platform" = "darwin-arm64" ]; then
   kb_guard_go_cache
+
+  # Build once for both smoke-test packages. Older checkouts predate KeybaseFS.
+  fskit_project="$client_dir/osx/KBFSKit/KBFSKit.xcodeproj"
+  if [ "${ARCH:-amd64}" = "arm64" ] && [ -d "$fskit_project" ] &&
+      [ "$KB_CODESIGN_IDENTITY" != "-" ] && [ -z "${KBFSKIT_APPEX:-}" ]; then
+    build_dir_fskit="$build_dir_kbfs/KBFSKit"
+    xcodebuild -project "$fskit_project" -scheme KeybaseFS \
+      -configuration Release -destination 'generic/platform=macOS' \
+      -derivedDataPath "$build_dir_fskit" ARCHS=arm64 \
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$KB_CODESIGN_IDENTITY" \
+      PROVISIONING_PROFILE_SPECIFIER="macOS KSKit KeybaseFS" \
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS=--timestamp build
+    export KBFSKIT_APPEX="$build_dir_fskit/Build/Products/Release/KeybaseFS.appex"
+  fi
 fi
 
 number_of_builds=1
