@@ -3,11 +3,10 @@ import {useEngineActionListener} from '@/engine/action-listener'
 import logger from '@/logger'
 import {getChatRpc} from '@/chat/conversation/chat-rpc'
 
-// The service recomputes a team channel's participant list only on demand
-// (CachingParticipantSource): no membership change pushes ChatParticipantsInfo by itself,
-// and an unbox of an already-trusted conv is dropped client-side. So every action that
-// changes who is in a conversation has to ask for the recompute that notifies the store,
-// or every open members list keeps rendering the pre-change participants.
+// A membership push patches a conversation's participant list only where the service
+// has one cached (CachingParticipantSource), and an unbox of an already-trusted conv is
+// dropped client-side. So every action that changes who is in a conversation also asks
+// for the recompute that notifies the store, as a backstop for lists the push missed.
 export const refreshConversationParticipants = async (
   conversationIDKeys: ReadonlyArray<T.Chat.ConversationIDKey>
 ) => {
