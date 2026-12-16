@@ -21,6 +21,11 @@ func TestFPSpike(t *testing.T) {
 		dest := filepath.Join(home, "Library/Caches/fileprovider/spike-"+filepath.Base(f))
 		err := FPDownload(home, f, dest)
 		st, serr := os.Stat(dest)
-		t.Logf("download %s: err=%v stat=%v %v", f, err, st != nil && serr == nil, func() int64 { if st != nil { return st.Size() }; return -1 }())
+		t.Logf("download %s: err=%v stat=%v %v", f, err, st != nil && serr == nil, func() int64 {
+			if st != nil {
+				return st.Size()
+			}
+			return -1
+		}())
 	}
 }

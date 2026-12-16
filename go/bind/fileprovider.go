@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -150,8 +151,8 @@ func fpCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 60*time.Second)
 }
 
-// FPList returns the children of a /keybase/... directory as a JSON array.
-func FPList(sharedHome, path string) (string, error) {
+// fpList returns the children of a /keybase/... directory as a JSON array.
+func fpList(sharedHome, path string) (string, error) {
 	cli, done, err := fpDial(sharedHome)
 	if err != nil {
 		return "", err
@@ -184,8 +185,8 @@ func FPList(sharedHome, path string) (string, error) {
 	return string(b), err
 }
 
-// FPStat returns one /keybase/... entry as JSON.
-func FPStat(sharedHome, path string) (string, error) {
+// fpStat returns one /keybase/... entry as JSON.
+func fpStat(sharedHome, path string) (string, error) {
 	cli, done, err := fpDial(sharedHome)
 	if err != nil {
 		return "", err
@@ -205,9 +206,9 @@ func FPStat(sharedHome, path string) (string, error) {
 	return string(b), err
 }
 
-// FPDownload copies a /keybase/... file to localPath, which must be somewhere
+// fpDownload copies a /keybase/... file to localPath, which must be somewhere
 // the app process can write (the shared App Group container).
-func FPDownload(sharedHome, path, localPath string) error {
+func fpDownload(sharedHome, path, localPath string) error {
 	cli, done, err := fpDial(sharedHome)
 	if err != nil {
 		return err
@@ -236,4 +237,30 @@ func FPMemStats() string {
 	runtime.ReadMemStats(&m)
 	return fmt.Sprintf("heapAlloc=%dKB heapSys=%dKB sys=%dKB goroutines=%d",
 		m.HeapAlloc/1024, m.HeapSys/1024, m.Sys/1024, runtime.NumGoroutine())
+}
+
+// plainErr flattens an error for gomobile, which panics on an error value it
+// cannot use as a map key (such as libkb.AppStatusError).
+func plainErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(err.Error())
+}
+
+// FPList returns the children of a /keybase/... directory as a JSON array.
+func FPList(sharedHome, path string) (string, error) {
+	s, err := fpList(sharedHome, path)
+	return s, plainErr(err)
+}
+
+// FPStat returns one /keybase/... entry as JSON.
+func FPStat(sharedHome, path string) (string, error) {
+	s, err := fpStat(sharedHome, path)
+	return s, plainErr(err)
+}
+
+// FPDownload copies a /keybase/... file to localPath.
+func FPDownload(sharedHome, path, localPath string) error {
+	return plainErr(fpDownload(sharedHome, path, localPath))
 }

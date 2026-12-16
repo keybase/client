@@ -16,12 +16,19 @@ private var sharedHome: String {
 
 // Brings up the extension's own service and KBFS once; every caller blocks
 // until it is up.
-private func ensureStarted() throws {
-  // The extension's own databases and caches; only config and keychain are
-  // shared with the app.
+// The extension's own databases and caches; only config and keychain are
+// shared with the app.
+private var extHome: String {
   let home = (sharedHome as NSString).appendingPathComponent("Library/Caches/fileprovider-home")
   try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-  let logFile = (home as NSString).appendingPathComponent("fileprovider.log")
+  return home
+}
+
+private var extLogFile: String { (extHome as NSString).appendingPathComponent("fileprovider.log") }
+
+private func ensureStarted() throws {
+  let home = extHome
+  let logFile = extLogFile
   var err: NSError?
   let start = Date()
   KeybaseFPStart(home, sharedHome, logFile, &err)
@@ -33,7 +40,7 @@ private func ensureStarted() throws {
   if waited > 0.05 { log.info("FPStart waited \(waited, privacy: .public)s") }
 }
 
-private func logMemory(_ label: String) {
+private func footprintKB() -> UInt64 {
   var info = task_vm_info_data_t()
   var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
   let kr = withUnsafeMutablePointer(to: &info) {
@@ -41,8 +48,35 @@ private func logMemory(_ label: String) {
       task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
     }
   }
-  let footprint = kr == KERN_SUCCESS ? info.phys_footprint / 1024 : 0
-  log.info("MEM \(label, privacy: .public): footprint=\(footprint, privacy: .public)KB go[\(KeybaseFPMemStats(), privacy: .public)]")
+  return kr == KERN_SUCCESS ? info.phys_footprint / 1024 : 0
+}
+
+private func logMemory(_ label: String) {
+  log.info("MEM \(label, privacy: .public): footprint=\(footprintKB(), privacy: .public)KB go[\(KeybaseFPMemStats(), privacy: .public)]")
+}
+
+// Spike: measures the system's memory limit for this extension by touching
+// 1 MB at a time and recording the footprint until the process is killed.
+// Runs instead of everything else when Library/Caches/fp-ramp exists.
+private func memoryRampIfFlagged() {
+  let caches = (sharedHome as NSString).appendingPathComponent("Library/Caches")
+  guard FileManager.default.fileExists(atPath: (caches as NSString).appendingPathComponent("fp-ramp")) else { return }
+  let path = (extHome as NSString).appendingPathComponent("ramp.log")
+  if !FileManager.default.fileExists(atPath: path) {
+    FileManager.default.createFile(atPath: path, contents: nil)
+  }
+  guard let file = FileHandle(forWritingAtPath: path) else { return }
+  file.seekToEndOfFile()
+  let pid = ProcessInfo.processInfo.processIdentifier
+  var blocks: [UnsafeMutableRawPointer] = []
+  while true {
+    let block = malloc(1 << 20)!
+    memset(block, 1, 1 << 20)
+    blocks.append(block)
+    file.write("\(Date().timeIntervalSince1970) pid=\(pid) blocks=\(blocks.count) footprint=\(footprintKB())KB\n".data(using: .utf8)!)
+    try? file.synchronize()
+    usleep(30_000)
+  }
 }
 
 private struct Entry: Decodable {
@@ -169,6 +203,17 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     super.init()
     logMemory("init")
     DispatchQueue.global(qos: .userInitiated).async {
+      // With no request from Files in flight the system freezes the
+      // extension, so hold it awake while the self test runs.
+      let done = DispatchSemaphore(value: 0)
+      ProcessInfo.processInfo.performExpiringActivity(withReason: "Keybase self test") { expired in
+        if expired { return }
+        memoryRampIfFlagged()
+        var err: NSError?
+        KeybaseFPSelfTest(extHome, sharedHome, extLogFile, &err)
+        done.signal()
+      }
+      done.wait()
       try? ensureStarted()
       logMemory("after start")
     }

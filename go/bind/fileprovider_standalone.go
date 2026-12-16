@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -30,13 +31,13 @@ var (
 // than once; later calls return the first result.
 func FPStart(homeDir, sharedHome, logFile string) error {
 	fpStandaloneOnce.Do(func() { fpStandaloneErr = fpStart(homeDir, sharedHome, logFile) })
-	return fpStandaloneErr
+	return plainErr(fpStandaloneErr)
 }
 
 func fpStart(homeDir, sharedHome, logFile string) (err error) {
 	begin := time.Now()
 	defer func() { log("fileprovider: FPStart done in %v err=%v", time.Since(begin), err) }()
-	go fpMemSampler()
+	go fpMemSampler(sharedHome)
 
 	kbCtx = libkb.NewGlobalContext()
 	kbCtx.Init()
@@ -49,7 +50,18 @@ func fpStart(homeDir, sharedHome, logFile string) (err error) {
 		RunMode:             libkb.ProductionRunMode,
 		Debug:               true,
 		VDebugSetting:       "mobile",
-		LinkCacheSize:       100,
+		// The extension's memory limit is far below the app's: small
+		// caches and database buffers, and no background jobs.
+		LinkCacheSize:             100,
+		UPAKCacheSize:             20,
+		PayloadCacheSize:          20,
+		ProofCacheSize:            20,
+		LevelDBWriteBufferMB:      1,
+		LevelDBNumFiles:           10,
+		DisableTeamAuditor:        true,
+		DisableTeamBoxAuditor:     true,
+		DisableMerkleAuditor:      true,
+		DisableEKBackgroundKeygen: true,
 	}
 	if err = kbCtx.Configure(config, libkb.Usage{Config: true, API: true, KbKeyring: true}); err != nil {
 		return err
@@ -77,11 +89,12 @@ func fpStart(homeDir, sharedHome, logFile string) (err error) {
 		return fmt.Errorf("login: %w", err)
 	}
 	log("fileprovider: logged in as %s in %v", kbCtx.Env.GetUsername(), time.Since(phase))
+	fpPhase(filepath.Join(homeDir, "profiles"), "after-login", begin)
 
 	phase = time.Now()
 	kbfsCtx := env.NewContextFromGlobalContext(kbCtx)
 	kbfsParams := libkbfs.DefaultInitParams(kbfsCtx)
-	kbfsParams.Mode = libkbfs.InitConstrainedString
+	kbfsParams.Mode = libkbfs.InitMemoryLimitedString
 	if _, err = libkbfs.Init(context.Background(), kbfsCtx, kbfsParams, serviceCn{}, nil, kbCtx.Log); err != nil {
 		return fmt.Errorf("kbfs: %w", err)
 	}
@@ -106,13 +119,4 @@ func fpStart(homeDir, sharedHome, logFile string) (err error) {
 
 func fpLoopbackConn() (net.Conn, error) {
 	return kbCtx.LoopbackListener.Dial()
-}
-
-// fpMemSampler logs the Go runtime's memory every 250ms: the extension is
-// killed for memory without a crash report, so this is the only record.
-func fpMemSampler() {
-	for {
-		log("fileprovider: mem %s", FPMemStats())
-		time.Sleep(250 * time.Millisecond)
-	}
 }

@@ -201,7 +201,8 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
 
     // SPIKE: show the Keybase location in the Files app.
     // Start from a clean domain each launch so stale items from earlier spike
-    // builds don't stick around.
+    // builds don't stick around. Adding the domain also launches the
+    // extension, which runs its self test when the fp-selftest flag file exists.
     NSFileProviderManager.removeAllDomains { _ in
       NSFileProviderManager.add(NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("keybase"), displayName: "Keybase")) { err in
         if let err { log.error("file provider domain: \(err.localizedDescription, privacy: .public)") }
