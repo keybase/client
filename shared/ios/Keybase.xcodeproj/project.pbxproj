@@ -12,12 +12,9 @@
 		07C3A80D23FF33AF00A75BA0 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 279FB6F121403A2A005E4864 /* CoreMedia.framework */; };
 		07C3A80E23FF33C000A75BA0 /* Intents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 07C3A80F23FF33C000A75BA0 /* Intents.framework */; };
 		07C3A81023FF33C000A75BA0 /* Intents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 07C3A80F23FF33C000A75BA0 /* Intents.framework */; };
-		07F79FDC62DC1AE26C40BCE6 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C3FE8A8E97B82928EC9B3F67 /* UIKit.framework */; };
 		0C0438873E1F6630593C183F /* Pods_Keybase.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CA28E7771F0B2C0F5E8DEB81 /* Pods_Keybase.framework */; };
 		1790BEACF59E3689E320E5CB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DAA243C38335068656BC36B1 /* PrivacyInfo.xcprivacy */; };
 		1A1717E4292FCC96ACD19F64 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = E39FBDD5004AA130DF6AE34D /* FileProviderExtension.swift */; };
-		1CF113088919F5788395B276 /* keybasego.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = DBBE59442DF394F700A74A2D /* keybasego.xcframework */; };
-		1E481FDB985A65D47E5D1449 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D9F102C365783AB8A70665FD /* ImageIO.framework */; };
 		2746CFFA1E9884BD00E579B0 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 274AFB721E972F5300615A64 /* libresolv.tbd */; };
 		279FB5A32139AB6A005E4864 /* MainInterface.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 279FB5A12139AB6A005E4864 /* MainInterface.storyboard */; };
 		279FB5A72139AB6A005E4864 /* KeybaseShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 279FB59C2139AB6A005E4864 /* KeybaseShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -35,10 +32,9 @@
 		37E0D89122A5C7FB008CA4ED /* SourceCodePro-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 37E0D88722A5C7FB008CA4ED /* SourceCodePro-Medium.ttf */; };
 		37E0D89322A5C83B008CA4ED /* keybasemessage.wav in Resources */ = {isa = PBXBuildFile; fileRef = 37E0D89222A5C83B008CA4ED /* keybasemessage.wav */; };
 		6D30CA5F1EA172E82B44B913 /* Pods_KeybaseShare.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F68DC40B579A1F9AC0F34950 /* Pods_KeybaseShare.framework */; };
-		7B6A91CA6009CB30B74975BB /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1BE4EA389A78E284DDB3FBED /* AVFoundation.framework */; };
 		84A3EDD7F91FA4AC3671EFF8 /* KeybaseFiles.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6B7583C9BFB7788AE1406C41 /* KeybaseFiles.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		8E430D78F2DFA61518942951 /* fpreader.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 54AD73C3650054E1EA5A38E4 /* fpreader.xcframework */; };
 		9E1460E4A90E8D73A7347FED /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2585B4B360D5D792D408D511 /* ExpoModulesProvider.swift */; };
-		BABA7814B1CCAA29E98AB28C /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7CF250B895C9833DD6706AAA /* CoreMedia.framework */; };
 		C76E53F20808E59288E82FC8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8524F9A9CA4D91E363E2119C /* Foundation.framework */; };
 		D2B2CD28FAEC12BEA377BC44 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 274AFB721E972F5300615A64 /* libresolv.tbd */; };
 		DA81F6FDF1FCDA39285860D6 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D52422274AA01ACDCC68373 /* FileProvider.framework */; };
@@ -120,6 +116,7 @@
 		37E0D88622A5C7FB008CA4ED /* kb.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = kb.ttf; path = ../fonts/ios/kb.ttf; sourceTree = "<group>"; };
 		37E0D88722A5C7FB008CA4ED /* SourceCodePro-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "SourceCodePro-Medium.ttf"; path = "../fonts/ios/SourceCodePro-Medium.ttf"; sourceTree = "<group>"; };
 		37E0D89222A5C83B008CA4ED /* keybasemessage.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = keybasemessage.wav; path = ../sounds/keybasemessage.wav; sourceTree = "<group>"; };
+		54AD73C3650054E1EA5A38E4 /* fpreader.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; path = fpreader.xcframework; sourceTree = "<group>"; };
 		60B93983273F902C00A226FF /* keybase.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = keybase.xcframework; sourceTree = "<group>"; };
 		698E0E782682CDB9F02EDD13 /* Pods-KeybaseShare.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-KeybaseShare.release.xcconfig"; path = "Pods/Target Support Files/Pods-KeybaseShare/Pods-KeybaseShare.release.xcconfig"; sourceTree = "<group>"; };
 		6B7583C9BFB7788AE1406C41 /* KeybaseFiles.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeybaseFiles.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -184,13 +181,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				C76E53F20808E59288E82FC8 /* Foundation.framework in Frameworks */,
-				1CF113088919F5788395B276 /* keybasego.xcframework in Frameworks */,
 				DA81F6FDF1FCDA39285860D6 /* FileProvider.framework in Frameworks */,
-				7B6A91CA6009CB30B74975BB /* AVFoundation.framework in Frameworks */,
-				BABA7814B1CCAA29E98AB28C /* CoreMedia.framework in Frameworks */,
 				D2B2CD28FAEC12BEA377BC44 /* libresolv.tbd in Frameworks */,
-				07F79FDC62DC1AE26C40BCE6 /* UIKit.framework in Frameworks */,
-				1E481FDB985A65D47E5D1449 /* ImageIO.framework in Frameworks */,
+				8E430D78F2DFA61518942951 /* fpreader.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -271,6 +264,7 @@
 				632CDCCF40F493A54812A481 /* Pods */,
 				1C4859A55BA39606E4377101 /* ExpoModulesProviders */,
 				DBD2BA42BAF10887406485DB /* KeybaseFiles */,
+				54AD73C3650054E1EA5A38E4 /* fpreader.xcframework */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";

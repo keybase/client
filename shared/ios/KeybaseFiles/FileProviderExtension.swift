@@ -1,9 +1,10 @@
-// SPIKE: read-only Keybase location in the Files app. The extension runs its
-// own cut-down service and KBFS through the Go framework (FPStart).
+// SPIKE: read-only Keybase location in the Files app. The system kills this
+// extension above 20 MB, so it reads KBFS through a small Go reader
+// (go/fpreader) with keys the app has already verified, not the full service.
 
 import FileProvider
 import Foundation
-import Keybasego
+import Fpreader
 import UniformTypeIdentifiers
 import os
 
@@ -12,32 +13,6 @@ private let rootPath = "/keybase"
 
 private var sharedHome: String {
   FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase")?.path ?? ""
-}
-
-// Brings up the extension's own service and KBFS once; every caller blocks
-// until it is up.
-// The extension's own databases and caches; only config and keychain are
-// shared with the app.
-private var extHome: String {
-  let home = (sharedHome as NSString).appendingPathComponent("Library/Caches/fileprovider-home")
-  try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-  return home
-}
-
-private var extLogFile: String { (extHome as NSString).appendingPathComponent("fileprovider.log") }
-
-private func ensureStarted() throws {
-  let home = extHome
-  let logFile = extLogFile
-  var err: NSError?
-  let start = Date()
-  KeybaseFPStart(home, sharedHome, logFile, &err)
-  if let err {
-    log.error("FPStart failed: \(err.localizedDescription, privacy: .public)")
-    throw goError(err)
-  }
-  let waited = Date().timeIntervalSince(start)
-  if waited > 0.05 { log.info("FPStart waited \(waited, privacy: .public)s") }
 }
 
 private func footprintKB() -> UInt64 {
@@ -52,31 +27,7 @@ private func footprintKB() -> UInt64 {
 }
 
 private func logMemory(_ label: String) {
-  log.info("MEM \(label, privacy: .public): footprint=\(footprintKB(), privacy: .public)KB go[\(KeybaseFPMemStats(), privacy: .public)]")
-}
-
-// Spike: measures the system's memory limit for this extension by touching
-// 1 MB at a time and recording the footprint until the process is killed.
-// Runs instead of everything else when Library/Caches/fp-ramp exists.
-private func memoryRampIfFlagged() {
-  let caches = (sharedHome as NSString).appendingPathComponent("Library/Caches")
-  guard FileManager.default.fileExists(atPath: (caches as NSString).appendingPathComponent("fp-ramp")) else { return }
-  let path = (extHome as NSString).appendingPathComponent("ramp.log")
-  if !FileManager.default.fileExists(atPath: path) {
-    FileManager.default.createFile(atPath: path, contents: nil)
-  }
-  guard let file = FileHandle(forWritingAtPath: path) else { return }
-  file.seekToEndOfFile()
-  let pid = ProcessInfo.processInfo.processIdentifier
-  var blocks: [UnsafeMutableRawPointer] = []
-  while true {
-    let block = malloc(1 << 20)!
-    memset(block, 1, 1 << 20)
-    blocks.append(block)
-    file.write("\(Date().timeIntervalSince1970) pid=\(pid) blocks=\(blocks.count) footprint=\(footprintKB())KB\n".data(using: .utf8)!)
-    try? file.synchronize()
-    usleep(30_000)
-  }
+  log.info("MEM \(label, privacy: .public): footprint=\(footprintKB(), privacy: .public)KB go[\(FpreaderMemStats(), privacy: .public)]")
 }
 
 private struct Entry: Decodable {
@@ -153,9 +104,8 @@ private func list(_ dir: String) throws -> [Item] {
       Item(path: "\(rootPath)/\($0)", entry: Entry(name: $0, isDir: true, size: 0, mtimeMs: 0, writable: false))
     }
   }
-  try ensureStarted()
   var err: NSError?
-  let json = KeybaseFPList(sharedHome, dir, &err)
+  let json = FpreaderList(sharedHome, dir, &err)
   if err != nil { throw goError(err) }
   let entries = try JSONDecoder().decode([Entry].self, from: Data(json.utf8))
   return entries.map { Item(path: (dir as NSString).appendingPathComponent($0.name), entry: $0) }
@@ -202,21 +152,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
   required init(domain: NSFileProviderDomain) {
     super.init()
     logMemory("init")
-    DispatchQueue.global(qos: .userInitiated).async {
-      // With no request from Files in flight the system freezes the
-      // extension, so hold it awake while the self test runs.
-      let done = DispatchSemaphore(value: 0)
-      ProcessInfo.processInfo.performExpiringActivity(withReason: "Keybase self test") { expired in
-        if expired { return }
-        memoryRampIfFlagged()
-        var err: NSError?
-        KeybaseFPSelfTest(extHome, sharedHome, extLogFile, &err)
-        done.signal()
-      }
-      done.wait()
-      try? ensureStarted()
-      logMemory("after start")
-    }
+    var err: NSError?
+    _ = FpreaderCodecRoundTrip(&err)
+    logMemory("after codec")
   }
 
   func invalidate() {}
@@ -233,12 +171,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       return Progress()
     }
     DispatchQueue.global(qos: .userInitiated).async {
-      do { try ensureStarted() } catch {
-        completionHandler(nil, error)
-        return
-      }
       var err: NSError?
-      let json = KeybaseFPStat(sharedHome, p, &err)
+      let json = FpreaderStat(sharedHome, p, &err)
       if err != nil {
         completionHandler(nil, goError(err))
         return
@@ -259,21 +193,17 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     let p = path(for: itemIdentifier)
     let progress = Progress(totalUnitCount: 1)
     DispatchQueue.global(qos: .userInitiated).async {
-      do { try ensureStarted() } catch {
-        completionHandler(nil, nil, error)
-        return
-      }
       let start = Date()
       let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       let dest = dir.appendingPathComponent((p as NSString).lastPathComponent)
       var err: NSError?
-      if !KeybaseFPDownload(sharedHome, p, dest.path, &err) {
+      if !FpreaderDownload(sharedHome, p, dest.path, &err) {
         completionHandler(nil, nil, goError(err))
         return
       }
       var statErr: NSError?
-      let json = KeybaseFPStat(sharedHome, p, &statErr)
+      let json = FpreaderStat(sharedHome, p, &statErr)
       let entry = (try? JSONDecoder().decode(Entry.self, from: Data(json.utf8)))
         ?? Entry(name: dest.lastPathComponent, isDir: false, size: 0, mtimeMs: 0, writable: false)
       log.info("fetch \(p, privacy: .public): \(entry.size) bytes in \(Date().timeIntervalSince(start), privacy: .public)s")
