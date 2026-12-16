@@ -11,8 +11,40 @@ import (
 	"testing"
 
 	"github.com/blang/semver/v4"
+	"github.com/keybase/client/go/libkb"
 	"github.com/stretchr/testify/require"
 )
+
+func TestStopFallbackUpdater(t *testing.T) {
+	tc := libkb.SetupTest(t, "TestStopFallbackUpdater", 1)
+	defer tc.Cleanup()
+
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	// Only the stub can be executed, even if the PID check regresses.
+	t.Setenv("PATH", dir)
+	const killStub = "#!/bin/sh\necho \"$1\" > \"$TMPDIR/signaled\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "kill"), []byte(killStub), 0o700))
+
+	label := DefaultUpdaterLabel(libkb.ProductionRunMode)
+	marker := filepath.Join(dir, "kbfb."+label)
+	pidFile := filepath.Join(dir, "Keybase", "updater.pid")
+	signaled := filepath.Join(dir, "signaled")
+	require.NoError(t, os.MkdirAll(filepath.Dir(pidFile), 0o700))
+	require.NoError(t, os.WriteFile(marker, []byte("1234"), 0o600))
+
+	require.NoError(t, os.WriteFile(pidFile, []byte("5678"), 0o600))
+	require.EqualError(t, stopFallbackUpdater(tc.G, testLog, label), "fallback PID mismatch")
+	require.NoFileExists(t, signaled)
+	require.FileExists(t, marker)
+
+	require.NoError(t, os.WriteFile(pidFile, []byte("1234"), 0o600))
+	require.NoError(t, stopFallbackUpdater(tc.G, testLog, label))
+	pid, err := os.ReadFile(signaled)
+	require.NoError(t, err)
+	require.Equal(t, "1234\n", string(pid))
+	require.NoFileExists(t, marker)
+}
 
 func TestOSVersion(t *testing.T) {
 	ver, err := OSVersion()
