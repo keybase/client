@@ -12,6 +12,7 @@ private final class Item: FSItem {
     let isErrorFile: Bool
     var isOpen = false // Protected by Volume.lock.
     var didWrite = false // Protected by Volume.lock.
+    var listing: DirectoryListing? // Protected by Volume.lock.
 
     init(_ entry: Entry) {
         number = entry.id
@@ -24,6 +25,28 @@ private final class Item: FSItem {
     // Virtual KBFS files can change between opens without an inode notification.
     func coherency(for mode: FSVolume.DataCacheMode) -> FSVolume.KernelCacheCoherencyType {
         isKBFSControlFile || mode == .none ? .noCache : .readCache
+    }
+}
+
+// Keep one unfinished enumeration per directory. A new enumeration always
+// reads KBFS, even when an earlier caller stopped partway through a listing.
+private final class DirectoryListing {
+    let entries: [Entry]
+    let parent: UInt64
+    let namesOnly: Bool
+    let version: FSDirectoryVerifier
+
+    init(reply: Reply, namesOnly: Bool) {
+        entries = reply.entries ?? []
+        parent = reply.parent ?? FSItem.Identifier.rootDirectory.rawValue
+        self.namesOnly = namesOnly
+        var hash = Hasher()
+        hash.combine(namesOnly)
+        for entry in entries {
+            hash.combine(entry.id)
+            hash.combine(entry.name)
+        }
+        version = FSDirectoryVerifier(UInt64(truncatingIfNeeded: hash.finalize()) | 1)
     }
 }
 
@@ -60,6 +83,8 @@ private extension Entry {
         a.fileID = FSItem.Identifier(id)
         a.parentID = FSItem.Identifier(parent)
         a.type = type
+        // A directory may be readable even when one child's metadata isn't.
+        if partial == true { return a }
         a.mode = mode
         a.uid = getuid()
         a.gid = getgid()
@@ -187,36 +212,42 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     func enumerateDirectory(_ directory: FSItem, startingAt cookie: FSDirectoryCookie,
                             verifier: FSDirectoryVerifier, attributes: FSItem.GetAttributesRequest?,
                             packer: FSDirectoryEntryPacker) async throws -> FSDirectoryVerifier {
-        let id = try directory.item().number
-        let reply = try bridge.call(Request(op: "readdir", id: id))
-        let entries = reply.entries ?? []
-        let dots = attributes == nil ? 2 : 0
-        let end = entries.count + dots
+        let dir = try directory.item()
+        let id = dir.number
+        let namesOnly = attributes == nil
+        let listing: DirectoryListing
+        if cookie != .initial, let cached = lock.withLock({ dir.listing }),
+           cached.namesOnly == namesOnly, verifier == .initial || verifier == cached.version {
+            listing = cached
+        } else {
+            let reply = try bridge.call(Request(op: "readdir", id: id, namesOnly: namesOnly))
+            listing = DirectoryListing(reply: reply, namesOnly: namesOnly)
+            if cookie != .initial && verifier != .initial && verifier != listing.version {
+                throw FSError(.invalidDirectoryCookie)
+            }
+            lock.withLock { dir.listing = listing }
+        }
+        let dots = namesOnly ? 2 : 0
+        let end = listing.entries.count + dots
         guard cookie.rawValue <= end else { throw FSError(.invalidDirectoryCookie) }
-        var hash = Hasher()
-        for entry in entries {
-            hash.combine(entry.id)
-            hash.combine(entry.name)
-        }
-        let version = FSDirectoryVerifier(UInt64(truncatingIfNeeded: hash.finalize()) | 1)
-        if cookie != .initial && verifier != .initial && verifier != version {
-            throw FSError(.invalidDirectoryCookie)
-        }
         for index in Int(cookie.rawValue)..<end {
             let next = FSDirectoryCookie(UInt64(index + 1))
             if index < dots {
-                let parent = id == root ? root : reply.parent ?? root
+                let parent = id == root ? root : listing.parent
                 guard packer.packEntry(name: FSFileName(string: index == 0 ? "." : ".."),
                                        itemType: .directory, itemID: FSItem.Identifier(index == 0 ? id : parent),
-                                       nextCookie: next, attributes: nil) else { break }
+                                       nextCookie: next, attributes: nil) else { return listing.version }
             } else {
-                let e = entries[index - dots]
+                let e = listing.entries[index - dots]
                 guard packer.packEntry(name: FSFileName(string: e.name), itemType: e.type,
                                        itemID: FSItem.Identifier(e.id), nextCookie: next,
-                                       attributes: attributes == nil ? nil : e.attributes) else { break }
+                                       attributes: namesOnly ? nil : e.attributes) else { return listing.version }
             }
         }
-        return version
+        lock.withLock {
+            if dir.listing === listing { dir.listing = nil }
+        }
+        return listing.version
     }
 
     func createItem(named name: FSFileName, type: FSItem.ItemType, inDirectory directory: FSItem,
@@ -369,7 +400,10 @@ extension Volume: FSVolume.DataCacheHandler {
     private func invalidate(_ id: UInt64) {
         // The kernel can call back into the volume during setCacheState.
         // Never hold the item lock or the request pipe lock across it.
-        guard let item = lock.withLock({ items[id] }) else { return }
+        guard let item = lock.withLock({
+            items[id]?.listing = nil
+            return items[id]
+        }) else { return }
         if let error = setCacheState(for: item, cacheMode: .none, coherencyType: .noCache,
                                      action: .pushInvalidate) {
             NSLog("KBFS invalidation failed for %llu: %@", id, error.localizedDescription)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +37,7 @@ type server struct {
 	dirty       map[uint64]fs.Node
 	ids         map[entry]uint64
 	next        uint64
+	aliases     inodeAliases
 	attrs       *leveldb.DB
 	currentUser func(context.Context) (string, error)
 	refresh     func(string)
@@ -43,8 +45,9 @@ type server struct {
 
 type node struct {
 	fs.Node
-	parent uint64
-	name   string
+	parent    uint64
+	name      string
+	synthetic bool
 }
 
 type entry struct {
@@ -55,8 +58,19 @@ type entry struct {
 const rootID = 2 // FSItem.Identifier.rootDirectory
 
 // KBFS inode 1 is the root. Reserve odd IDs for synthetic entries and
-// symlinks, whose KBFS inode numbers aren't stable across lookups.
+// names enumerated before KBFS has assigned them an inode.
 func itemID(inode uint64) uint64 { return 2 * inode }
+
+// Only the notification goroutine and the request stream share this map.
+// Each binding is immutable for the lifetime of the mount.
+type inodeAliases struct{ ids sync.Map }
+
+func (a *inodeAliases) resolve(id uint64) uint64 {
+	if bound, ok := a.ids.Load(id); ok {
+		return bound.(uint64)
+	}
+	return id
+}
 
 func (s *server) pathComponents(id uint64) ([]string, error) {
 	var names []string
@@ -80,6 +94,7 @@ type request struct {
 	Target        string
 	Offset        int64
 	Length        int
+	NamesOnly     bool
 	Data          []byte `json:"-"`
 	Mode          *uint32
 	DeleteItem    bool
@@ -90,14 +105,15 @@ type request struct {
 }
 
 type attr struct {
-	ID     uint64 `json:"id"`
-	Parent uint64 `json:"parent"`
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`
-	Mode   uint32 `json:"mode"`
-	Size   uint64 `json:"size"`
-	Mtime  int64  `json:"mtime"`
-	Ctime  int64  `json:"ctime"`
+	ID      uint64 `json:"id"`
+	Parent  uint64 `json:"parent"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Mode    uint32 `json:"mode"`
+	Size    uint64 `json:"size"`
+	Mtime   int64  `json:"mtime"`
+	Ctime   int64  `json:"ctime"`
+	Partial bool   `json:"partial,omitempty"`
 }
 
 type response struct {
@@ -165,7 +181,7 @@ func attributes(ctx context.Context, n *node, id uint64, name string) (*attr, er
 	if err := n.Attr(ctx, &a); err != nil {
 		return nil, err
 	}
-	if a.Inode != 0 && a.Mode&os.ModeSymlink == 0 {
+	if id == 0 && a.Inode != 0 && a.Mode&os.ModeSymlink == 0 {
 		id = itemID(a.Inode)
 	}
 	out := &attr{ID: id, Parent: n.parent, Name: name, Kind: "file", Mode: uint32(a.Mode.Perm() & 0o700), Size: a.Size}
@@ -190,6 +206,16 @@ func attributes(ctx context.Context, n *node, id uint64, name string) (*attr, er
 	return out, nil
 }
 
+func (s *server) reserveID(key entry) uint64 {
+	if id := s.ids[key]; id != 0 {
+		return id
+	}
+	s.next++
+	id := 2*s.next + 1
+	s.ids[key] = id
+	return id
+}
+
 func (s *server) child(ctx context.Context, parent uint64, name string, child fs.Node) (*attr, error) {
 	key := entry{parent, name}
 	if child == nil {
@@ -208,11 +234,25 @@ func (s *server) child(ctx context.Context, parent uint64, name string, child fs
 	if err != nil {
 		return nil, err
 	}
-	if a.ID == 0 {
-		a.ID = s.ids[key]
-		if a.ID%2 == 0 {
-			s.next++
-			a.ID = 2*s.next + 1
+	n.synthetic = a.ID == 0
+	if n.synthetic {
+		// A symlink replacing a file must not inherit its live inode.
+		if old := s.nodes[s.ids[key]]; old != nil && !old.synthetic {
+			delete(s.ids, key)
+		}
+		a.ID = s.reserveID(key)
+	} else {
+		a.ID = s.aliases.resolve(a.ID)
+		if old := s.nodes[a.ID]; old != nil {
+			// A remote rename can move an already resolved inode.
+			prev := entry{old.parent, old.name}
+			if prev != key && s.ids[prev] == a.ID {
+				delete(s.ids, prev)
+			}
+		} else if reserved := s.ids[key]; reserved != 0 && s.nodes[reserved] == nil {
+			// The first lookup must agree with an earlier name-only listing.
+			s.aliases.ids.Store(a.ID, reserved)
+			a.ID = reserved
 		}
 	}
 	s.ids[key] = a.ID
@@ -347,15 +387,32 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		}
 		// Dir.ReadDirAll iterates a map. Cookies need a reproducible order.
 		slices.SortFunc(entries, func(a, b fuse.Dirent) int { return strings.Compare(a.Name, b.Name) })
+		out.Entries = make([]attr, 0, len(entries))
 		for _, e := range entries {
-			a, err := s.child(ctx, r.ID, e.Name, nil)
-			if errno(err) == syscall.ENOENT {
-				continue
+			if !r.NamesOnly {
+				a, err := s.child(ctx, r.ID, e.Name, nil)
+				if err == nil {
+					out.Entries = append(out.Entries, *a)
+					continue
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if errno(err) == syscall.ENOENT {
+					continue
+				}
 			}
-			if err != nil {
-				return err
+			// ReadDirAll already gave us the name and type. A failure
+			// identifying one favorite must not hide the other entries.
+			kind := "file"
+			switch e.Type {
+			case fuse.DT_Dir:
+				kind = "directory"
+			case fuse.DT_Link:
+				kind = "symlink"
 			}
-			out.Entries = append(out.Entries, *a)
+			id := s.reserveID(entry{r.ID, e.Name})
+			out.Entries = append(out.Entries, attr{ID: id, Parent: r.ID, Name: e.Name, Kind: kind, Partial: true})
 		}
 	case "readlink":
 		link, ok := n.(fs.NodeReadlinker)
@@ -503,7 +560,7 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		}
 		old := entry{r.ID, r.Name}
 		id, ok := s.ids[old]
-		if !ok {
+		if !ok || s.nodes[id] == nil {
 			return syscall.ENOENT
 		}
 		srcPath, err := s.xattrPath(ctx, r.ID)

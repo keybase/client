@@ -9,9 +9,11 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -290,19 +292,150 @@ func TestInvalidation(t *testing.T) {
 	// The same KBFS inode can move or be replaced without a rename request
 	// from FSKit. Both lookups and asynchronous notifications must agree.
 	s := server{nodes: make(map[uint64]*node), ids: make(map[entry]uint64)}
+	m.aliases = &s.aliases
 	lookup := func(name string, inode uint64) uint64 {
 		t.Helper()
 		a, err := s.child(t.Context(), rootID, name, numberedFile{inode: inode})
 		require.NoError(t, err)
 		return a.ID
 	}
-	id := lookup("old", 42)
+	id := s.reserveID(entry{rootID, "old"})
+	require.Equal(t, id, lookup("old", 42))
 	require.Equal(t, id, lookup("new", 42))
+	require.NotEqual(t, id, lookup("new", 0))
 	require.NotEqual(t, id, lookup("old", 43))
 	require.NoError(t, m.Invalidate(42))
 	var changed uint64
 	require.NoError(t, binary.Read(changes, binary.LittleEndian, &changed))
 	require.Equal(t, id, changed)
+}
+
+type listingDir struct {
+	fstestutil.Dir
+	lookups int
+	err     error
+}
+
+func (d *listingDir) ReadDirAll(context.Context) ([]fuse.Dirent, error) {
+	return []fuse.Dirent{
+		{Name: "working", Type: fuse.DT_File},
+		{Name: "broken", Type: fuse.DT_Dir},
+		{Name: "gone", Type: fuse.DT_Link},
+	}, d.err
+}
+
+func (d *listingDir) Lookup(_ context.Context, req *fuse.LookupRequest, _ *fuse.LookupResponse) (fs.Node, error) {
+	d.lookups++
+	switch req.Name {
+	case "broken":
+		return nil, syscall.EIO
+	case "gone":
+		return nil, syscall.ENOENT
+	}
+	return numberedFile{inode: 42}, nil
+}
+
+func TestDirectoryListing(t *testing.T) {
+	d := &listingDir{}
+	s := server{fs: testFS{}, nodes: map[uint64]*node{rootID: {Node: d}}, ids: make(map[entry]uint64)}
+	list := func(namesOnly bool) ([]attr, error) {
+		var out response
+		err := s.handle(t.Context(), request{Op: "readdir", ID: rootID, NamesOnly: namesOnly}, &out)
+		return out.Entries, err
+	}
+	// A name-only enumeration must not identify teams or stat each file.
+	names, err := list(true)
+	require.NoError(t, err)
+	require.Zero(t, d.lookups)
+	require.Len(t, names, 3)
+	require.Equal(t, "directory", names[0].Kind)
+	require.Equal(t, "symlink", names[1].Kind)
+	require.Equal(t, "working", names[2].Name)
+	require.Equal(t, "file", names[2].Kind)
+	require.Greater(t, names[2].ID, uint64(rootID))
+	require.NotEqual(t, names[0].ID, names[2].ID)
+	again, err := list(true)
+	require.NoError(t, err)
+	require.Equal(t, names, again)
+	require.Zero(t, d.lookups)
+
+	// One broken child must not hide its siblings. A child which disappeared
+	// between listing and lookup is omitted, and direct lookups still fail.
+	entries, err := list(false)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	require.Equal(t, "broken", entries[0].Name)
+	require.True(t, entries[0].Partial)
+	require.Equal(t, names[2].ID, entries[1].ID)
+	require.EqualValues(t, 0600, entries[1].Mode)
+	_, err = s.child(t.Context(), rootID, "broken", nil)
+	require.ErrorIs(t, err, syscall.EIO)
+	file, err := s.child(t.Context(), rootID, "working", nil)
+	require.NoError(t, err)
+	require.Equal(t, names[2].ID, file.ID)
+	var out response
+	require.NoError(t, s.handle(t.Context(), request{Op: "getattr", ID: file.ID}, &out))
+	require.Equal(t, file.ID, out.Attr.ID)
+	renamed, err := s.child(t.Context(), rootID, "moved", numberedFile{inode: 42})
+	require.NoError(t, err)
+	require.Equal(t, file.ID, renamed.ID)
+	replaced, err := s.child(t.Context(), rootID, "moved", numberedFile{inode: 43})
+	require.NoError(t, err)
+	require.NotEqual(t, file.ID, replaced.ID)
+
+	d.err = syscall.EACCES
+	_, err = list(true)
+	require.ErrorIs(t, err, syscall.EACCES)
+}
+
+type pagedDir struct {
+	testDir
+	scans atomic.Int32
+}
+
+func (d *pagedDir) ReadDirAll(context.Context) ([]fuse.Dirent, error) {
+	scan := d.scans.Add(1)
+	entries := make([]fuse.Dirent, 2000)
+	for i := range entries {
+		entries[i] = fuse.Dirent{Name: fmt.Sprintf("listing-%d-file-%04d.txt", scan, i), Type: fuse.DT_File}
+	}
+	return entries, nil
+}
+
+func TestFSKitDirectoryPages(t *testing.T) {
+	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		t.Skip("requires a mounted FSKit volume")
+	}
+	dir := &pagedDir{}
+	target, err := os.MkdirTemp("", "kbfs-test-")
+	require.NoError(t, err)
+	defer os.Remove(target)
+	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: dir}}, target, t.TempDir(),
+		func(context.Context) (string, error) { return "alice", nil }, func(fn func()) { fn() })
+	require.NoError(t, err)
+	if err := m.Mount(); err != nil {
+		m.Close()
+		t.Fatal(err)
+	}
+	defer func() {
+		m.ForceMount = true
+		require.NoError(t, m.Unmount())
+		m.Close()
+	}()
+	// Each page of the same listing must use the same snapshot. Starting
+	// over must read a fresh one, even with no intervening notification.
+	for scan := 1; scan <= 2; scan++ {
+		f, err := os.Open(target)
+		require.NoError(t, err)
+		names, err := f.Readdirnames(-1)
+		require.NoError(t, f.Close())
+		require.NoError(t, err)
+		require.Len(t, names, 2000)
+		require.EqualValues(t, scan, dir.scans.Load())
+		for i, name := range names {
+			require.Equal(t, fmt.Sprintf("listing-%d-file-%04d.txt", scan, i), name)
+		}
+	}
 }
 
 func TestRefreshAfterInvalidation(t *testing.T) {

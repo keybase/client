@@ -30,6 +30,7 @@ type Mount struct {
 	requests, replies     *os.File
 	writer, reader        *os.File
 	changes, changeReader *os.File
+	aliases               *inodeAliases
 	done                  chan struct{}
 	err                   error
 }
@@ -112,6 +113,7 @@ func New(ctx context.Context, filesystem filesystem, target, storageRoot string,
 			queueNotification(func() { m.refresh(path) })
 		},
 	}
+	m.aliases = &s.aliases
 	go func() {
 		defer close(m.done)
 		defer attrs.Close()
@@ -237,7 +239,7 @@ func (m *Mount) serve(ctx context.Context, s *server) error {
 // Invalidate runs on the KBFS notification processor. Use a separate FIFO:
 // FSKit can synchronously call back into the request stream during a flush.
 func (m *Mount) Invalidate(inode uint64) error {
-	return binary.Write(m.changes, binary.LittleEndian, itemID(inode))
+	return binary.Write(m.changes, binary.LittleEndian, m.aliases.resolve(itemID(inode)))
 }
 
 func (m *Mount) Mount() error {

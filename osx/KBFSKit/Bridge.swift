@@ -15,6 +15,7 @@ struct Request: Encodable {
     var target: String?
     var offset: Int64?
     var length: Int?
+    var namesOnly: Bool?
     var mode: UInt32?
     var deleteItem: Bool?
     var deleteChild: Bool?
@@ -30,6 +31,7 @@ struct Entry: Decodable {
     let mode: UInt32
     let size: UInt64
     let mtime, ctime: Int64
+    let partial: Bool?
 }
 
 struct Reply: Decodable {

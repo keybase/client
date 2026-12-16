@@ -10,6 +10,20 @@ KBFS sends changes from other clients and the local Keybase service over a third
 
 For an open file, the extension then asks KBFS to queue a single `stat` through the mount. This updates the kernel's file size and wakes readers waiting in `kqueue` when the file grows. The lookup runs on the notification queue because it can call back into the extension.
 
+## Paths on macOS
+
+FSKit mounts at `/Volumes/Keybase (<macOS username>)` by default. It does **not** provide the system-wide `/keybase` or `/Volumes/Keybase` paths. The old redirector uses kbfuse and selects a volume for each calling user. A single machine-wide symlink cannot preserve that behavior.
+
+For Finder, use **Go to Folder** with the per-user path. In shell scripts that use the default mount, quote the path and check the mount before writing.
+
+```sh
+kbfs="/Volumes/Keybase ($(id -un))"
+head -c 1 "$kbfs/.kbfs_error" >/dev/null || exit 1
+ls "$kbfs/private"
+```
+
+For scripts that use the Keybase CLI, `keybase fs ls /keybase/private` works without a local mount. The CLI interprets `/keybase` as a KBFS path. Other programs and absolute symlinks referencing `/keybase` still need the redirector.
+
 ## Local extended attributes
 
 FSKit stores extended attributes on this Mac in `kbfs_fskit_xattrs` under the KBFS storage root. Reuse the same storage root across launches to preserve Finder tags and other metadata. KBFS's existing quarantine handler takes precedence on shared items. No extended attributes are added to the shared KBFS format, and existing `._` files are left untouched.
@@ -59,7 +73,7 @@ cache=$(mktemp -d /tmp/keybase-fskit-cache.XXXXXXXX)
   -storage-root="$cache" -enable-journal=false
 ```
 
-Without a mount path override, production KBFS uses `/Volumes/Keybase (<macOS username>)`. After eject, macOS can remove this directory. The next mount uses Keybase's existing helper to recreate it. The separate `/Volumes/Keybase` redirector still requires kbfuse and is outside this test. Use Finder's **Go to Folder** to open the per-user path. After leaving the volume in all terminals, run `/sbin/umount "/Volumes/Keybase ($(id -un))"` in another terminal.
+After leaving the default volume in all terminals, run `/sbin/umount "/Volumes/Keybase ($(id -un))"` in another terminal. macOS can remove the directory on eject. The next mount uses Keybase's existing helper to recreate it.
 
 To check cache invalidation, read a test file through the mount, overwrite it with different bytes of the same length using `keybase fs write`, then read it again through the original file descriptor. Repeat from a second client to exercise server notifications.
 
