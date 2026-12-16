@@ -284,7 +284,9 @@ func TestSharedFolderAlias(t *testing.T) {
 	target, err := os.Readlink(alias)
 	require.NoError(t, err)
 	require.Equal(t, "bob,alice", target)
-	require.NoError(t, ioutil.WriteFile(path.Join(alias, "file"), []byte("shared"), 0o600))
+	filename := path.Join(alias, "file")
+	require.NoError(t, ioutil.WriteFile(filename, []byte("shared"), 0o600))
+	syncFilename(t, filename)
 	// Removing a synthetic alias must leave the actual shared folder alone.
 	require.NoError(t, os.Remove(alias))
 	data, err := ioutil.ReadFile(path.Join(mnt.Dir, PrivateName, target, "file"))
