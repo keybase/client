@@ -22,3 +22,9 @@
     background-color: var(--color-blue);
   }
 }
+
+/* The muted/locked icon's stroke matches the row's white background */
+.small-row-plain .overlay-icon.stroked {
+  -webkit-text-stroke: 2px var(--color-white);
+  color: var(--color-white);
+}

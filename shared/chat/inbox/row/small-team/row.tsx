@@ -27,6 +27,8 @@ type SmallTeamRowProps = {
   // the name and snippet take no clicks, so a link or mention in the snippet can't act and a click
   // anywhere selects the row
   textClickThrough?: boolean
+  // drawn on a white list with no hover color, rather than the inbox's blueGrey (the menubar widget)
+  plain?: boolean
   // desktop
   testID?: string
 }
@@ -36,7 +38,7 @@ type SmallTeamRowProps = {
 export const SmallTeamRow = (p: SmallTeamRowProps) => {
   const styles = useStyles()
   const theme = Kb.Styles.useTheme()
-  const {row, channelname, isPinned, isSelected, onClick, gear, textClickThrough, testID} = p
+  const {row, channelname, isPinned, isSelected, onClick, gear, textClickThrough, plain, testID} = p
 
   const {isMuted, isLocked, draft: rawDraft, teamDisplayName, hasBadge, hasUnread} = row
   const {hasResetUsers, youNeedToRekey, youAreReset, participantNeedToRekey, participants} = row
@@ -47,13 +49,15 @@ export const SmallTeamRow = (p: SmallTeamRowProps) => {
 
   const backgroundColor = isSelected
     ? theme.blue
-    : Kb.Styles.isPhone && !Kb.Styles.isTablet
-      ? undefined
-      : theme.blueGrey
+    : plain
+      ? theme.white
+      : Kb.Styles.isPhone && !Kb.Styles.isTablet
+        ? undefined
+        : theme.blueGrey
 
   const participantOne = teamDisplayName ? '' : participants[0] ?? ''
   const participantTwo = teamDisplayName ? '' : participants[1] ?? ''
-  const className = Kb.Styles.classNames('small-row', {selected: isSelected})
+  const className = plain ? 'small-row-plain' : Kb.Styles.classNames('small-row', {selected: isSelected})
   // iPad's rows always take their background; elsewhere only a selected row (a split inbox's) does
   const containerStyle = Kb.Styles.isTablet || isSelected
     ? Kb.Styles.collapseStyles([styles.container, {backgroundColor}])
