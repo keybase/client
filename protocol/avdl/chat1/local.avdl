@@ -818,7 +818,11 @@ protocol local {
     FORCE_1
   }
   void requestInboxLayout(InboxLayoutReselectMode reselectMode);
-  void requestInboxUnbox(array<ConversationID> convIDs);
+  // While the session lasts, every requested conv gets a chatInboxConversation or a chatInboxFailed,
+  // unless sending it to the UI fails. A conv already being unboxed gets one more pass after the
+  // current one, which may have answered it already or read it before a change. The service does not
+  // use force.
+  void requestInboxUnbox(array<ConversationID> convIDs, boolean force);
   void requestInboxSmallIncrease();
   void requestInboxSmallReset();
   NonblockFetchRes getInboxNonblockLocal(int sessionID, union { null, int } maxUnbox, boolean skipUnverified, union { null, GetInboxLocalQuery} query, keybase1.TLFIdentifyBehavior identifyBehavior);

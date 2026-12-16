@@ -31,7 +31,9 @@ type UIInboxLoader struct {
 
 	uid        gregor1.UID
 	stopCh     chan struct{}
+	workCtx    context.Context
 	workCancel context.CancelFunc
+	unboxer    *inboxUnboxer
 	started    bool
 	eg         errgroup.Group
 	// closed once the last stop's eg.Wait has returned; a Start waits on it before reusing eg
@@ -98,16 +100,21 @@ func (h *UIInboxLoader) Start(ctx context.Context, uid gregor1.UID) {
 	h.bigTeamUnboxCh = make(chan []chat1.ConversationID, 1000)
 	h.stopCh = make(chan struct{})
 	workCtx, cancel := context.WithCancel(h.G().SessionContext())
+	h.workCtx = workCtx
 	h.workCancel = cancel
 	h.started = true
 	h.uid = uid
 	h.convTransmitBatch = make(map[chat1.ConvIDStr]chat1.ConversationLocal)
 	stopCh := h.stopCh
+	transmitCh := h.transmitCh
+	h.unboxer = newInboxUnboxer(func(ctx context.Context, convIDs []chat1.ConversationID) {
+		h.unboxPass(ctx, transmitCh, inboxUnboxLocalizeTimeout, convIDs)
+	})
 	h.setLastLayout(nil)
 	// registered under the lock, so a Stop never waits on eg while this start is still adding to it
 	h.eg.Go(func() error { return h.transmitLoop(workCtx, stopCh) })
 	h.eg.Go(func() error { return h.layoutLoop(workCtx, stopCh) })
-	h.eg.Go(func() error { return h.bigTeamUnboxLoop(workCtx, stopCh) })
+	h.eg.Go(func() error { return h.bigTeamUnboxLoop(workCtx, stopCh, transmitCh) })
 }
 
 func (h *UIInboxLoader) Stop(ctx context.Context) chan struct{} {
@@ -125,6 +132,8 @@ func (h *UIInboxLoader) doStopLocked(ctx context.Context) chan struct{} {
 			h.workCancel()
 			h.workCancel = nil
 		}
+		h.workCtx = nil
+		h.unboxer = nil
 		close(h.stopCh)
 		h.started = false
 		h.uid = nil
@@ -148,13 +157,22 @@ func (h *UIInboxLoader) doStopLocked(ctx context.Context) chan struct{} {
 }
 
 func (h *UIInboxLoader) sessionUID(ctx context.Context) (gregor1.UID, error) {
+	uid, _, _, err := h.session(ctx)
+	return uid, err
+}
+
+// session returns the running session's uid and the channels its transmitLoop reads and stops on.
+func (h *UIInboxLoader) session(ctx context.Context) (uid gregor1.UID, transmitCh chan any,
+	stopCh chan struct{}, err error,
+) {
 	h.Lock()
-	started, uid := h.started, h.uid
+	started := h.started
+	uid, transmitCh, stopCh = h.uid, h.transmitCh, h.stopCh
 	h.Unlock()
 	if !started || uid.IsNil() || globals.ChatSessionStale(ctx, h.G()) {
-		return uid, storage.NewAbortedError()
+		return uid, nil, nil, storage.NewAbortedError()
 	}
-	return uid, nil
+	return uid, transmitCh, stopCh, nil
 }
 
 func (h *UIInboxLoader) getChatUI(ctx context.Context) (libkb.ChatUI, error) {
@@ -248,6 +266,7 @@ func (h *UIInboxLoader) flushConvBatch(ctx context.Context) (err error) {
 	start = time.Now()
 	err = ui.ChatInboxConversation(ctx, chat1.ChatInboxConversationArg{
 		Convs: string(dat),
+		Uid:   keybase1.UID(uid.String()),
 	})
 	h.Debug(ctx, "flushConvBatch: transmit time: %v", time.Since(start))
 	return err
@@ -306,6 +325,7 @@ func (h *UIInboxLoader) flushFailed(ctx context.Context, r failedResponse) {
 		if err := ui.ChatInboxFailed(ctx, chat1.ChatInboxFailedArg{
 			ConvID: r.Conv.GetConvID(),
 			Error:  utils.PresentConversationErrorLocal(ctx, h.G(), uid, *r.Conv.Error),
+			Uid:    keybase1.UID(uid.String()),
 		}); err != nil {
 			h.Debug(ctx, "flushFailed: failed to send failed conv: %s", err)
 		}
@@ -327,6 +347,9 @@ func (h *UIInboxLoader) transmitOnce(ctx context.Context, imsg any) {
 	case failedResponse:
 		_ = h.flushConvBatch(ctx)
 		h.flushFailed(ctx, msg)
+	case unboxMissedResponse:
+		_ = h.flushConvBatch(ctx)
+		h.flushMissed(ctx, msg)
 	case conversationResponse:
 		h.convTransmitBatch[msg.Conv.GetConvID().ConvIDStr()] = msg.Conv
 		if h.clock.Since(h.lastBatchFlush) > h.batchDelay {
@@ -353,10 +376,17 @@ func (h *UIInboxLoader) LoadNonblock(ctx context.Context, query *chat1.GetInboxL
 	maxUnbox *int, skipUnverified bool,
 ) (err error) {
 	defer h.Trace(ctx, &err, "LoadNonblock")()
-	uid, err := h.sessionUID(ctx)
+	uid, transmitCh, stopCh, err := h.session(ctx)
 	if err != nil {
 		h.Debug(ctx, "LoadNonblock: rejecting, loader not started for current session")
 		return err
+	}
+	// a result that outlives this session is dropped rather than sent as the next session's
+	transmit := func(msg any) {
+		select {
+		case transmitCh <- msg:
+		case <-stopCh:
+		}
 	}
 	// Retry helpers
 	retryInboxLoad := func() {
@@ -413,10 +443,10 @@ func (h *UIInboxLoader) LoadNonblock(ctx context.Context, query *chat1.GetInboxL
 			if lres.InboxRes == nil {
 				return fmt.Errorf("invalid conversation localize callback received")
 			}
-			h.transmitCh <- unverifiedResponse{
+			transmit(unverifiedResponse{
 				Convs: lres.InboxRes.ConvsUnverified,
 				Query: query,
-			}
+			})
 		case <-time.After(time.Minute):
 			return fmt.Errorf("timeout waiting for inbox result")
 		case <-ctx.Done():
@@ -431,14 +461,14 @@ func (h *UIInboxLoader) LoadNonblock(ctx context.Context, query *chat1.GetInboxL
 			if convRes.ConvLocal.Error != nil {
 				h.Debug(ctx, "LoadNonblock: *** error conv: id: %s err: %s",
 					convRes.Conv.ConvIDStr, convRes.ConvLocal.Error.Message)
-				h.transmitCh <- failedResponse{
+				transmit(failedResponse{
 					Conv: convRes.ConvLocal,
-				}
+				})
 			} else {
 				h.Debug(ctx, "LoadNonblock: success: conv: %s", convRes.Conv.ConvIDStr)
-				h.transmitCh <- conversationResponse{
+				transmit(conversationResponse{
 					Conv: convRes.ConvLocal,
-				}
+				})
 			}
 		}(convRes)
 	}
@@ -823,7 +853,7 @@ func (h *UIInboxLoader) queueBigTeamUnbox(convIDs []chat1.ConversationID) {
 	}
 }
 
-func (h *UIInboxLoader) bigTeamUnboxLoop(ctx context.Context, shutdownCh chan struct{}) error {
+func (h *UIInboxLoader) bigTeamUnboxLoop(ctx context.Context, shutdownCh chan struct{}, transmitCh chan any) error {
 	ctx = globals.ChatCtx(ctx, h.G(), keybase1.TLFIdentifyBehavior_GUI, nil, nil)
 	for {
 		select {
@@ -833,9 +863,7 @@ func (h *UIInboxLoader) bigTeamUnboxLoop(ctx context.Context, shutdownCh chan st
 			go func(ctx context.Context) {
 				defer close(doneCh)
 				h.Debug(ctx, "bigTeamUnboxLoop: pulled %d convs to unbox", len(convIDs))
-				if err := h.UpdateConvs(ctx, convIDs); err != nil {
-					h.Debug(ctx, "bigTeamUnboxLoop: unbox convs error: %s", err)
-				}
+				h.unboxPass(ctx, transmitCh, 0, convIDs)
 				// update layout again after we have done all this work to get everything in the right order
 				h.UpdateLayout(ctx, chat1.InboxLayoutReselectMode_DEFAULT, "big team unbox")
 			}(ctx)
@@ -967,18 +995,6 @@ func (h *UIInboxLoader) UpdateLayoutFromSubteamRename(ctx context.Context, convs
 	if len(bigTeamConvs) > 0 {
 		h.queueBigTeamUnbox(bigTeamConvs)
 	}
-}
-
-func (h *UIInboxLoader) UpdateConvs(ctx context.Context, convIDs []chat1.ConversationID) (err error) {
-	defer h.Trace(ctx, &err, "UpdateConvs")()
-	if _, err := h.sessionUID(ctx); err != nil {
-		return err
-	}
-	query := chat1.GetInboxLocalQuery{
-		ComputeActiveList: true,
-		ConvIDs:           convIDs,
-	}
-	return h.LoadNonblock(ctx, &query, nil, true)
 }
 
 func (h *UIInboxLoader) UpdateLayoutFromSmallIncrease(ctx context.Context) {
