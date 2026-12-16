@@ -10,11 +10,9 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 
+	"github.com/keybase/client/go/kbfs/sysutils"
 	"github.com/keybase/client/go/utils"
-	"golang.org/x/sys/unix"
 )
 
 // PlatformParams contains all platform-specific parameters to be
@@ -40,13 +38,7 @@ func bundledFSKit() bool {
 	if info, err := os.Stat(extension); err != nil || !info.IsDir() {
 		return false
 	}
-	version, err := unix.Sysctl("kern.osproductversion")
-	if err != nil {
-		return false
-	}
-	major, _, _ := strings.Cut(version, ".")
-	v, err := strconv.Atoi(major)
-	return err == nil && v >= 27
+	return sysutils.IsFSKitMac()
 }
 
 // GetPlatformUsageString returns a string to be included in a usage

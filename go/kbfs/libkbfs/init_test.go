@@ -94,6 +94,56 @@ func newGatedTestProtocol(calls *int) rpc.Protocol {
 
 var errInitTestCrypto = errors.New("crypto unavailable in test")
 
+type initNotificationCn struct {
+	keybaseDaemon
+	ready chan error
+}
+
+type initNotificationService struct {
+	KeybaseService
+	config Config
+	ready  chan error
+}
+
+func (c initNotificationCn) NewKeybaseService(
+	config Config, params InitParams, ctx Context, log logger.Logger,
+) (KeybaseService, error) {
+	service, err := c.keybaseDaemon.NewKeybaseService(config, params, ctx, log)
+	if err != nil {
+		return nil, err
+	}
+	return initNotificationService{service, config, c.ready}, nil
+}
+
+func (s initNotificationService) Notify(ctx context.Context, n *keybase1.FSNotification) error {
+	if n.NotificationType == keybase1.FSNotificationType_INITIALIZED &&
+		n.StatusCode == keybase1.FSStatusCode_FINISH {
+		_, err := GetJournalManager(s.config)
+		s.ready <- err
+	}
+	return s.KeybaseService.Notify(ctx, n)
+}
+
+func TestInitNotifiesDesktopAfterJournalSetup(t *testing.T) {
+	kbCtx := newInitTestContext(t)
+	params := DefaultInitParams(kbCtx)
+	params.LocalUser = "strib"
+	params.LocalFavoriteStorage = memoryAddr
+	params.MDServerAddr = memoryAddr
+	params.BServerAddr = memoryAddr
+	params.EnableJournal = true
+	cn := initNotificationCn{ready: make(chan error, 1)}
+	config, err := doInit(t.Context(), kbCtx, params, cn, logger.NewTestLogger(t), "test")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, config.Shutdown(t.Context())) }()
+	select {
+	case err := <-cn.ready:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no KBFS startup notification")
+	}
+}
+
 // initOrderCn stands in for the service. Both while its connection is being
 // built and once init has set it, it calls into KBFS the way the live service
 // can while init is still running. NewCrypto then fails init.

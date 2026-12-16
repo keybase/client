@@ -3,6 +3,7 @@ import * as Constants from '@/constants/fs'
 import * as React from 'react'
 import * as NavTree from '@/constants/nav-tree'
 import * as T from '@/constants/types'
+import {useEngineActionListener} from '@/engine/action-listener'
 import {useConfigState} from '@/stores/config'
 import {useDaemonState} from '@/stores/daemon'
 import {useRouterState} from '@/stores/router'
@@ -22,6 +23,7 @@ const emptyFsDaemonActions: FsDaemonActions = {
 
 const FsDaemonStatusContext = React.createContext<T.FS.KbfsDaemonStatus | undefined>(undefined)
 const FsDaemonActionsContext = React.createContext<FsDaemonActions | undefined>(undefined)
+const FsSubscriptionGenerationContext = React.createContext(0)
 
 const waitForKbfsDaemon = async (
   generation: number,
@@ -69,9 +71,13 @@ const waitForKbfsDaemon = async (
 }
 
 export const FsDaemonProvider = ({children}: {children: React.ReactNode}) => {
-  const loggedIn = useConfigState(s => s.loggedIn)
-  const userSwitching = useConfigState(s => s.userSwitching)
-  const installerRanCount = useConfigState(s => s.installerRanCount)
+  const {installerRanCount, loggedIn, userSwitching} = useConfigState(
+    C.useShallow(s => ({
+      installerRanCount: s.installerRanCount,
+      loggedIn: s.loggedIn,
+      userSwitching: s.userSwitching,
+    }))
+  )
   // Re-kick the watcher when the daemon handshake (re)completes: the watch loop exits
   // if the service dies, and a new handshake means RPCs work again.
   const handshakeDone = useDaemonState(s => s.handshakeState === 'done')
@@ -84,6 +90,16 @@ export const FsDaemonProvider = ({children}: {children: React.ReactNode}) => {
   const waitForKbfsDaemonInProgressRef = React.useRef(false)
   const asyncGenerationRef = React.useRef(0)
   const shouldRunBackgroundFSRPC = loggedIn && !userSwitching
+  const visibleKbfsDaemonStatus = shouldRunBackgroundFSRPC
+    ? kbfsDaemonStatus
+    : Constants.unknownKbfsDaemonStatus
+  const connected = visibleKbfsDaemonStatus.rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const [subscriptionGeneration, setSubscriptionGeneration] = React.useState(0)
+  const [prevConnected, setPrevConnected] = React.useState(connected)
+  if (connected !== prevConnected) {
+    setPrevConnected(connected)
+    if (!connected) setSubscriptionGeneration(g => g + 1)
+  }
 
   React.useEffect(() => {
     kbfsDaemonStatusRef.current = kbfsDaemonStatus
@@ -150,6 +166,28 @@ export const FsDaemonProvider = ({children}: {children: React.ReactNode}) => {
     onlineStatusChanged: onlineStatus => onlineStatusChanged(onlineStatus),
   }))
 
+  // A new KBFS process has no subscriptions, even if the service saw a
+  // connected client at every check. Keep the current screen mounted.
+  useEngineActionListener(
+    'keybase.1.NotifyFS.FSActivity',
+    action => {
+      const {notification} = action.payload.params
+      if (
+        notification.notificationType !== T.RPCGen.FSNotificationType.initialized ||
+        notification.statusCode !== T.RPCGen.FSStatusCode.finish
+      ) {
+        return
+      }
+      setSubscriptionGeneration(g => g + 1)
+      if (fsRouteNames.includes(NavTree.visibleScreen(navState)?.name ?? '')) {
+        fsUserIn(checkKbfsDaemonRpcStatus)
+      } else {
+        checkKbfsDaemonRpcStatus()
+      }
+    },
+    shouldRunBackgroundFSRPC
+  )
+
   React.useEffect(() => {
     if (!shouldRunBackgroundFSRPC) {
       asyncGenerationRef.current++
@@ -179,13 +217,13 @@ export const FsDaemonProvider = ({children}: {children: React.ReactNode}) => {
     }
   }, [navState])
 
-  const visibleKbfsDaemonStatus = shouldRunBackgroundFSRPC
-    ? kbfsDaemonStatus
-    : Constants.unknownKbfsDaemonStatus
-
   return (
     <FsDaemonStatusContext value={visibleKbfsDaemonStatus}>
-      <FsDaemonActionsContext value={actions}>{children}</FsDaemonActionsContext>
+      <FsDaemonActionsContext value={actions}>
+        <FsSubscriptionGenerationContext value={subscriptionGeneration}>
+          {children}
+        </FsSubscriptionGenerationContext>
+      </FsDaemonActionsContext>
     </FsDaemonStatusContext>
   )
 }
@@ -194,3 +232,5 @@ export const useKbfsDaemonStatus = () =>
   React.useContext(FsDaemonStatusContext) ?? Constants.unknownKbfsDaemonStatus
 
 export const useFsDaemonActions = () => React.useContext(FsDaemonActionsContext) ?? emptyFsDaemonActions
+
+export const useFsSubscriptionGeneration = () => React.useContext(FsSubscriptionGenerationContext)
