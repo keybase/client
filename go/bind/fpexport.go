@@ -20,7 +20,11 @@ import (
 	"time"
 
 	"github.com/keybase/client/go/fpreader"
+	"github.com/keybase/client/go/kbfs/idutil"
+	"github.com/keybase/client/go/kbfs/kbfsmd"
+	"github.com/keybase/client/go/kbfs/libkbfs"
 	"github.com/keybase/client/go/kbfs/tlf"
+	"github.com/keybase/client/go/kbfs/tlfhandle"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/keybase/client/go/teams"
@@ -276,6 +280,10 @@ func fpExportAndSave(gen uint64) error {
 			return err
 		}
 	}
+	// Members of folders that keep their previous keys, added after the
+	// loop so they never replace keys fetched in this run.
+	kept := map[string][]string{}
+	var keptMu sync.Mutex
 	for start := 0; start < len(paths); start += fpBatch {
 		end := min(start+fpBatch, len(paths))
 		found := make([]map[string][]string, end-start)
@@ -284,22 +292,27 @@ func fpExportAndSave(gen uint64) error {
 			wg.Go(func() {
 				kind, name, _ := strings.Cut(paths[i], "/")
 				f, u, err := fpExportFolder(m, kind, name, users)
+				pf, hasPrev := prevFolders[folders[i].Path]
 				if err == nil {
 					fpVerifiedHead(ctx, &f)
+					// A head verified before for the same folder still holds.
+					if f.VerifiedMDID == "" && hasPrev && pf.TlfID == f.TlfID {
+						f.VerifiedRevision, f.VerifiedMDID = pf.VerifiedRevision, pf.VerifiedMDID
+					}
 					folders[i], found[i-start] = f, u
 					return
 				}
 				log("fileprovider: skipping a %s folder: %v", kind, err)
-				pf, ok := prevFolders[folders[i].Path]
-				if !ok {
+				if !hasPrev {
 					failed[i] = true
 					return
 				}
-				u = map[string][]string{}
+				folders[i] = pf
+				keptMu.Lock()
+				defer keptMu.Unlock()
 				for _, w := range slices.Concat(pf.Writers, pf.Readers) {
-					u[w] = prev.Users[w]
+					kept[w] = prev.Users[w]
 				}
-				folders[i], found[i-start] = pf, u
 			})
 		}
 		wg.Wait()
@@ -310,6 +323,11 @@ func fpExportAndSave(gen uint64) error {
 			if err := save(false); err != nil {
 				return err
 			}
+		}
+	}
+	for w, keys := range kept {
+		if _, ok := users[w]; !ok {
+			users[w] = keys
 		}
 	}
 	return save(true)
@@ -406,7 +424,7 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, known map[string][]s
 	if kind == "private" {
 		team, _, _, err = teams.LookupImplicitTeam(ctx, kbCtx, name, false, teams.ImplicitTeamOptions{})
 		var dne teams.TeamDoesNotExistError
-		if errors.As(err, &dne) || (err == nil && team.LatestKBFSTLFID().IsNil()) {
+		if errors.As(err, &dne) {
 			// The folder is keyed to its members' devices, not to a team.
 			return fpExportDeviceKeyedFolder(m, f, name, known)
 		}
@@ -455,34 +473,63 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, known map[string][]s
 
 // fpExportDeviceKeyedFolder exports a private folder from before teams, whose
 // keys this device's KBFS holds. Its members are the users its name lists.
+// It only reads: a folder with no TLF ID or no metadata yet is an error, not
+// one to create.
 func fpExportDeviceKeyedFolder(m libkb.MetaContext, f fpreader.Folder, name string, known map[string][]string) (fpreader.Folder, map[string][]string, error) {
-	ctx := m.Ctx()
-	xp := kbCtx.ConnectionManager.LookupByClientType(keybase1.ClientType_KBFS)
-	if xp == nil {
+	cfg := kbfsConfig.Load()
+	if cfg == nil {
 		return f, nil, libkb.KBFSNotRunningError{}
 	}
-	cli := keybase1.TlfKeysClient{Cli: rpc.NewClient(xp, libkb.NewContextifiedErrorUnwrapper(kbCtx), libkb.LogTagsFromContext)}
-	res, err := cli.GetTLFCryptKeys(ctx, keybase1.TLFQuery{TlfName: name, IdentifyBehavior: keybase1.TLFIdentifyBehavior_CHAT_SKIP})
-	var self libkb.NeedSelfRekeyError
-	var other libkb.NeedOtherRekeyError
+	ctx, err := tlfhandle.MakeExtendedIdentify(m.Ctx(), keybase1.TLFIdentifyBehavior_CHAT_SKIP)
+	if err != nil {
+		return f, nil, err
+	}
+	// Quick parsing skips the implicit team lookup, which would create one.
+	h, err := tlfhandle.ParseHandlePreferredQuick(ctx, (*cfg).KBPKI(), *cfg, name, tlf.Private)
+	var nc idutil.TlfNameNotCanonical
+	if errors.As(err, &nc) {
+		h, err = tlfhandle.ParseHandlePreferredQuick(ctx, (*cfg).KBPKI(), *cfg, nc.NameToTry, tlf.Private)
+	}
+	if err != nil {
+		return f, nil, err
+	}
+	// The mdserver returns the ID of an existing folder and creates none.
+	id, err := (*cfg).MDOps().GetIDForHandle(ctx, h)
+	if err != nil {
+		return f, nil, err
+	}
+	if id == tlf.NullID {
+		return f, nil, errors.New("folder has no TLF ID")
+	}
+	md, err := (*cfg).MDOps().GetForTLF(ctx, id, nil)
+	if err != nil {
+		return f, nil, err
+	}
+	if md == (libkbfs.ImmutableRootMetadata{}) {
+		return f, nil, errors.New("folder has no metadata")
+	}
+	keys, err := (*cfg).KeyManager().GetTLFCryptKeyOfAllGenerations(ctx, md)
+	var self libkbfs.NeedSelfRekeyError
+	var other libkbfs.NeedOtherRekeyError
 	switch {
 	case errors.As(err, &self):
-		f.Error = "this device has no keys for this folder yet; open Keybase on another of your devices"
+		f.Error = "this device has no keys for this folder yet; open the folder on another of your devices"
 		return f, nil, nil
 	case errors.As(err, &other):
-		f.Error = "this device has no keys for this folder yet; another member needs to open Keybase"
+		f.Error = "this device has no keys for this folder yet; another member needs to open the folder"
 		return f, nil, nil
 	case err != nil:
 		return f, nil, err
 	}
-	writerNames, readerNames, _, err := tlf.SplitName(string(res.NameIDBreaks.CanonicalName))
+	writerNames, readerNames, _, err := tlf.SplitName(string(h.GetCanonicalName()))
 	if err != nil {
 		return f, nil, err
 	}
-	f.TlfID = res.NameIDBreaks.TlfID.String()
+	f.TlfID = id.String()
 	f.Keys = map[int][]byte{}
-	for _, k := range res.CryptKeys {
-		f.Keys[k.KeyGeneration] = k.Key[:]
+	for i, k := range keys {
+		d := k.Data()
+		f.Keys[int(kbfsmd.FirstValidKeyGen)+i] = d[:]
 	}
 	users := map[string][]string{}
 	add := func(names []string) ([]string, error) {
@@ -514,8 +561,8 @@ func fpExportDeviceKeyedFolder(m libkb.MetaContext, f fpreader.Folder, name stri
 // fpVerifiedHead records the folder's head as this process's KBFS fetches and
 // verifies it now. KBFS checks the head's signing keys as of when it was
 // written, so the extension can read that head even when its signer's device
-// has been revoked since. Costs one metadata fetch per folder; a folder whose
-// head can't be verified is exported without one.
+// has been revoked since. Costs one metadata fetch per folder; leaves f as it
+// was when the head can't be verified.
 func fpVerifiedHead(ctx context.Context, f *fpreader.Folder) {
 	cfg := kbfsConfig.Load()
 	if cfg == nil || f.TlfID == "" {

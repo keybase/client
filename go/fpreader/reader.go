@@ -332,24 +332,14 @@ func (r *reader) username() kbun.NormalizedUsername {
 
 func (r *reader) uid() keybase1.UID { return keybase1.UID(r.bundle.UID) }
 
-// trustedWriter reports whether uid is a current writer of this folder and
-// key one of their current device keys. With anyKey, any key of a current
-// writer counts: the caller has checked the metadata is the head the app
-// verified. Other metadata from a revoked device or a removed member is
+// trusted reports whether uid is in members, a folder's current writers or
+// readers, and key one of their current device keys. With anyKey, any key of
+// a current member counts: the caller has checked the metadata is the head the
+// app verified. Other metadata from a revoked device or a removed member is
 // refused, even if it was written before the revocation or removal: telling
 // those apart needs the merkle checks of the full client.
-func (fs *folderState) trustedWriter(uid keybase1.UID, key kbfscrypto.VerifyingKey, anyKey bool) bool {
-	keys, ok := fs.writers[uid]
-	return ok && (anyKey || slices.Contains(keys, key.KID().String()))
-}
-
-// trusted is like trustedWriter, but readers of a folder with no team count
-// too: they sign the metadata when they rekey it.
-func (fs *folderState) trusted(uid keybase1.UID, key kbfscrypto.VerifyingKey, anyKey bool) bool {
-	if fs.trustedWriter(uid, key, anyKey) {
-		return true
-	}
-	keys, ok := fs.readers[uid]
+func trusted(members map[keybase1.UID][]string, uid keybase1.UID, key kbfscrypto.VerifyingKey, anyKey bool) bool {
+	keys, ok := members[uid]
 	return ok && (anyKey || slices.Contains(keys, key.KID().String()))
 }
 
@@ -399,7 +389,7 @@ type teamChecker struct {
 func (c teamChecker) IsTeamWriter(_ context.Context, tid keybase1.TeamID, uid keybase1.UID,
 	key kbfscrypto.VerifyingKey, _ keybase1.OfflineAvailability,
 ) (bool, error) {
-	return !tid.IsNil() && tid == c.fs.teamID && c.fs.trustedWriter(uid, key, c.anyKey), nil
+	return !tid.IsNil() && tid == c.fs.teamID && trusted(c.fs.writers, uid, key, c.anyKey), nil
 }
 
 func (c teamChecker) NoLongerTeamWriter(context.Context, keybase1.TeamID, tlf.Type, keybase1.UID,
@@ -532,13 +522,15 @@ func (fs *folderState) verifyHead(ctx context.Context, rmds *kbfsmd.RootMetadata
 		if err := fs.checkMembers(h); err != nil {
 			return err
 		}
-		if !fs.trustedWriter(rmds.MD.LastModifyingWriter(), rmds.WriterSigInfo.VerifyingKey, anyKey) {
+		if !trusted(fs.writers, rmds.MD.LastModifyingWriter(), rmds.WriterSigInfo.VerifyingKey, anyKey) {
 			return errors.New("last written from a device that is no longer trusted; open Keybase")
 		}
 	}
 	// IsValidAndSigned checks a team writer's key; the outer signature must
-	// be from a trusted device of the last modifying user too.
-	if !fs.trusted(rmds.MD.GetLastModifyingUser(), rmds.SigInfo.VerifyingKey, anyKey) {
+	// be from a trusted device of the last modifying user too. Readers of a
+	// folder with no team count: they sign the metadata when they rekey it.
+	u, key := rmds.MD.GetLastModifyingUser(), rmds.SigInfo.VerifyingKey
+	if !trusted(fs.writers, u, key, anyKey) && !trusted(fs.readers, u, key, anyKey) {
 		return errors.New("last changed from a device that is no longer trusted; open Keybase")
 	}
 	return nil

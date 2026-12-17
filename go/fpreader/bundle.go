@@ -33,8 +33,9 @@ type Folder struct {
 	// keys are in Bundle.Users too.
 	Readers []string `json:"readers,omitempty"`
 	// VerifiedRevision and VerifiedMDID name the head the app's KBFS last
-	// verified. It checks signing keys as of when the head was written, so
-	// this head stays readable after its signer's device is revoked.
+	// verified. The app's KBFS checks signing keys as of when the head was
+	// written, so this head stays readable after its signer's device is
+	// revoked.
 	VerifiedRevision int64  `json:"verifiedRevision,omitempty"`
 	VerifiedMDID     string `json:"verifiedMDID,omitempty"`
 }
