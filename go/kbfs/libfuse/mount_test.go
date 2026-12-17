@@ -3828,10 +3828,10 @@ func TestOpenFileCount(t *testing.T) {
 	ctx := libcontext.BackgroundContextWithCancellationDelayer()
 	defer testCleanupDelayer(ctx, t)
 	config := libkbfs.MakeTestConfigOrBust(t, "jdoe")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
 	mnt, _, cancelFn := makeFS(ctx, t, config)
 	defer mnt.Close()
 	defer cancelFn()
-	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
 
 	p := path.Join(mnt.Dir, libfs.OpenFileCountFileName)
 	checkCount := func(expected int64) {

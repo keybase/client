@@ -49,22 +49,71 @@ func TestOpenXattrsLocked(t *testing.T) {
 	require.ErrorIs(t, err, syscall.EWOULDBLOCK)
 }
 
-type renameDir struct {
+type metadataDir struct {
 	testDir
-	renameErr error
+	opErr, syncErr error
+	syncs          int
 }
 
-func (d *renameDir) Rename(context.Context, *fuse.RenameRequest, fs.Node) error {
-	return d.renameErr
+func (d *metadataDir) Create(context.Context, *fuse.CreateRequest, *fuse.CreateResponse) (fs.Node, fs.Handle, error) {
+	return testFile{}, testFile{}, d.opErr
 }
 
-func (*renameDir) Fsync(context.Context, *fuse.FsyncRequest) error { return syscall.ENOSPC }
+func (d *metadataDir) Mkdir(context.Context, *fuse.MkdirRequest) (fs.Node, error) {
+	return testDir{}, d.opErr
+}
+
+func (d *metadataDir) Symlink(context.Context, *fuse.SymlinkRequest) (fs.Node, error) {
+	return testFile{}, d.opErr
+}
+
+func (d *metadataDir) Rename(context.Context, *fuse.RenameRequest, fs.Node) error {
+	return d.opErr
+}
+
+func (d *metadataDir) Remove(context.Context, *fuse.RemoveRequest) error { return d.opErr }
+
+func (d *metadataDir) Fsync(context.Context, *fuse.FsyncRequest) error {
+	d.syncs++
+	return d.syncErr
+}
+
+func TestBatchCreates(t *testing.T) {
+	for _, op := range []string{"create", "mkdir", "symlink"} {
+		t.Run(op, func(t *testing.T) {
+			db, err := openXattrs(t.TempDir())
+			require.NoError(t, err)
+			defer db.Close()
+			dir := &metadataDir{opErr: syscall.EACCES}
+			s := server{
+				fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+				nodes: map[uint64]*node{rootID: {Node: dir}},
+				ids:   make(map[entry]uint64),
+			}
+			ctx := t.Context()
+			req := request{Op: op, ID: rootID, Name: "one", Mode: new(uint32), Target: "target"}
+			require.ErrorIs(t, s.handle(ctx, req, &response{}), syscall.EACCES)
+			require.Empty(t, s.dirty)
+
+			dir.opErr = nil
+			require.NoError(t, s.handle(ctx, req, &response{}))
+			req.Name = "two"
+			require.NoError(t, s.handle(ctx, req, &response{}))
+			require.Zero(t, dir.syncs)
+
+			flush := request{Op: "sync", ID: rootID}
+			require.NoError(t, s.handle(ctx, flush, &response{}))
+			require.Equal(t, 1, dir.syncs)
+			require.Empty(t, s.dirty)
+		})
+	}
+}
 
 func TestRenameWithFailedSync(t *testing.T) {
 	db, err := openXattrs(t.TempDir())
 	require.NoError(t, err)
 	defer db.Close()
-	dir := &renameDir{renameErr: syscall.EACCES}
+	dir := &metadataDir{opErr: syscall.EACCES, syncErr: syscall.ENOSPC}
 	s := server{
 		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
 		nodes: map[uint64]*node{
@@ -82,8 +131,9 @@ func TestRenameWithFailedSync(t *testing.T) {
 	require.Equal(t, uint64(6), s.ids[entry{rootID, "new"}])
 	require.Empty(t, s.dirty)
 
-	dir.renameErr = nil
+	dir.opErr = nil
 	require.NoError(t, s.handle(ctx, move, &response{}))
+	require.Zero(t, dir.syncs)
 	require.NotContains(t, s.ids, entry{rootID, "old"})
 	require.Equal(t, uint64(4), s.ids[entry{rootID, "new"}])
 	require.Equal(t, "new", s.node(4).name)
@@ -93,19 +143,11 @@ func TestRenameWithFailedSync(t *testing.T) {
 	require.ErrorIs(t, s.handle(ctx, request{Op: "sync", ID: rootID}, &response{}), syscall.ENOSPC)
 }
 
-type removeDir struct {
-	testDir
-	removeErr, syncErr error
-}
-
-func (d *removeDir) Remove(context.Context, *fuse.RemoveRequest) error { return d.removeErr }
-func (d *removeDir) Fsync(context.Context, *fuse.FsyncRequest) error   { return d.syncErr }
-
 func TestRemoveWithFailedSync(t *testing.T) {
 	db, err := openXattrs(t.TempDir())
 	require.NoError(t, err)
 	defer db.Close()
-	dir := &removeDir{removeErr: syscall.EACCES, syncErr: syscall.ENOSPC}
+	dir := &metadataDir{opErr: syscall.EACCES, syncErr: syscall.ENOSPC}
 	key := entry{rootID, "file"}
 	s := server{
 		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
@@ -127,8 +169,9 @@ func TestRemoveWithFailedSync(t *testing.T) {
 	require.NoError(t, s.handle(ctx, get, &out))
 	require.Equal(t, tag.Data, out.Data)
 
-	dir.removeErr = nil
+	dir.opErr = nil
 	require.NoError(t, s.handle(ctx, remove, &response{}))
+	require.Zero(t, dir.syncs)
 	require.NotContains(t, s.ids, key)
 	require.NotNil(t, s.node(4), "existing open handles must still work")
 
@@ -150,10 +193,11 @@ func TestRmdirWithFailedXattrCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 	key := entry{rootID, "dir"}
+	dir := &metadataDir{}
 	s := server{
 		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
 		nodes: map[uint64]*node{
-			rootID: {Node: &removeDir{}},
+			rootID: {Node: dir},
 			4:      {Node: testDir{}, parent: rootID, name: "dir"},
 		},
 		ids: map[entry]uint64{key: 4},
@@ -161,7 +205,8 @@ func TestRmdirWithFailedXattrCleanup(t *testing.T) {
 	remove := request{Op: "rmdir", ID: rootID, Name: "dir"}
 	require.NoError(t, s.handle(t.Context(), remove, &response{}))
 	require.NotContains(t, s.ids, key)
-	require.Empty(t, s.dirty)
+	require.Zero(t, dir.syncs)
+	require.Contains(t, s.dirty, uint64(rootID))
 }
 
 func TestLocalXattrs(t *testing.T) {

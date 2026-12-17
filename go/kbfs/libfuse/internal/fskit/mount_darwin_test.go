@@ -264,10 +264,13 @@ func (f *syncFile) Fsync(context.Context, *fuse.FsyncRequest) error {
 	return f.err
 }
 
-type truncatableFile struct{ syncFile }
+type truncatableFile struct {
+	syncFile
+	setattrErr error
+}
 
-func (*truncatableFile) Setattr(context.Context, *fuse.SetattrRequest, *fuse.SetattrResponse) error {
-	return nil
+func (f *truncatableFile) Setattr(context.Context, *fuse.SetattrRequest, *fuse.SetattrResponse) error {
+	return f.setattrErr
 }
 
 func TestRetryMetadataSync(t *testing.T) {
@@ -280,14 +283,25 @@ func TestRetryMetadataSync(t *testing.T) {
 	sync := func() error {
 		return s.handle(ctx, request{Op: "sync", ID: rootID}, &response{})
 	}
+	truncate := request{Op: "setattr", ID: 4, Size: new(uint64)}
+	f.setattrErr = syscall.EACCES
+	require.ErrorIs(t, s.handle(ctx, truncate, &response{}), syscall.EACCES)
+	require.Empty(t, s.dirty)
+
+	f.setattrErr = nil
 	f.err = syscall.ENOSPC
-	err := s.handle(ctx, request{Op: "setattr", ID: 4, Size: new(uint64)}, &response{})
-	require.ErrorIs(t, err, syscall.ENOSPC)
+	require.NoError(t, s.handle(ctx, truncate, &response{}))
+	require.Zero(t, f.syncs)
 	require.ErrorIs(t, sync(), syscall.ENOSPC)
 	f.err = nil
 	require.NoError(t, sync())
 	require.NoError(t, sync())
+	require.Equal(t, 2, f.syncs)
+
+	require.NoError(t, s.handle(ctx, truncate, &response{}))
+	require.NoError(t, s.handle(ctx, request{Op: "release", ID: 4}, &response{}))
 	require.Equal(t, 3, f.syncs)
+	require.Empty(t, s.dirty)
 }
 
 func TestWriteBatch(t *testing.T) {

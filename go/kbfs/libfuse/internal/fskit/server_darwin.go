@@ -317,6 +317,8 @@ func read(ctx context.Context, node fs.Node, req request) ([]byte, error) {
 	return nil, syscall.ENOTSUP
 }
 
+// Let KBFS batch data and metadata changes. Remember the affected nodes
+// so a volume sync or disconnect can flush them before the next batch.
 func (s *server) markDirty(id uint64, n fs.Node) {
 	f, ok := n.(fs.NodeFsyncer)
 	if !ok {
@@ -328,13 +330,6 @@ func (s *server) markDirty(id uint64, n fs.Node) {
 		s.dirty = make(map[uint64]fs.NodeFsyncer)
 	}
 	s.dirty[id] = f
-}
-
-// Flush metadata immediately. A failed flush still needs to be retried on
-// the next volume sync or disconnect, just like a failed data writeback.
-func (s *server) syncMetadata(ctx context.Context, id uint64, n fs.Node) error {
-	s.markDirty(id, n)
-	return s.syncFile(ctx, id)
 }
 
 // FSKit syncs the whole volume. Keep failed writes pending for a later
@@ -517,9 +512,7 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if err := set.Setattr(ctx, &req, &fuse.SetattrResponse{}); err != nil {
 			return err
 		}
-		if err := s.syncMetadata(ctx, r.ID, n); err != nil {
-			return err
-		}
+		s.markDirty(r.ID, n)
 		out.Attr, err = attributes(ctx, item, r.ID, "")
 	case "create", "mkdir", "symlink":
 		if r.Mode == nil || r.Name == "" {
@@ -558,9 +551,10 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		if err != nil {
 			return err
 		}
-		// The name exists now, even if reading attributes or flushing fails.
+		// The name exists now, even if reading attributes fails.
+		s.markDirty(r.ID, n)
 		out.Attr, err = s.child(ctx, r.ID, r.Name, child)
-		return errors.Join(err, s.syncMetadata(ctx, r.ID, n), s.moveXattrs(nil, childPath(parent, r.Name)))
+		return errors.Join(err, s.moveXattrs(nil, childPath(parent, r.Name)))
 	case "remove", "rmdir":
 		if r.Name == "" {
 			return syscall.EINVAL
@@ -584,12 +578,9 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		s.mu.Lock()
 		delete(s.ids, entry{r.ID, r.Name})
 		s.mu.Unlock()
+		s.markDirty(r.ID, n)
 		// The name is gone. Reporting failure can make macOS reopen the
 		// unlinked node instead of creating a new file at the same path.
-		if err := s.syncMetadata(ctx, r.ID, n); err != nil {
-			// The next volume sync will retry the dirty directory.
-			logger.New("fskit").CWarningf(ctx, "Directory sync after %s failed: %v", r.Op, err)
-		}
 		if err := s.moveXattrs(nil, childPath(parent, r.Name)); err != nil {
 			// Retrying later could delete attributes of a replacement file.
 			logger.New("fskit").CWarningf(ctx, "Deleting local extended attributes after %s failed: %v", r.Op, err)
@@ -633,12 +624,10 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 		s.ids[entry{r.NewParent, r.NewName}] = id
 		s.nodes[id] = &moved
 		s.mu.Unlock()
+		// Both directories are in the same folder branch. Fsync covers both.
+		s.markDirty(r.ID, n)
 		// The rename already took effect. Reporting failure here can make
 		// macOS reopen the unlinked destination on the next save.
-		if err := s.syncMetadata(ctx, r.ID, n); err != nil {
-			// The directory stays dirty until a volume sync succeeds.
-			logger.New("fskit").CWarningf(ctx, "Directory sync after rename failed: %v", err)
-		}
 		if err := s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName)); err != nil {
 			// Don't retry a path-based move after either name may have been reused.
 			logger.New("fskit").CWarningf(ctx, "Moving local extended attributes after rename failed: %v", err)

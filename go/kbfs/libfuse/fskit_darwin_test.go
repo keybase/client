@@ -66,13 +66,14 @@ func makeFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (*te
 	// Never recursively clean up a mount point if unmounting failed.
 	t.Cleanup(func() { _ = os.Remove(dir) })
 	filesys := NewFS(config, nil, false, PlatformParams{UseFSKit: true})
-	serveCtx, cancel := context.WithCancel(t.Context())
-	m, err := filesys.newFSKitMount(serveCtx, dir, t.TempDir())
+	// Like makeFuseFS, cancel only notifications. The mount must keep
+	// serving requests through the final sync during unmount.
+	m, err := filesys.newFSKitMount(t.Context(), dir, t.TempDir())
 	if err != nil {
-		cancel()
 		t.Fatal(err)
 	}
-	filesys.LaunchNotificationProcessor(serveCtx)
+	notifyCtx, cancel := context.WithCancel(t.Context())
+	filesys.LaunchNotificationProcessor(notifyCtx)
 	if err := m.Mount(); err != nil {
 		cancel()
 		m.Close()
@@ -217,6 +218,18 @@ func TestFSKitWriteSync(t *testing.T) {
 	require.True(t, dirty(), "writes should be batched")
 	require.NoError(t, syncMountedFile(f))
 	require.False(t, dirty(), "fsync should flush before returning")
+
+	// A sync on a clean file also flushes pending directory changes.
+	dir := filepath.Join(filepath.Dir(f.Name()), "dest")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.True(t, dirty(), "mkdir should be batched")
+	require.NoError(t, syncMountedFile(f))
+	require.False(t, dirty())
+	require.NoError(t, os.Rename(f.Name(), filepath.Join(dir, "moved")))
+	require.True(t, dirty(), "rename should be batched")
+	require.NoError(t, syncMountedFile(f))
+	require.False(t, dirty(), "fsync should flush both directories")
+
 	_, err = f.WriteString("last")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
