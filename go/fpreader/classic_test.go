@@ -42,17 +42,27 @@ func classicFolder(t *testing.T, id tlf.ID) *folderState {
 func signedClassicHead(t *testing.T, id tlf.ID, writer, user keybase1.UID,
 	writerSigner, userSigner kbfscrypto.SigningKey,
 ) (*kbfsmd.RootMetadataSigned, kbfsmd.ExtraMetadata) {
+	return signedClassicHeadVer(t, kbfsmd.SegregatedKeyBundlesVer, id, writer, user, writerSigner, userSigner)
+}
+
+// signedClassicHeadVer is signedClassicHead for metadata version ver.
+// Version 2 embeds its key bundles, so its extra is nil.
+func signedClassicHeadVer(t *testing.T, ver kbfsmd.MetadataVer, id tlf.ID, writer, user keybase1.UID,
+	writerSigner, userSigner kbfscrypto.SigningKey,
+) (*kbfsmd.RootMetadataSigned, kbfsmd.ExtraMetadata) {
 	h, err := tlf.MakeHandle(
 		[]keybase1.UserOrTeamID{writerUID.AsUserOrTeam()},
 		[]keybase1.UserOrTeamID{readerUID.AsUserOrTeam()}, nil, nil, nil)
 	require.NoError(t, err)
-	md, err := kbfsmd.MakeInitialRootMetadataV3(id, h)
+	md, err := kbfsmd.MakeInitialRootMetadata(ver, id, h)
 	require.NoError(t, err)
 	extra := kbfsmd.FakeInitialRekey(md, h, kbfscrypto.TLFPublicKey{})
 	md.SetLastModifyingWriter(writer)
 	md.SetLastModifyingUser(user)
 	md.SetSerializedPrivateMetadata([]byte{1})
 	ctx := context.Background()
+	require.NoError(t, md.SignWriterMetadataInternally(ctx, codecHandle,
+		kbfscrypto.SigningKeySigner{Key: writerSigner}))
 	rmds, err := kbfsmd.SignRootMetadata(ctx, codecHandle,
 		kbfscrypto.SigningKeySigner{Key: userSigner},
 		kbfscrypto.SigningKeySigner{Key: writerSigner}, md)
@@ -70,6 +80,28 @@ func TestClassicHeadVerifies(t *testing.T) {
 	// A reader signs the metadata when they rekey it.
 	rmds, extra = signedClassicHead(t, id, writerUID, readerUID, writerKey, readerKey)
 	require.NoError(t, classicFolder(t, id).verifyHead(ctx, rmds, extra))
+}
+
+func TestClassicHeadV2(t *testing.T) {
+	id := tlf.FakeID(1, tlf.Private)
+	ctx := context.Background()
+	head := func(writer, user keybase1.UID, ws, us kbfscrypto.SigningKey) *kbfsmd.RootMetadataSigned {
+		rmds, extra := signedClassicHeadVer(t, kbfsmd.InitialExtraMetadataVer, id, writer, user, ws, us)
+		require.Nil(t, extra)
+		require.IsType(t, &kbfsmd.RootMetadataV2{}, rmds.MD)
+		return rmds
+	}
+
+	require.NoError(t, classicFolder(t, id).verifyHead(ctx, head(writerUID, writerUID, writerKey, writerKey), nil))
+	require.NoError(t, classicFolder(t, id).verifyHead(ctx, head(writerUID, readerUID, writerKey, readerKey), nil))
+
+	other := kbfscrypto.MakeFakeSigningKeyOrBust("unknown device")
+	require.ErrorContains(t, classicFolder(t, id).verifyHead(ctx, head(writerUID, writerUID, other, writerKey), nil),
+		"last written from a device")
+
+	fs := classicFolder(t, id)
+	delete(fs.readers, readerUID)
+	require.ErrorContains(t, fs.verifyHead(ctx, head(writerUID, writerUID, writerKey, writerKey), nil), "members changed")
 }
 
 func TestClassicHeadNeedsTrustedKeys(t *testing.T) {
