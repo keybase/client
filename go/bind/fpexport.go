@@ -285,6 +285,7 @@ func fpExportAndSave(gen uint64) error {
 				kind, name, _ := strings.Cut(paths[i], "/")
 				f, u, err := fpExportFolder(m, kind, name, users)
 				if err == nil {
+					fpVerifiedHead(ctx, &f)
 					folders[i], found[i-start] = f, u
 					return
 				}
@@ -508,6 +509,32 @@ func fpExportDeviceKeyedFolder(m libkb.MetaContext, f fpreader.Folder, name stri
 		return f, nil, err
 	}
 	return f, users, nil
+}
+
+// fpVerifiedHead records the folder's head as this process's KBFS fetches and
+// verifies it now. KBFS checks the head's signing keys as of when it was
+// written, so the extension can read that head even when its signer's device
+// has been revoked since. Costs one metadata fetch per folder; a folder whose
+// head can't be verified is exported without one.
+func fpVerifiedHead(ctx context.Context, f *fpreader.Folder) {
+	cfg := kbfsConfig.Load()
+	if cfg == nil || f.TlfID == "" {
+		return
+	}
+	id, err := tlf.ParseID(f.TlfID)
+	if err != nil {
+		return
+	}
+	head, err := (*cfg).MDOps().GetForTLF(ctx, id, nil)
+	if err != nil {
+		log("fileprovider: verifying a folder's head: %v", err)
+		return
+	}
+	if !head.MdID().IsValid() {
+		return
+	}
+	f.VerifiedRevision = int64(head.Revision())
+	f.VerifiedMDID = head.MdID().String()
 }
 
 // fpDeviceKeys is a user's current, unrevoked device signing keys.

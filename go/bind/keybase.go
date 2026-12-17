@@ -18,6 +18,7 @@ import (
 	"runtime/trace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keybase/client/go/chat/globals"
@@ -53,6 +54,9 @@ var (
 	initMutex    sync.Mutex
 	initComplete bool
 )
+
+// kbfsConfig is this process's KBFS, once it has started.
+var kbfsConfig atomic.Pointer[libkbfs.Config]
 
 // JS readiness synchronization
 var (
@@ -497,11 +501,14 @@ func Init(homeDir, mobileSharedHome, logFile, runModeStr string,
 		// before KBFS-on-mobile is ready.
 		kbfsParams.Debug = true                         // false
 		kbfsParams.Mode = libkbfs.InitConstrainedString // libkbfs.InitMinimalString
-		if _, err = libkbfs.Init(
+		cfg, err := libkbfs.Init(
 			context.Background(), kbfsCtx, kbfsParams, serviceCn{}, nil,
-			kbCtx.Log); err != nil {
+			kbCtx.Log)
+		if err != nil {
 			log("unable to init KBFS: %s", err)
+			return
 		}
+		kbfsConfig.Store(&cfg)
 	}()
 
 	return nil
