@@ -14,6 +14,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +50,7 @@ func FPSetEnabled(on bool) error {
 	}
 	if !on {
 		if err := fpClear(); err != nil {
-			return errors.New(err.Error())
+			log("fileprovider: clear: %v", err)
 		}
 		return nil
 	}
@@ -130,9 +131,11 @@ func fpClear() error {
 func FPRefreshFolderKeys() {
 	if !fpEnabled() {
 		// Turned off, maybe while an older build was running.
-		if err := fpClear(); err != nil {
-			log("fileprovider: clear: %v", err)
-		}
+		go func() {
+			if err := fpClear(); err != nil {
+				log("fileprovider: clear: %v", err)
+			}
+		}()
 		return
 	}
 	fp.mu.Lock()
@@ -212,7 +215,7 @@ const fpBatch = 8
 // has no keys for this user yet, it first saves the folder list alone and
 // then saves after each batch, so Files shows every folder right away and
 // opens each one once its keys arrive. Otherwise it saves once at the end,
-// so a refresh never takes away keys the extension already has.
+// and a folder whose keys fail to load keeps the ones saved before.
 func fpExportAndSave(gen uint64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -259,7 +262,14 @@ func fpExportAndSave(gen uint64) error {
 		}
 		return fpSave(gen, uid, data, final)
 	}
-	progressive := fpSavedUID() != uid.String()
+	prev := fpSavedBundle()
+	progressive := prev == nil || prev.UID != uid.String()
+	prevFolders := map[string]fpreader.Folder{}
+	if !progressive {
+		for _, f := range prev.Folders {
+			prevFolders[f.Path] = f
+		}
+	}
 	if progressive {
 		if err := save(false); err != nil {
 			return err
@@ -272,13 +282,22 @@ func fpExportAndSave(gen uint64) error {
 		for i := start; i < end; i++ {
 			wg.Go(func() {
 				kind, name, _ := strings.Cut(paths[i], "/")
-				f, u, err := fpExportFolder(m, kind, name)
-				if err != nil {
-					log("fileprovider: skipping /%s: %v", paths[i], err)
+				f, u, err := fpExportFolder(m, kind, name, users)
+				if err == nil {
+					folders[i], found[i-start] = f, u
+					return
+				}
+				log("fileprovider: skipping a %s folder: %v", kind, err)
+				pf, ok := prevFolders[folders[i].Path]
+				if !ok {
 					failed[i] = true
 					return
 				}
-				folders[i], found[i-start] = f, u
+				u = map[string][]string{}
+				for _, w := range pf.Writers {
+					u[w] = prev.Users[w]
+				}
+				folders[i], found[i-start] = pf, u
 			})
 		}
 		wg.Wait()
@@ -321,52 +340,64 @@ func fpSave(gen uint64, uid keybase1.UID, data []byte, final bool) error {
 	return nil
 }
 
-// fpSavedUID is the user whose keys the extension has, or "".
-func fpSavedUID() string {
+// fpSavedBundle is what the extension has now, or nil.
+func fpSavedBundle() *fpreader.Bundle {
+	q := fpQuery()
+	q.SetMatchLimit(keychain.MatchLimitOne)
+	q.SetReturnData(true)
+	res, err := keychain.QueryItem(q)
+	if err != nil || len(res) == 0 {
+		return nil
+	}
+	var b fpreader.Bundle
+	if json.Unmarshal(res[0].Data, &b) != nil {
+		return nil
+	}
+	return &b
+}
+
+func fpQuery() keychain.Item {
 	q := keychain.NewItem()
 	q.SetSecClass(keychain.SecClassGenericPassword)
 	q.SetService(fpKeychainService)
 	q.SetAccount(fpKeychainAccount)
 	q.SetAccessGroup(kbCtx.GetStoredSecretAccessGroup())
-	q.SetMatchLimit(keychain.MatchLimitOne)
-	q.SetReturnData(true)
-	res, err := keychain.QueryItem(q)
-	if err != nil || len(res) == 0 {
-		return ""
-	}
-	var b fpreader.Bundle
-	if json.Unmarshal(res[0].Data, &b) != nil {
-		return ""
-	}
-	return b.UID
+	q.SetSynchronizable(keychain.SynchronizableNo)
+	return q
 }
 
-func fpItem(data []byte) keychain.Item {
-	item := keychain.NewGenericPassword(fpKeychainService, fpKeychainAccount, "", data,
-		kbCtx.GetStoredSecretAccessGroup())
-	item.SetSynchronizable(keychain.SynchronizableNo)
-	return item
-}
-
+// fpSaveItem updates the item in place, so the extension never sees it
+// missing during a save.
 func fpSaveItem(b []byte) error {
-	if err := fpDeleteItem(); err != nil {
+	set := func(item *keychain.Item) {
+		item.SetData(b)
+		// The extension reloads when the label changes; modification dates
+		// can repeat within a second.
+		item.SetLabel(strconv.FormatInt(time.Now().UnixNano(), 10))
+		item.SetAccessible(keychain.AccessibleWhenUnlockedThisDeviceOnly)
+	}
+	update := keychain.NewItem()
+	set(&update)
+	err := keychain.UpdateItem(fpQuery(), update)
+	if !errors.Is(err, keychain.ErrorItemNotFound) {
 		return err
 	}
-	item := fpItem(b)
-	item.SetAccessible(keychain.AccessibleAfterFirstUnlockThisDeviceOnly)
+	item := fpQuery()
+	set(&item)
 	return keychain.AddItem(item)
 }
 
 func fpDeleteItem() error {
-	err := keychain.DeleteItem(fpItem(nil))
+	err := keychain.DeleteItem(fpQuery())
 	if errors.Is(err, keychain.ErrorItemNotFound) {
 		return nil
 	}
 	return err
 }
 
-// fpExportFolder returns one folder's keys and its writers' device keys.
-func fpExportFolder(m libkb.MetaContext, kind, name string) (f fpreader.Folder, users map[string][]string, err error) {
+// fpExportFolder returns one folder's keys and the device keys of its
+// writers who aren't in known.
+func fpExportFolder(m libkb.MetaContext, kind, name string, known map[string][]string) (f fpreader.Folder, users map[string][]string, err error) {
 	ctx := m.Ctx()
 	var team *teams.Team
 	if kind == "private" {
@@ -402,6 +433,9 @@ func fpExportFolder(m libkb.MetaContext, kind, name string) (f fpreader.Folder, 
 	for _, uv := range writers {
 		uid := uv.Uid.String()
 		f.Writers = append(f.Writers, uid)
+		if _, ok := known[uid]; ok {
+			continue
+		}
 		if _, ok := users[uid]; ok {
 			continue
 		}

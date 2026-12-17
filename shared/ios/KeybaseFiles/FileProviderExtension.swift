@@ -16,14 +16,15 @@ private var sharedHome: String {
 }
 
 private var extHome: String {
-  let home = (sharedHome as NSString).appendingPathComponent("Library/Caches/fileprovider-home")
+  let home = (sharedHome as NSString).appendingPathComponent("Library/Application Support/fileprovider-home")
   try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
   return home
 }
 
 private let configureLock = NSLock()
-// The modification date of the keychain item the reader was configured from.
-private var configuredFrom: Date?
+// The label of the keychain item the reader was configured from; the app
+// changes it on every save.
+private var configuredFrom: String?
 
 private let keysQuery: [String: Any] = [
   kSecClass as String: kSecClassGenericPassword,
@@ -41,16 +42,17 @@ private func ensureConfigured() throws {
   attrsQuery[kSecReturnAttributes as String] = true
   var attrs: CFTypeRef?
   let status = SecItemCopyMatching(attrsQuery as CFDictionary, &attrs)
-  guard status == errSecSuccess, let modified = (attrs as? [String: Any])?[kSecAttrModificationDate as String] as? Date
+  guard status == errSecSuccess, let label = (attrs as? [String: Any])?[kSecAttrLabel as String] as? String
   else {
-    if configuredFrom != nil {
+    // Locked (errSecInteractionNotAllowed) is not a logout: keep the reader.
+    if status == errSecItemNotFound, configuredFrom != nil {
       FpreaderReset()
       configuredFrom = nil
     }
     log.error("no folder keys from the app: status=\(status)")
     throw NSFileProviderError(.notAuthenticated) as NSError
   }
-  if modified == configuredFrom { return }
+  if label == configuredFrom { return }
   var logErr: NSError?
   FpreaderSetLogFile((extHome as NSString).appendingPathComponent("fpreader.log"), &logErr)
   var dataQuery = keysQuery
@@ -73,7 +75,7 @@ private func ensureConfigured() throws {
     configuredFrom = nil
     throw goError(err)
   }
-  configuredFrom = modified
+  configuredFrom = label
 }
 
 private struct Entry: Decodable {
@@ -81,7 +83,6 @@ private struct Entry: Decodable {
   let isDir: Bool
   let size: Int
   let mtimeMs: Int64
-  let writable: Bool
 }
 
 private func path(for id: NSFileProviderItemIdentifier) -> String {
@@ -95,14 +96,11 @@ private func identifier(for path: String) -> NSFileProviderItemIdentifier {
 private func goError(_ err: NSError?) -> NSError {
   log.error("go error: \(err?.localizedDescription ?? "nil")")
   let msg = err?.localizedDescription ?? ""
-  if msg.contains("not reachable") || msg.contains("no such file") {
-    return NSFileProviderError(.serverUnreachable) as NSError
-  }
   if msg.contains("open Keybase") {
     // Files offers to open the app, which loads the keys.
     return NSFileProviderError(.notAuthenticated) as NSError
   }
-  if msg.contains("does not exist") || msg.contains("not found") {
+  if msg.contains("does not exist") {
     return NSFileProviderError(.noSuchItem) as NSError
   }
   // File Provider rejects errors outside its own and the Cocoa domains.
@@ -136,8 +134,8 @@ final class Item: NSObject, NSFileProviderItem {
   var contentModificationDate: Date? {
     entry.mtimeMs > 0 ? Date(timeIntervalSince1970: Double(entry.mtimeMs) / 1000) : nil
   }
-  // A version from size+mtime is enough for
-  // the system to notice a re-listed file differs.
+  // A version from size+mtime is enough for the system to notice a re-listed
+  // file differs.
   var itemVersion: NSFileProviderItemVersion {
     let v = "\(entry.size)-\(entry.mtimeMs)".data(using: .utf8)!
     return NSFileProviderItemVersion(contentVersion: v, metadataVersion: v)
@@ -145,13 +143,13 @@ final class Item: NSObject, NSFileProviderItem {
 }
 
 private func rootItem() -> Item {
-  Item(path: rootPath, entry: Entry(name: "Keybase", isDir: true, size: 0, mtimeMs: 0, writable: false))
+  Item(path: rootPath, entry: Entry(name: "Keybase", isDir: true, size: 0, mtimeMs: 0))
 }
 
 private func list(_ dir: String) throws -> [Item] {
   if dir == rootPath {
-    return ["private", "public", "team"].map {
-      Item(path: "\(rootPath)/\($0)", entry: Entry(name: $0, isDir: true, size: 0, mtimeMs: 0, writable: false))
+    return ["private", "team"].map {
+      Item(path: "\(rootPath)/\($0)", entry: Entry(name: $0, isDir: true, size: 0, mtimeMs: 0))
     }
   }
   try ensureConfigured()
@@ -254,13 +252,14 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       let dest = dir.appendingPathComponent((p as NSString).lastPathComponent)
       var err: NSError?
       if !FpreaderDownload(p, dest.path, &err) {
+        try? FileManager.default.removeItem(at: dir)
         completionHandler(nil, nil, goError(err))
         return
       }
       var statErr: NSError?
       let json = FpreaderStat(p, &statErr)
       let entry = (try? JSONDecoder().decode(Entry.self, from: Data(json.utf8)))
-        ?? Entry(name: dest.lastPathComponent, isDir: false, size: 0, mtimeMs: 0, writable: false)
+        ?? Entry(name: dest.lastPathComponent, isDir: false, size: 0, mtimeMs: 0)
       log.info("fetch \(p): \(entry.size) bytes in \(Date().timeIntervalSince(start), privacy: .public)s")
       progress.completedUnitCount = 1
       completionHandler(dest, Item(path: p, entry: entry), nil)

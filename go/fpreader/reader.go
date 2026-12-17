@@ -39,7 +39,7 @@ var (
 const headTTL = 30 * time.Second
 
 type folderState struct {
-	Folder
+	path string
 	// loading is set for a folder the app listed but has no keys for yet.
 	loading bool
 	tlfID   tlf.ID
@@ -68,7 +68,7 @@ type reader struct {
 
 var r = &reader{}
 
-// Configure loads the bundle the app exported (FPExportReaderKeys). homeDir
+// Configure loads the bundle the app saved to the keychain. homeDir
 // is the extension's own directory and sharedHome the app group's, where
 // libkb keeps the device keyring; accessGroupOverride must match the app's
 // (true on the simulator).
@@ -85,15 +85,21 @@ func Configure(bundleJSON, homeDir, sharedHome string, accessGroupOverride bool)
 	if err != nil {
 		return plainErr(err)
 	}
-	signer, err := newDeviceSigner(homeDir, sharedHome, accessGroupOverride, b.Username, uid, kid)
-	if err != nil {
-		return plainErr(err)
+	r.mu.Lock()
+	signer := r.signer
+	r.mu.Unlock()
+	// A refresh for the same device keeps its libkb context.
+	if signer == nil || signer.username != libkb.NewNormalizedUsername(b.Username) || signer.uid != uid || signer.kid != kid {
+		signer, err = newDeviceSigner(homeDir, sharedHome, accessGroupOverride, b.Username, uid, kid)
+		if err != nil {
+			return plainErr(err)
+		}
 	}
 	folders := make([]*folderState, 0, len(b.Folders))
 	for _, f := range b.Folders {
 		fs, err := newFolderState(f, b.Users)
 		if err != nil {
-			logf("skipping %s: %v", f.Path, err)
+			logf("skipping a folder: %v", err)
 			continue
 		}
 		folders = append(folders, fs)
@@ -110,7 +116,7 @@ func Configure(bundleJSON, homeDir, sharedHome string, accessGroupOverride bool)
 	r.dirCache = map[kbfsblock.ID]*data.DirBlock{}
 	r.revsPath = filepath.Join(homeDir, "revisions.json")
 	r.revs = loadRevisions(r.revsPath)
-	logf("configured %s with %d folders", b.Username, len(folders))
+	logf("configured with %d folders", len(folders))
 	return nil
 }
 
@@ -153,12 +159,12 @@ func Reset() {
 	if r.revsPath != "" {
 		_ = os.Remove(r.revsPath)
 	}
-	logf("reset")
+	truncateLog()
 }
 
 func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
 	if f.TlfID == "" {
-		return &folderState{Folder: f, loading: true}, nil
+		return &folderState{path: f.Path, loading: true}, nil
 	}
 	id, err := tlf.ParseID(f.TlfID)
 	if err != nil {
@@ -169,7 +175,7 @@ func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
 		return nil, err
 	}
 	fs := &folderState{
-		Folder:  f,
+		path:    f.Path,
 		tlfID:   id,
 		teamID:  tid,
 		keys:    map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey{},
@@ -366,6 +372,9 @@ func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry
 	if rmds.MD.TlfID() != fs.tlfID {
 		return data.DirEntry{}, errors.New("metadata is for another folder")
 	}
+	if rmds.MD.MergedStatus() != kbfsmd.Merged || rmds.MD.BID() != kbfsmd.NullBranchID {
+		return data.DirEntry{}, errors.New("server sent an unmerged head")
+	}
 	if rmds.MD.TypeForKeying() != tlf.TeamKeying {
 		return data.DirEntry{}, errors.New("only team-keyed folders are supported")
 	}
@@ -405,7 +414,6 @@ func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry
 		}
 	}
 	fs.root, fs.rootAt = pmd.Dir, time.Now()
-	logf("%s: head revision %d", fs.Path, rmds.MD.RevisionNumber())
 	return fs.root, nil
 }
 
@@ -503,7 +511,7 @@ func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, 
 	}
 	var fs *folderState
 	for _, f := range r.folders {
-		if path == f.Path || strings.HasPrefix(path, f.Path+"/") {
+		if path == f.path || strings.HasPrefix(path, f.path+"/") {
 			fs = f
 			break
 		}
@@ -518,7 +526,7 @@ func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, 
 	if err != nil {
 		return nil, data.DirEntry{}, err
 	}
-	rest := strings.Trim(strings.TrimPrefix(path, fs.Path), "/")
+	rest := strings.Trim(strings.TrimPrefix(path, fs.path), "/")
 	if rest == "" {
 		return fs, entry, nil
 	}
@@ -540,19 +548,20 @@ func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, 
 }
 
 type item struct {
-	Name     string `json:"name"`
-	IsDir    bool   `json:"isDir"`
-	Size     uint64 `json:"size"`
-	MtimeMs  int64  `json:"mtimeMs"`
-	Writable bool   `json:"writable"`
+	Name    string `json:"name"`
+	IsDir   bool   `json:"isDir"`
+	Size    uint64 `json:"size"`
+	MtimeMs int64  `json:"mtimeMs"`
 }
 
 func toItem(name string, e data.DirEntry) item {
 	return item{Name: name, IsDir: e.Type == data.Dir, Size: e.Size, MtimeMs: e.Mtime / int64(time.Millisecond)}
 }
 
-func ctxWithTimeout() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), time.Minute)
+// ctxWithTimeout starts a request's deadline; callers take r.mu first, so
+// waiting behind another request doesn't use it up.
+func ctxWithTimeout(d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), d)
 }
 
 func plainErr(err error) error {
@@ -564,11 +573,11 @@ func plainErr(err error) error {
 }
 
 // List returns the children of a /keybase/... directory as a JSON array of
-// {name,isDir,size,mtimeMs,writable}.
+// {name,isDir,size,mtimeMs}.
 func List(path string) (string, error) {
 	items, err := list(path)
 	if err != nil {
-		logf("list %s: %v", path, err)
+		logf("list: %v", err)
 		return "", plainErr(err)
 	}
 	b, err := json.Marshal(items)
@@ -576,15 +585,15 @@ func List(path string) (string, error) {
 }
 
 func list(path string) ([]item, error) {
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if path == "/keybase/private" || path == "/keybase/team" || path == "/keybase/public" {
+	ctx, cancel := ctxWithTimeout(time.Minute)
+	defer cancel()
+	if path == "/keybase/private" || path == "/keybase/team" {
 		items := []item{}
 		for _, f := range r.folders {
-			if strings.HasPrefix(f.Path, path+"/") {
-				items = append(items, item{Name: f.Path[len(path)+1:], IsDir: true})
+			if strings.HasPrefix(f.path, path+"/") {
+				items = append(items, item{Name: f.path[len(path)+1:], IsDir: true})
 			}
 		}
 		return items, nil
@@ -617,10 +626,10 @@ func list(path string) ([]item, error) {
 
 // Stat returns one /keybase/... entry as JSON.
 func Stat(path string) (string, error) {
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	ctx, cancel := ctxWithTimeout(time.Minute)
+	defer cancel()
 	_, entry, err := r.resolveLocked(ctx, path)
 	if err != nil {
 		return "", plainErr(err)
@@ -631,10 +640,10 @@ func Stat(path string) (string, error) {
 
 // Download writes a /keybase/... file to localPath.
 func Download(path, localPath string) error {
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	ctx, cancel := ctxWithTimeout(10 * time.Minute)
+	defer cancel()
 	fs, entry, err := r.resolveLocked(ctx, path)
 	if err != nil {
 		return plainErr(err)
@@ -646,15 +655,16 @@ func Download(path, localPath string) error {
 	if err != nil {
 		return plainErr(err)
 	}
-	if err := r.writeFileLocked(ctx, fs, entry.BlockPointer, f, 0); err != nil {
-		_ = f.Close()
-		logf("download %s: %v", path, err)
-		return plainErr(err)
+	err = r.writeFileLocked(ctx, fs, entry.BlockPointer, f, 0)
+	if err == nil {
+		// Trailing holes aren't stored as blocks.
+		err = f.Truncate(int64(entry.Size))
 	}
-	// Trailing holes aren't stored as blocks.
-	if err := f.Truncate(int64(entry.Size)); err != nil {
-		_ = f.Close()
-		return plainErr(err)
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	return plainErr(f.Close())
+	if err != nil {
+		logf("download: %v", err)
+	}
+	return plainErr(err)
 }

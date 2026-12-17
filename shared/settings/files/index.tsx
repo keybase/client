@@ -183,7 +183,6 @@ const ThresholdDropdown = (
   )
 }
 
-// iOS: whether Keybase shows as a location in the Files app. On unless the user turned it off.
 const FilesAppSetting = () => {
   const styles = useStyles()
   const {enabled, saving, toggle} = useFilesAppSetting()

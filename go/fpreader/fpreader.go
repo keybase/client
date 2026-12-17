@@ -41,6 +41,15 @@ func SetLogFile(path string) error {
 	return nil
 }
 
+// truncateLog empties the log, on logout.
+func truncateLog() {
+	logMu.Lock()
+	defer logMu.Unlock()
+	if logFile != nil {
+		_ = logFile.Truncate(0)
+	}
+}
+
 func logf(format string, args ...any) {
 	logMu.Lock()
 	defer logMu.Unlock()

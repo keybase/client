@@ -201,7 +201,9 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
 
     // Shows the Keybase location in the Files app.
     Keybasego.KeybaseSetFileProviderHost(fileProviderHost)
-    Keybasego.KeybaseFPRefreshFolderKeys()
+    if UIApplication.shared.applicationState != .background {
+      Keybasego.KeybaseFPRefreshFolderKeys()
+    }
   }
 
   func notifyAppState(_ application: UIApplication) {
@@ -569,27 +571,51 @@ private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHos
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "keybase-fpreader",
       kSecAttrAccount as String: "bundle",
+      kSecReturnData as String: true,
     ]
-    let hasKeys = SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
-    let done = DispatchSemaphore(value: 0)
-    if hasKeys {
-      NSFileProviderManager.add(domain) { err in
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &out)
+    // Locked: the item can't be read, which is not a logout.
+    if status == errSecInteractionNotAllowed { return }
+    let uid = (out as? Data).flatMap { try? JSONDecoder().decode(SavedKeys.self, from: $0) }?.uid
+    let shownForKey = "fileProviderUID"
+    // The location, and the copies of files the system keeps for it, never
+    // carry over from one account to another.
+    if uid == nil || UserDefaults.standard.string(forKey: shownForKey) != uid {
+      wait { done in
+        NSFileProviderManager.remove(self.domain, mode: .removeAll) { _, err in
+          if let err { log.info("file provider remove: \(err.localizedDescription, privacy: .public)") }
+          done()
+        }
+      }
+      UserDefaults.standard.removeObject(forKey: shownForKey)
+    }
+    guard let uid else {
+      log.info("file provider location removed")
+      return
+    }
+    wait { done in
+      NSFileProviderManager.add(self.domain) { err in
         if let err { log.error("file provider add: \(err.localizedDescription, privacy: .public)") }
-        // The keys changed: have Files ask the extension again.
+        // Tells Files the location's contents may have changed.
         guard let manager = NSFileProviderManager(for: self.domain) else {
-          done.signal()
+          done()
           return
         }
-        manager.signalEnumerator(for: .workingSet) { _ in done.signal() }
-      }
-    } else {
-      // Also deletes the copies of files the system keeps for the location.
-      NSFileProviderManager.remove(domain, mode: .removeAll) { _, err in
-        if let err { log.info("file provider remove: \(err.localizedDescription, privacy: .public)") }
-        done.signal()
+        manager.signalEnumerator(for: .workingSet) { _ in done() }
       }
     }
-    done.wait()
-    log.info("file provider location \(hasKeys ? "added" : "removed", privacy: .public)")
+    UserDefaults.standard.set(uid, forKey: shownForKey)
+    log.info("file provider location added")
+  }
+
+  private struct SavedKeys: Decodable {
+    let uid: String
+  }
+
+  private func wait(_ f: (@escaping () -> Void) -> Void) {
+    let sem = DispatchSemaphore(value: 0)
+    f { sem.signal() }
+    sem.wait()
   }
 }
