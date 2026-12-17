@@ -183,16 +183,15 @@ private func revision(_ dir: String) throws -> Int64 {
 // compared at, and when Files last used each top-level folder. The anchor is
 // epoch:counter; a new state gets a new epoch, so anchors from before it
 // expire. evictAt holds when each file Files downloaded becomes due for
-// eviction; the app reads it too. Fields added later must be optional so older
-// files still decode.
+// eviction; the app reads it too.
 private struct ChangeState: Codable, Equatable {
   var epoch = UUID().uuidString
   var uid = ""
   var counter = 0
   var revisions: [String: Int64] = [:]
   var folders: [String: [String: String]] = [:]
-  var usedAt: [String: Date]?
-  var evictAt: [String: Date]?
+  var usedAt: [String: Date] = [:]
+  var evictAt: [String: Date] = [:]
 
   var anchor: NSFileProviderSyncAnchor { NSFileProviderSyncAnchor(Data("\(epoch):\(counter)".utf8)) }
 
@@ -203,37 +202,51 @@ private struct ChangeState: Codable, Equatable {
     }
     for key in revisions.keys where key == dir || key.hasPrefix(dir + "/") {
       revisions[key] = nil
-      usedAt?[key] = nil
     }
   }
 
   // Notes that Files used top, at most once an hour so lookups rarely write.
   mutating func use(_ top: String) {
-    if let at = usedAt?[top], Date().timeIntervalSince(at) < 3600 { return }
-    usedAt = usedAt ?? [:]
-    usedAt?[top] = Date()
+    if let at = usedAt[top], Date().timeIntervalSince(at) < 3600 { return }
+    usedAt[top] = Date()
   }
 }
+
+// How long Files' last use of a top-level folder keeps its changes tracked.
+private let trackUsedFor: TimeInterval = 24 * 3600
 
 private let changesLock = NSLock()
 private var changesURL: URL {
   URL(fileURLWithPath: (extHome as NSString).appendingPathComponent("changes.json"))
 }
+// The saved state as last read or written, and the file's modification date
+// then (nil if it was missing).
+private var changesCache: (state: ChangeState?, modified: Date?)?
+
+private func changesModified() -> Date? {
+  (try? FileManager.default.attributesOfItem(atPath: changesURL.path))?[.modificationDate] as? Date
+}
 
 // Runs f on the saved state, starting over if it belongs to another account.
-// Callers configure the reader first, so the account is known.
+// The file is read again only when it changed since. Callers configure the
+// reader first, so the account is known.
 private func withChanges<T>(_ f: (inout ChangeState) throws -> T) rethrows -> T {
   changesLock.lock()
   defer { changesLock.unlock() }
-  let loaded = (try? Data(contentsOf: changesURL)).flatMap { try? JSONDecoder().decode(ChangeState.self, from: $0) }
+  let modified = changesModified()
+  if changesCache == nil || changesCache?.modified != modified {
+    let state = (try? Data(contentsOf: changesURL)).flatMap { try? JSONDecoder().decode(ChangeState.self, from: $0) }
+    changesCache = (state, modified)
+  }
+  let loaded = changesCache?.state
   var state = loaded ?? ChangeState()
   if let uid = currentUID(), state.uid != uid {
     state = ChangeState()
     state.uid = uid
   }
   let out = try f(&state)
-  if state != loaded, let data = try? JSONEncoder().encode(state) {
-    try? data.write(to: changesURL, options: .atomic)
+  if state != loaded, let data = try? JSONEncoder().encode(state), (try? data.write(to: changesURL, options: .atomic)) != nil {
+    changesCache = (state, changesModified())
   }
   return out
 }
@@ -245,13 +258,20 @@ private func topFolder(_ path: String) -> String? {
   return parts.count >= 4 ? parts.prefix(4).joined(separator: "/") : nil
 }
 
-// Remembers what Files was just shown for dir.
-private func recordListing(_ dir: String, _ items: [Item]) {
+// The revision of dir's top-level folder, if none is saved for it yet. Read
+// before listing dir, so a change made in between is compared again later.
+private func unsavedRevision(_ dir: String) -> Int64? {
+  guard let top = topFolder(dir), (try? ensureConfigured()) != nil,
+        withChanges({ $0.revisions[top] }) == nil else { return nil }
+  return try? revision(top)
+}
+
+// Remembers what Files was just shown for dir, and rev from unsavedRevision.
+// An older revision kept for the other folders it covers still holds: they
+// haven't been compared since.
+private func recordListing(_ dir: String, _ items: [Item], _ rev: Int64?) {
   guard dir != rootPath else { return }
   let top = topFolder(dir)
-  // An older revision kept for the other folders it covers still holds:
-  // they haven't been compared since.
-  let rev = top.flatMap { top in withChanges { $0.revisions[top] } == nil ? try? revision(top) : nil }
   withChanges { state in
     state.folders[dir] = Dictionary(items.map { (($0.path as NSString).lastPathComponent, $0.version) },
                                     uniquingKeysWith: { a, _ in a })
@@ -285,9 +305,8 @@ private let evictAfter: TimeInterval = 24 * 3600
 // it is already listed, so files that were never downloaded aren't added.
 private func restartEvictClock(_ id: NSFileProviderItemIdentifier, onlyListed: Bool = false) {
   withChanges { state in
-    if onlyListed, state.evictAt?[id.rawValue] == nil { return }
-    state.evictAt = state.evictAt ?? [:]
-    state.evictAt?[id.rawValue] = Date().addingTimeInterval(evictAfter)
+    if onlyListed, state.evictAt[id.rawValue] == nil { return }
+    state.evictAt[id.rawValue] = Date().addingTimeInterval(evictAfter)
   }
 }
 
@@ -301,7 +320,7 @@ private func evictUnused(_ domain: NSFileProviderDomain) {
   signalLock.unlock()
   guard due, let manager = NSFileProviderManager(for: domain) else { return }
   let now = Date()
-  let expired = withChanges { $0.evictAt?.filter { $0.value <= now } ?? [:] }
+  let expired = withChanges { $0.evictAt.filter { $0.value <= now } }
   for (id, at) in expired {
     manager.evictItem(identifier: NSFileProviderItemIdentifier(id)) { err in
       if let err = err as NSError?,
@@ -312,7 +331,7 @@ private func evictUnused(_ domain: NSFileProviderDomain) {
       }
       // Kept if fetched again meanwhile.
       withChanges { state in
-        if state.evictAt?[id] == at { state.evictAt?[id] = nil }
+        if state.evictAt[id] == at { state.evictAt[id] = nil }
       }
     }
   }
@@ -349,7 +368,7 @@ private func changesSince(_ anchor: NSFileProviderSyncAnchor) throws
     for (top, dirs) in Dictionary(grouping: state.folders.keys, by: topFolder) {
       var rev: Int64?
       if let top {
-        guard let at = state.usedAt?[top], Date().timeIntervalSince(at) < 24 * 3600 else {
+        guard let at = state.usedAt[top], Date().timeIntervalSince(at) < trackUsedFor else {
           state.drop(top)
           continue
         }
@@ -391,14 +410,13 @@ private func changesSince(_ anchor: NSFileProviderSyncAnchor) throws
           state.drop(gone)
         }
       }
-      if currentUID() != uid { throw switched }
       // A folder that couldn't be listed is compared again next time.
       if let top, let rev, !failed, state.folders.keys.contains(where: { topFolder($0) == top }) {
         state.revisions[top] = rev
       }
     }
     if currentUID() != uid { throw switched }
-    state.usedAt = state.usedAt?.filter { Date().timeIntervalSince($0.value) < 24 * 3600 }
+    state.usedAt = state.usedAt.filter { Date().timeIntervalSince($0.value) < trackUsedFor }
     if !updated.isEmpty || !deleted.isEmpty { state.counter += 1 }
     return (updated, deleted.map { identifier(for: $0) }, state.anchor)
   }
@@ -425,11 +443,12 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
     DispatchQueue.global(qos: .userInitiated).async {
       let start = Date()
       do {
+        let rev = unsavedRevision(dir)
         let items = try list(dir)
         log.info("list \(dir): \(items.count) items in \(Date().timeIntervalSince(start), privacy: .public)s")
         observer.didEnumerate(items)
         observer.finishEnumerating(upTo: nil)
-        recordListing(dir, items)
+        recordListing(dir, items, rev)
         signalChanges(self.domain)
         evictUnused(self.domain)
       } catch {
@@ -542,8 +561,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         ?? Entry(name: dest.lastPathComponent, isDir: false, size: 0, mtimeMs: 0)
       log.info("fetch \(p): \(entry.size) bytes in \(Date().timeIntervalSince(start), privacy: .public)s")
       progress.completedUnitCount = 1
-      restartEvictClock(itemIdentifier)
       completionHandler(dest, Item(path: p, entry: entry), nil)
+      restartEvictClock(itemIdentifier)
+      recordUse(p)
     }
     return progress
   }
@@ -566,14 +586,15 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       return Progress()
     }
     DispatchQueue.global(qos: .utility).async {
-      try? ensureConfigured()
-      restartEvictClock(item.itemIdentifier, onlyListed: true)
       if changedFields == .lastUsedDate {
         // Returning the item as the system sent it accepts the new date.
         completionHandler(item, [], false, nil)
       } else {
         completionHandler(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
       }
+      try? ensureConfigured()
+      restartEvictClock(item.itemIdentifier, onlyListed: true)
+      recordUse(path(for: item.itemIdentifier))
     }
     return Progress()
   }
@@ -587,12 +608,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 
   func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier,
                   request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
-    if containerItemIdentifier == .workingSet {
-      return Enumerator(dir: nil, workingSet: true, domain: domain)
-    }
-    if containerItemIdentifier == .trashContainer {
-      return Enumerator(dir: nil, domain: domain)
-    }
-    return Enumerator(dir: path(for: containerItemIdentifier), domain: domain)
+    let listed = containerItemIdentifier != .workingSet && containerItemIdentifier != .trashContainer
+    return Enumerator(dir: listed ? path(for: containerItemIdentifier) : nil,
+                      workingSet: containerItemIdentifier == .workingSet, domain: domain)
   }
 }

@@ -560,7 +560,7 @@ private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHos
 
   // Makes the files Files downloaded dataless again once the extension's
   // record says they are due. Only the extension writes that record; it drops
-  // a file's entry when it next finds the file evicted.
+  // a file's entry when its own evictItem call succeeds or finds no such item.
   func evictUnused() {
     queue.async {
       guard UserDefaults.standard.string(forKey: self.shownForKey) != nil,
