@@ -195,7 +195,7 @@ const FilesAppSetting = () => {
         onClick={toggle}
         disabled={enabled === undefined || saving}
         label="Show Keybase in the Files app"
-        labelSubtitle="Browse and open your folders from other apps"
+        labelSubtitle="Browse and open your folders from other apps. Files you open there are stored decrypted on this phone, where other apps and iOS search indexes may see them."
         gapSize={Kb.Styles.globalMargins.small}
         style={styles.switch}
         testID={TestIDs.SETTINGS_FILES_FILES_APP_SWITCH}

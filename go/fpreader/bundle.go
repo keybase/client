@@ -17,7 +17,8 @@ type Bundle struct {
 // Folder is one team-keyed KBFS folder.
 type Folder struct {
 	// Path is the folder's path in the Files app, e.g. /keybase/private/a,b.
-	Path   string `json:"path"`
+	Path string `json:"path"`
+	// The rest is empty while the app is still loading the folder's keys.
 	TlfID  string `json:"tlfID"`
 	TeamID string `json:"teamID"`
 	// Keys holds the folder's TLF crypt key for each key generation.

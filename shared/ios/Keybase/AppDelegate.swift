@@ -199,7 +199,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
 
     self.writeStartupTimingLog("After Go init")
 
-    // SPIKE: show the Keybase location in the Files app.
+    // Shows the Keybase location in the Files app.
     Keybasego.KeybaseSetFileProviderHost(fileProviderHost)
     Keybasego.KeybaseFPRefreshFolderKeys()
   }
@@ -532,7 +532,7 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
   }
 }
 
-// SPIKE: keeps the Keybase location in the Files app in step with the folder
+// Keeps the Keybase location in the Files app in step with the folder
 // keys Go saves to the shared keychain while a user is logged in.
 private let fileProviderHost = FileProviderHost()
 
@@ -542,6 +542,24 @@ private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHos
 
   func folderKeysChanged() {
     queue.async { self.reconcile() }
+  }
+
+  private var exportTask: UIBackgroundTaskIdentifier = .invalid
+
+  // Asks iOS for time to finish an export if the app leaves the foreground;
+  // whatever is left is picked up on the next launch or foreground.
+  func exportRunning(_ running: Bool) {
+    DispatchQueue.main.async {
+      if self.exportTask != .invalid {
+        UIApplication.shared.endBackgroundTask(self.exportTask)
+        self.exportTask = .invalid
+      }
+      guard running else { return }
+      self.exportTask = UIApplication.shared.beginBackgroundTask(withName: "keybase.fileprovider.export") {
+        UIApplication.shared.endBackgroundTask(self.exportTask)
+        self.exportTask = .invalid
+      }
+    }
   }
 
   // Runs one at a time and reads the item, so the last call leaves the

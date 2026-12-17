@@ -12,6 +12,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,6 +64,9 @@ type FileProviderHost interface {
 	// deleted. The host adds the Files location if the item exists, and
 	// otherwise removes it along with the copies of files it holds.
 	FolderKeysChanged()
+	// ExportRunning is called when an export starts and ends, so the host
+	// can ask iOS for time to finish it if the app leaves the foreground.
+	ExportRunning(running bool)
 }
 
 var fp struct {
@@ -144,11 +150,18 @@ func fpRefresh() {
 		return
 	}
 	fp.refreshing = true
+	host := fp.host
 	fp.mu.Unlock()
+	if host != nil {
+		host.ExportRunning(true)
+	}
 	defer func() {
 		fp.mu.Lock()
 		fp.refreshing = false
 		fp.mu.Unlock()
+		if host != nil {
+			host.ExportRunning(false)
+		}
 	}()
 	var gen uint64
 	var err error
@@ -185,39 +198,147 @@ func fpRefresh() {
 	if err := fpDeleteItem(); err != nil {
 		log("fileprovider: delete: %v", err)
 	}
-	host := fp.host
+	host = fp.host
 	fp.mu.Unlock()
 	if host != nil {
 		host.FolderKeysChanged()
 	}
 }
 
+// fpBatch is how many folders' keys load at once.
+const fpBatch = 8
+
+// fpExportAndSave exports the active user's folder keys. When the extension
+// has no keys for this user yet, it first saves the folder list alone and
+// then saves after each batch, so Files shows every folder right away and
+// opens each one once its keys arrive. Otherwise it saves once at the end,
+// so a refresh never takes away keys the extension already has.
 func fpExportAndSave(gen uint64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	b, uid, err := fpExport(ctx)
+	m := libkb.NewMetaContext(ctx, kbCtx)
+	ad := kbCtx.ActiveDevice
+	key, err := ad.SigningKey()
 	if err != nil {
 		return err
 	}
-	fp.mu.Lock()
-	if fp.gen != gen || !kbCtx.ActiveDevice.UID().Equal(uid) || !fpEnabled() {
-		fp.mu.Unlock()
-		return errFPSuperseded
+	uid := ad.UID()
+	username := ad.Username(m).String()
+	// "kind/name", the user's own private folder first.
+	var paths []string
+	for _, kind := range []string{"private", "team"} {
+		names, err := fpListNames(ctx, "/"+kind)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			p := kind + "/" + name
+			if p == "private/"+username {
+				paths = slices.Insert(paths, 0, p)
+			} else {
+				paths = append(paths, p)
+			}
+		}
 	}
-	err = fpSaveItem(b)
-	if err == nil {
-		fp.savedAt = time.Now()
+	folders := make([]fpreader.Folder, len(paths))
+	for i, p := range paths {
+		folders[i].Path = "/keybase/" + p
 	}
-	host := fp.host
-	fp.mu.Unlock()
+	failed := make([]bool, len(paths))
+	users := map[string][]string{}
+	save := func(final bool) error {
+		b := fpreader.Bundle{UID: uid.String(), Username: username, DeviceKID: key.GetKID().String(), Users: users}
+		for i, f := range folders {
+			if !failed[i] {
+				b.Folders = append(b.Folders, f)
+			}
+		}
+		data, err := json.Marshal(b)
+		if err != nil {
+			return err
+		}
+		return fpSave(gen, uid, data, final)
+	}
+	progressive := fpSavedUID() != uid.String()
+	if progressive {
+		if err := save(false); err != nil {
+			return err
+		}
+	}
+	for start := 0; start < len(paths); start += fpBatch {
+		end := min(start+fpBatch, len(paths))
+		found := make([]map[string][]string, end-start)
+		var wg sync.WaitGroup
+		for i := start; i < end; i++ {
+			wg.Go(func() {
+				kind, name, _ := strings.Cut(paths[i], "/")
+				f, u, err := fpExportFolder(m, kind, name)
+				if err != nil {
+					log("fileprovider: skipping /%s: %v", paths[i], err)
+					failed[i] = true
+					return
+				}
+				folders[i], found[i-start] = f, u
+			})
+		}
+		wg.Wait()
+		for _, u := range found {
+			maps.Copy(users, u)
+		}
+		if progressive && end < len(paths) {
+			if err := save(false); err != nil {
+				return err
+			}
+		}
+	}
+	return save(true)
+}
+
+// fpSave saves the extension's keys if no logout or switch-off came since
+// gen, and has the app update the Files location.
+func fpSave(gen uint64, uid keybase1.UID, data []byte, final bool) error {
+	host, err := func() (FileProviderHost, error) {
+		fp.mu.Lock()
+		defer fp.mu.Unlock()
+		if fp.gen != gen || !kbCtx.ActiveDevice.UID().Equal(uid) || !fpEnabled() {
+			return nil, errFPSuperseded
+		}
+		if err := fpSaveItem(data); err != nil {
+			return nil, err
+		}
+		if final {
+			fp.savedAt = time.Now()
+		}
+		return fp.host, nil
+	}()
 	if err != nil {
 		return err
 	}
-	log("fileprovider: saved folder keys, %d bytes", len(b))
+	log("fileprovider: saved folder keys, %d bytes, final=%v", len(data), final)
 	if host != nil {
 		host.FolderKeysChanged()
 	}
 	return nil
+}
+
+// fpSavedUID is the user whose keys the extension has, or "".
+func fpSavedUID() string {
+	q := keychain.NewItem()
+	q.SetSecClass(keychain.SecClassGenericPassword)
+	q.SetService(fpKeychainService)
+	q.SetAccount(fpKeychainAccount)
+	q.SetAccessGroup(kbCtx.GetStoredSecretAccessGroup())
+	q.SetMatchLimit(keychain.MatchLimitOne)
+	q.SetReturnData(true)
+	res, err := keychain.QueryItem(q)
+	if err != nil || len(res) == 0 {
+		return ""
+	}
+	var b fpreader.Bundle
+	if json.Unmarshal(res[0].Data, &b) != nil {
+		return ""
+	}
+	return b.UID
 }
 
 func fpItem(data []byte) keychain.Item {
@@ -244,40 +365,8 @@ func fpDeleteItem() error {
 	return err
 }
 
-func fpExport(ctx context.Context) ([]byte, keybase1.UID, error) {
-	m := libkb.NewMetaContext(ctx, kbCtx)
-	ad := kbCtx.ActiveDevice
-	key, err := ad.SigningKey()
-	if err != nil {
-		return nil, "", err
-	}
-	uid := ad.UID()
-	bundle := fpreader.Bundle{
-		UID:       uid.String(),
-		Username:  ad.Username(m).String(),
-		DeviceKID: key.GetKID().String(),
-		Users:     map[string][]string{},
-	}
-	for _, kind := range []string{"private", "team"} {
-		names, err := fpListNames(ctx, "/"+kind)
-		if err != nil {
-			return nil, "", err
-		}
-		for _, name := range names {
-			f, err := fpExportFolder(m, kind, name, bundle.Users)
-			if err != nil {
-				log("fileprovider: skipping /%s/%s: %v", kind, name, err)
-				continue
-			}
-			bundle.Folders = append(bundle.Folders, f)
-		}
-	}
-	b, err := json.Marshal(bundle)
-	log("fileprovider: exported %d folders, %d users, %d bytes", len(bundle.Folders), len(bundle.Users), len(b))
-	return b, uid, err
-}
-
-func fpExportFolder(m libkb.MetaContext, kind, name string, users map[string][]string) (f fpreader.Folder, err error) {
+// fpExportFolder returns one folder's keys and its writers' device keys.
+func fpExportFolder(m libkb.MetaContext, kind, name string) (f fpreader.Folder, users map[string][]string, err error) {
 	ctx := m.Ctx()
 	var team *teams.Team
 	if kind == "private" {
@@ -286,15 +375,15 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, users map[string][]s
 		team, err = teams.Load(ctx, kbCtx, keybase1.LoadTeamArg{Name: name})
 	}
 	if err != nil {
-		return f, err
+		return f, nil, err
 	}
 	tlfID := team.LatestKBFSTLFID()
 	if tlfID.IsNil() {
-		return f, errors.New("team has no KBFS folder")
+		return f, nil, errors.New("team has no KBFS folder")
 	}
 	appKeys, err := team.AllApplicationKeysWithKBFS(ctx, keybase1.TeamApplication_KBFS)
 	if err != nil {
-		return f, err
+		return f, nil, err
 	}
 	f = fpreader.Folder{
 		Path:   "/keybase/" + kind + "/" + name,
@@ -307,8 +396,9 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, users map[string][]s
 	}
 	writers, err := team.UsersWithRoleOrAbove(keybase1.TeamRole_WRITER)
 	if err != nil {
-		return f, err
+		return f, nil, err
 	}
+	users = map[string][]string{}
 	for _, uv := range writers {
 		uid := uv.Uid.String()
 		f.Writers = append(f.Writers, uid)
@@ -317,7 +407,7 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, users map[string][]s
 		}
 		upak, _, err := kbCtx.GetUPAKLoader().LoadV2(libkb.NewLoadUserArgWithMetaContext(m).WithUID(uv.Uid))
 		if err != nil {
-			return f, err
+			return f, nil, err
 		}
 		keys := []string{}
 		for _, k := range upak.Current.DeviceKeys {
@@ -327,7 +417,7 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, users map[string][]s
 		}
 		users[uid] = keys
 	}
-	return f, nil
+	return f, users, nil
 }
 
 // fpListNames lists a top-level KBFS directory (/private or /team) through

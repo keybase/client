@@ -1,4 +1,4 @@
-// SPIKE: read-only Keybase location in the Files app. The system kills this
+// Read-only Keybase location in the Files app. The system kills this
 // extension above 20 MB, so it reads KBFS through a small Go reader
 // (go/fpreader) with keys the app has already verified, not the full service.
 
@@ -76,21 +76,6 @@ private func ensureConfigured() throws {
   configuredFrom = modified
 }
 
-private func footprintKB() -> UInt64 {
-  var info = task_vm_info_data_t()
-  var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-  let kr = withUnsafeMutablePointer(to: &info) {
-    $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-      task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-    }
-  }
-  return kr == KERN_SUCCESS ? info.phys_footprint / 1024 : 0
-}
-
-private func logMemory(_ label: String) {
-  log.info("MEM \(label, privacy: .public): footprint=\(footprintKB(), privacy: .public)KB go[\(FpreaderMemStats(), privacy: .public)]")
-}
-
 private struct Entry: Decodable {
   let name: String
   let isDir: Bool
@@ -108,10 +93,14 @@ private func identifier(for path: String) -> NSFileProviderItemIdentifier {
 }
 
 private func goError(_ err: NSError?) -> NSError {
-  log.error("go error: \(err?.localizedDescription ?? "nil", privacy: .public)")
+  log.error("go error: \(err?.localizedDescription ?? "nil")")
   let msg = err?.localizedDescription ?? ""
   if msg.contains("not reachable") || msg.contains("no such file") {
     return NSFileProviderError(.serverUnreachable) as NSError
+  }
+  if msg.contains("open Keybase") {
+    // Files offers to open the app, which loads the keys.
+    return NSFileProviderError(.notAuthenticated) as NSError
   }
   if msg.contains("does not exist") || msg.contains("not found") {
     return NSFileProviderError(.noSuchItem) as NSError
@@ -147,7 +136,7 @@ final class Item: NSObject, NSFileProviderItem {
   var contentModificationDate: Date? {
     entry.mtimeMs > 0 ? Date(timeIntervalSince1970: Double(entry.mtimeMs) / 1000) : nil
   }
-  // No change tracking in the spike: a version from size+mtime is enough for
+  // A version from size+mtime is enough for
   // the system to notice a re-listed file differs.
   var itemVersion: NSFileProviderItemVersion {
     let v = "\(entry.size)-\(entry.mtimeMs)".data(using: .utf8)!
@@ -191,13 +180,12 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
       let start = Date()
       do {
         let items = try list(dir)
-        log.info("list \(dir, privacy: .public): \(items.count) items in \(Date().timeIntervalSince(start), privacy: .public)s")
+        log.info("list \(dir): \(items.count) items in \(Date().timeIntervalSince(start), privacy: .public)s")
         observer.didEnumerate(items)
         observer.finishEnumerating(upTo: nil)
       } catch {
         observer.finishEnumeratingWithError(error)
       }
-      logMemory("after list")
     }
   }
 
@@ -213,24 +201,6 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
   required init(domain: NSFileProviderDomain) {
     super.init()
-    logMemory("init")
-    let flag = (sharedHome as NSString).appendingPathComponent("Library/Caches/fp-selftest")
-    guard FileManager.default.fileExists(atPath: flag) else { return }
-    // Spike: list and read one file with no request from Files. Without a
-    // request in flight the system freezes the extension, so hold it awake.
-    DispatchQueue.global(qos: .userInitiated).async {
-      ProcessInfo.processInfo.performExpiringActivity(withReason: "Keybase self test") { expired in
-        if expired { return }
-        do { try ensureConfigured() } catch {
-          log.error("self test: \(error.localizedDescription, privacy: .public)")
-          return
-        }
-        logMemory("configured")
-        var err: NSError?
-        FpreaderSelfTest(extHome, &err)
-        logMemory("self test done")
-      }
-    }
   }
 
   func invalidate() {}
@@ -254,7 +224,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       var err: NSError?
       let json = FpreaderStat(p, &err)
       if err != nil {
-        log.info("stat \(p, privacy: .public) failed")
+        log.info("stat \(p) failed")
         completionHandler(nil, goError(err))
         return
       }
@@ -291,10 +261,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       let json = FpreaderStat(p, &statErr)
       let entry = (try? JSONDecoder().decode(Entry.self, from: Data(json.utf8)))
         ?? Entry(name: dest.lastPathComponent, isDir: false, size: 0, mtimeMs: 0, writable: false)
-      log.info("fetch \(p, privacy: .public): \(entry.size) bytes in \(Date().timeIntervalSince(start), privacy: .public)s")
+      log.info("fetch \(p): \(entry.size) bytes in \(Date().timeIntervalSince(start), privacy: .public)s")
       progress.completedUnitCount = 1
       completionHandler(dest, Item(path: p, entry: entry), nil)
-      logMemory("after fetch")
     }
     return progress
   }

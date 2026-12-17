@@ -40,9 +40,11 @@ const headTTL = 30 * time.Second
 
 type folderState struct {
 	Folder
-	tlfID  tlf.ID
-	teamID keybase1.TeamID
-	keys   map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey
+	// loading is set for a folder the app listed but has no keys for yet.
+	loading bool
+	tlfID   tlf.ID
+	teamID  keybase1.TeamID
+	keys    map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey
 
 	root    data.DirEntry
 	rootAt  time.Time
@@ -155,6 +157,9 @@ func Reset() {
 }
 
 func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
+	if f.TlfID == "" {
+		return &folderState{Folder: f, loading: true}, nil
+	}
 	id, err := tlf.ParseID(f.TlfID)
 	if err != nil {
 		return nil, err
@@ -506,6 +511,9 @@ func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, 
 	if fs == nil {
 		return nil, data.DirEntry{}, errors.New("does not exist")
 	}
+	if fs.loading {
+		return nil, data.DirEntry{}, errors.New("still loading; open Keybase")
+	}
 	entry, err := r.rootLocked(ctx, fs)
 	if err != nil {
 		return nil, data.DirEntry{}, err
@@ -594,7 +602,7 @@ func list(path string) ([]item, error) {
 	}
 	names := make([]string, 0, len(kids))
 	for name, e := range kids {
-		// Symlinks aren't served in the spike.
+		// Symlinks aren't served.
 		if e.Type != data.Sym {
 			names = append(names, name)
 		}
