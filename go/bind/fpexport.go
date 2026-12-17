@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/keybase/client/go/fpreader"
+	"github.com/keybase/client/go/kbfs/tlf"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/protocol/keybase1"
 	"github.com/keybase/client/go/teams"
@@ -294,7 +295,7 @@ func fpExportAndSave(gen uint64) error {
 					return
 				}
 				u = map[string][]string{}
-				for _, w := range pf.Writers {
+				for _, w := range slices.Concat(pf.Writers, pf.Readers) {
 					u[w] = prev.Users[w]
 				}
 				folders[i], found[i-start] = pf, u
@@ -396,12 +397,18 @@ func fpDeleteItem() error {
 }
 
 // fpExportFolder returns one folder's keys and the device keys of its
-// writers who aren't in known.
+// members who aren't in known.
 func fpExportFolder(m libkb.MetaContext, kind, name string, known map[string][]string) (f fpreader.Folder, users map[string][]string, err error) {
 	ctx := m.Ctx()
+	f.Path = "/keybase/" + kind + "/" + name
 	var team *teams.Team
 	if kind == "private" {
 		team, _, _, err = teams.LookupImplicitTeam(ctx, kbCtx, name, false, teams.ImplicitTeamOptions{})
+		var dne teams.TeamDoesNotExistError
+		if errors.As(err, &dne) || (err == nil && team.LatestKBFSTLFID().IsNil()) {
+			// The folder is keyed to its members' devices, not to a team.
+			return fpExportDeviceKeyedFolder(m, f, name, known)
+		}
 	} else {
 		team, err = teams.Load(ctx, kbCtx, keybase1.LoadTeamArg{Name: name})
 	}
@@ -416,12 +423,9 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, known map[string][]s
 	if err != nil {
 		return f, nil, err
 	}
-	f = fpreader.Folder{
-		Path:   "/keybase/" + kind + "/" + name,
-		TlfID:  tlfID.String(),
-		TeamID: team.ID.String(),
-		Keys:   map[int][]byte{},
-	}
+	f.TlfID = tlfID.String()
+	f.TeamID = team.ID.String()
+	f.Keys = map[int][]byte{}
 	for _, k := range appKeys {
 		f.Keys[int(k.KeyGeneration)] = k.Key[:]
 	}
@@ -443,15 +447,78 @@ func fpExportFolder(m libkb.MetaContext, kind, name string, known map[string][]s
 		if err != nil {
 			return f, nil, err
 		}
-		keys := []string{}
-		for _, k := range upak.Current.DeviceKeys {
-			if k.Base.IsSibkey && k.Base.Revocation == nil {
-				keys = append(keys, k.Base.Kid.String())
-			}
-		}
-		users[uid] = keys
+		users[uid] = fpDeviceKeys(upak)
 	}
 	return f, users, nil
+}
+
+// fpExportDeviceKeyedFolder exports a private folder from before teams, whose
+// keys this device's KBFS holds. Its members are the users its name lists.
+func fpExportDeviceKeyedFolder(m libkb.MetaContext, f fpreader.Folder, name string, known map[string][]string) (fpreader.Folder, map[string][]string, error) {
+	ctx := m.Ctx()
+	xp := kbCtx.ConnectionManager.LookupByClientType(keybase1.ClientType_KBFS)
+	if xp == nil {
+		return f, nil, libkb.KBFSNotRunningError{}
+	}
+	cli := keybase1.TlfKeysClient{Cli: rpc.NewClient(xp, libkb.NewContextifiedErrorUnwrapper(kbCtx), libkb.LogTagsFromContext)}
+	res, err := cli.GetTLFCryptKeys(ctx, keybase1.TLFQuery{TlfName: name, IdentifyBehavior: keybase1.TLFIdentifyBehavior_CHAT_SKIP})
+	var self libkb.NeedSelfRekeyError
+	var other libkb.NeedOtherRekeyError
+	switch {
+	case errors.As(err, &self):
+		f.Error = "this device has no keys for this folder yet; open Keybase on another of your devices"
+		return f, nil, nil
+	case errors.As(err, &other):
+		f.Error = "this device has no keys for this folder yet; another member needs to open Keybase"
+		return f, nil, nil
+	case err != nil:
+		return f, nil, err
+	}
+	writerNames, readerNames, _, err := tlf.SplitName(string(res.NameIDBreaks.CanonicalName))
+	if err != nil {
+		return f, nil, err
+	}
+	f.TlfID = res.NameIDBreaks.TlfID.String()
+	f.Keys = map[int][]byte{}
+	for _, k := range res.CryptKeys {
+		f.Keys[k.KeyGeneration] = k.Key[:]
+	}
+	users := map[string][]string{}
+	add := func(names []string) ([]string, error) {
+		uids := make([]string, 0, len(names))
+		for _, n := range names {
+			// Loading by name checks the name and UID match; a name that
+			// isn't a Keybase user fails.
+			upak, _, err := kbCtx.GetUPAKLoader().LoadV2(libkb.NewLoadUserArgWithMetaContext(m).WithName(n))
+			if err != nil {
+				return nil, err
+			}
+			uid := upak.Current.Uid.String()
+			uids = append(uids, uid)
+			if _, ok := known[uid]; !ok {
+				users[uid] = fpDeviceKeys(upak)
+			}
+		}
+		return uids, nil
+	}
+	if f.Writers, err = add(writerNames); err != nil {
+		return f, nil, err
+	}
+	if f.Readers, err = add(readerNames); err != nil {
+		return f, nil, err
+	}
+	return f, users, nil
+}
+
+// fpDeviceKeys is a user's current, unrevoked device signing keys.
+func fpDeviceKeys(upak *keybase1.UserPlusKeysV2AllIncarnations) []string {
+	keys := []string{}
+	for _, k := range upak.Current.DeviceKeys {
+		if k.Base.IsSibkey && k.Base.Revocation == nil {
+			keys = append(keys, k.Base.Kid.String())
+		}
+	}
+	return keys
 }
 
 // fpListNames lists a top-level KBFS directory (/private or /team) through
