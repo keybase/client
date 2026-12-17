@@ -17,12 +17,14 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"github.com/keybase/client/go/kbfs/ldbutils"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
+	"github.com/syndtr/goleveldb/leveldb/storage"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
-func openXattrs(storageRoot string) (*leveldb.DB, error) {
+func openXattrs(storageRoot string) (*ldbutils.LevelDb, error) {
 	if storageRoot == "" {
 		return nil, syscall.EINVAL
 	}
@@ -30,7 +32,11 @@ func openXattrs(storageRoot string) (*leveldb.DB, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return leveldb.OpenFile(dir, nil)
+	stor, err := storage.OpenFile(dir, false)
+	if err != nil {
+		return nil, err
+	}
+	return ldbutils.OpenLevelDbWithOptions(stor, nil)
 }
 
 // Inode numbers change on remount and block IDs change on write. Index this

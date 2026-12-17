@@ -20,8 +20,8 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"github.com/keybase/client/go/kbfs/ldbutils"
 	"github.com/keybase/client/go/logger"
-	"github.com/syndtr/goleveldb/leveldb"
 )
 
 type filesystem interface {
@@ -41,7 +41,7 @@ type server struct {
 	ids         map[entry]uint64
 	next        uint64
 	aliases     inodeAliases
-	attrs       *leveldb.DB
+	attrs       *ldbutils.LevelDb
 	currentUser func(context.Context) (string, error)
 	refresh     func(string)
 }

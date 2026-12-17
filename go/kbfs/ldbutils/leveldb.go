@@ -139,7 +139,7 @@ func OpenLevelDbWithOptions(stor storage.Storage, options *opt.Options) (
 	*LevelDb, error,
 ) {
 	db, err := leveldb.Open(stor, options)
-	if ldberrors.IsCorrupted(err) {
+		if ldberrors.IsCorrupted(err) {
 		// There's a possibility that if the leveldb wasn't closed properly
 		// last time while it was being written, then the manifest is corrupt.
 		// This means leveldb must rebuild its manifest, which takes longer

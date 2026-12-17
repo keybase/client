@@ -6,6 +6,9 @@ package fskit
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -13,6 +16,38 @@ import (
 	"bazil.org/fuse/fs"
 	"github.com/stretchr/testify/require"
 )
+
+func TestOpenXattrsRecoversManifest(t *testing.T) {
+	root := t.TempDir()
+	db, err := openXattrs(root)
+	require.NoError(t, err)
+	require.NoError(t, db.Put([]byte("tag"), []byte("blue"), nil))
+	require.NoError(t, db.FlushMemdb())
+	require.NoError(t, db.Close())
+
+	// Damage only the active manifest, leaving the stored value intact.
+	dir := filepath.Join(root, "kbfs_fskit_xattrs")
+	current, err := os.ReadFile(filepath.Join(dir, "CURRENT"))
+	require.NoError(t, err)
+	require.NoError(t, os.Truncate(filepath.Join(dir, strings.TrimSpace(string(current))), 0))
+
+	db, err = openXattrs(root)
+	require.NoError(t, err)
+	defer db.Close()
+	value, err := db.Get([]byte("tag"), nil)
+	require.NoError(t, err)
+	require.Equal(t, []byte("blue"), value)
+}
+
+func TestOpenXattrsLocked(t *testing.T) {
+	root := t.TempDir()
+	db, err := openXattrs(root)
+	require.NoError(t, err)
+	defer db.Close()
+
+	_, err = openXattrs(root)
+	require.ErrorIs(t, err, syscall.EWOULDBLOCK)
+}
 
 type renameDir struct {
 	testDir
