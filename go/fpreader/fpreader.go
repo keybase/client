@@ -1,7 +1,7 @@
 // Package fpreader is a small, read-only KBFS client for the iOS
 // File Provider extension, which the system kills above 20 MB. It reads
-// team-keyed folders with keys the app has already verified (see Bundle),
-// and must not import libkbfs or start any part of the service.
+// folders with keys the app has already verified (see Bundle), and must
+// not import libkbfs or start any part of the service.
 package fpreader
 
 import (

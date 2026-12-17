@@ -42,13 +42,19 @@ type folderState struct {
 	path string
 	// loading is set for a folder the app listed but has no keys for yet.
 	loading bool
-	tlfID   tlf.ID
-	teamID  keybase1.TeamID
-	keys    map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey
+	// errMsg is why the app couldn't export the folder's keys.
+	errMsg string
+	tlfID  tlf.ID
+	// teamID is empty for a folder keyed to its members' devices.
+	teamID keybase1.TeamID
+	keys   map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey
 
-	root    data.DirEntry
-	rootAt  time.Time
+	root   data.DirEntry
+	rootAt time.Time
+	// writers and readers map each member to their device keys. Only a
+	// folder with no team has readers.
 	writers map[keybase1.UID][]string
+	readers map[keybase1.UID][]string
 }
 
 type reader struct {
@@ -163,6 +169,9 @@ func Reset() {
 }
 
 func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
+	if f.Error != "" {
+		return &folderState{path: f.Path, errMsg: f.Error}, nil
+	}
 	if f.TlfID == "" {
 		return &folderState{path: f.Path, loading: true}, nil
 	}
@@ -170,9 +179,13 @@ func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
 	if err != nil {
 		return nil, err
 	}
-	tid, err := keybase1.TeamIDFromString(f.TeamID)
-	if err != nil {
-		return nil, err
+	var tid keybase1.TeamID
+	if f.TeamID != "" {
+		if tid, err = keybase1.TeamIDFromString(f.TeamID); err != nil {
+			return nil, err
+		}
+	} else if id.Type() != tlf.Private {
+		return nil, errors.New("only private folders can have no team")
 	}
 	fs := &folderState{
 		path:    f.Path,
@@ -180,6 +193,7 @@ func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
 		teamID:  tid,
 		keys:    map[kbfsmd.KeyGen]kbfscrypto.TLFCryptKey{},
 		writers: map[keybase1.UID][]string{},
+		readers: map[keybase1.UID][]string{},
 	}
 	for gen, k := range f.Keys {
 		if len(k) != 32 {
@@ -191,6 +205,11 @@ func newFolderState(f Folder, users map[string][]string) (*folderState, error) {
 	}
 	for _, uid := range f.Writers {
 		fs.writers[keybase1.UID(uid)] = users[uid]
+	}
+	if tid.IsNil() {
+		for _, uid := range f.Readers {
+			fs.readers[keybase1.UID(uid)] = users[uid]
+		}
 	}
 	return fs, nil
 }
@@ -302,12 +321,41 @@ func (r *reader) username() kbun.NormalizedUsername {
 
 func (r *reader) uid() keybase1.UID { return keybase1.UID(r.bundle.UID) }
 
-// trusted reports whether key is one of the current device keys of uid, a
-// current writer of this folder. Metadata from a revoked device or a removed
-// writer is refused, even if it was written before the revocation or
+// trustedWriter reports whether key is one of the current device keys of uid,
+// a current writer of this folder. Metadata from a revoked device or a
+// removed member is refused, even if it was written before the revocation or
 // removal: telling those apart needs the merkle checks of the full client.
-func (fs *folderState) trusted(uid keybase1.UID, key kbfscrypto.VerifyingKey) bool {
+func (fs *folderState) trustedWriter(uid keybase1.UID, key kbfscrypto.VerifyingKey) bool {
 	return slices.Contains(fs.writers[uid], key.KID().String())
+}
+
+// trusted is like trustedWriter, but readers of a folder with no team count
+// too: they sign the metadata when they rekey it.
+func (fs *folderState) trusted(uid keybase1.UID, key kbfscrypto.VerifyingKey) bool {
+	return fs.trustedWriter(uid, key) || slices.Contains(fs.readers[uid], key.KID().String())
+}
+
+// checkMembers reports whether h, the handle a folder's metadata makes,
+// names exactly the writers and readers the app exported.
+func (fs *folderState) checkMembers(h tlf.Handle) error {
+	if h.HasUnresolvedUsers() {
+		return errors.New("folder has members who haven't joined Keybase")
+	}
+	same := func(ids []keybase1.UserOrTeamID, want map[keybase1.UID][]string) bool {
+		if len(ids) != len(want) {
+			return false
+		}
+		for _, id := range ids {
+			if _, ok := want[keybase1.UID(id)]; !ok || !id.IsUser() {
+				return false
+			}
+		}
+		return true
+	}
+	if !same(h.Writers, fs.writers) || !same(h.Readers, fs.readers) {
+		return errors.New("folder members changed; open Keybase")
+	}
+	return nil
 }
 
 // teamChecker answers kbfsmd's membership questions from the folder's
@@ -319,7 +367,7 @@ type teamChecker struct {
 func (c teamChecker) IsTeamWriter(_ context.Context, tid keybase1.TeamID, uid keybase1.UID,
 	key kbfscrypto.VerifyingKey, _ keybase1.OfflineAvailability,
 ) (bool, error) {
-	return tid == c.fs.teamID && c.fs.trusted(uid, key), nil
+	return !tid.IsNil() && tid == c.fs.teamID && c.fs.trustedWriter(uid, key), nil
 }
 
 func (c teamChecker) NoLongerTeamWriter(context.Context, keybase1.TeamID, tlf.Type, keybase1.UID,
@@ -331,7 +379,7 @@ func (c teamChecker) NoLongerTeamWriter(context.Context, keybase1.TeamID, tlf.Ty
 func (c teamChecker) IsTeamReader(_ context.Context, tid keybase1.TeamID, _ keybase1.UID,
 	_ keybase1.OfflineAvailability,
 ) (bool, error) {
-	return tid == c.fs.teamID, nil
+	return !tid.IsNil() && tid == c.fs.teamID, nil
 }
 
 // privateMetadata is the part of libkbfs.PrivateMetadata a reader needs;
@@ -375,17 +423,14 @@ func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry
 	if rmds.MD.MergedStatus() != kbfsmd.Merged || rmds.MD.BID() != kbfsmd.NullBranchID {
 		return data.DirEntry{}, errors.New("server sent an unmerged head")
 	}
-	if rmds.MD.TypeForKeying() != tlf.TeamKeying {
-		return data.DirEntry{}, errors.New("only team-keyed folders are supported")
+	var extra kbfsmd.ExtraMetadata
+	if fs.teamID.IsNil() && rmds.MD.TypeForKeying() == tlf.PrivateKeying {
+		if extra, err = r.keyBundlesLocked(ctx, mc, rmds.MD); err != nil {
+			return data.DirEntry{}, err
+		}
 	}
-	checker := teamChecker{fs: fs}
-	if err := rmds.IsValidAndSigned(ctx, codecHandle, checker, nil, keybase1.OfflineAvailability_NONE); err != nil {
-		return data.DirEntry{}, fmt.Errorf("metadata verification: %w", err)
-	}
-	// IsValidAndSigned checks the writer's key; the outer signature must be
-	// from a trusted device of the last modifying user too.
-	if !fs.trusted(rmds.MD.GetLastModifyingUser(), rmds.SigInfo.VerifyingKey) {
-		return data.DirEntry{}, errors.New("last changed from a device that is no longer trusted; open Keybase")
+	if err := fs.verifyHead(ctx, rmds, extra); err != nil {
+		return data.DirEntry{}, err
 	}
 	rev := rmds.MD.RevisionNumber()
 	if rev < r.revs[fs.tlfID] {
@@ -415,6 +460,77 @@ func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry
 	}
 	fs.root, fs.rootAt = pmd.Dir, time.Now()
 	return fs.root, nil
+}
+
+// verifyHead checks that rmds is validly signed by trusted devices of the
+// folder's members. extra holds the key bundles of version 3 metadata of a
+// folder with no team.
+func (fs *folderState) verifyHead(ctx context.Context, rmds *kbfsmd.RootMetadataSigned, extra kbfsmd.ExtraMetadata) error {
+	keying := tlf.TeamKeying
+	if fs.teamID.IsNil() {
+		keying = tlf.PrivateKeying
+	}
+	if rmds.MD.TypeForKeying() != keying {
+		return errors.New("folder keys changed; open Keybase")
+	}
+	if err := rmds.IsValidAndSigned(ctx, codecHandle, teamChecker{fs: fs}, extra, keybase1.OfflineAvailability_NONE); err != nil {
+		return fmt.Errorf("metadata verification: %w", err)
+	}
+	if keying == tlf.PrivateKeying {
+		// IsValidAndSigned checked the last writer and user against the
+		// members the metadata names; those must be the exported members,
+		// and the writer's key one of theirs.
+		h, err := rmds.MD.MakeBareTlfHandle(extra)
+		if err != nil {
+			return err
+		}
+		if err := fs.checkMembers(h); err != nil {
+			return err
+		}
+		if !fs.trustedWriter(rmds.MD.LastModifyingWriter(), rmds.WriterSigInfo.VerifyingKey) {
+			return errors.New("last written from a device that is no longer trusted; open Keybase")
+		}
+	}
+	// IsValidAndSigned checks a team writer's key; the outer signature must
+	// be from a trusted device of the last modifying user too.
+	if !fs.trusted(rmds.MD.GetLastModifyingUser(), rmds.SigInfo.VerifyingKey) {
+		return errors.New("last changed from a device that is no longer trusted; open Keybase")
+	}
+	return nil
+}
+
+// keyBundlesLocked fetches the key bundles that version 3 metadata of a
+// folder with no team refers to; older metadata embeds them.
+func (r *reader) keyBundlesLocked(ctx context.Context, mc *conn, md kbfsmd.RootMetadata) (kbfsmd.ExtraMetadata, error) {
+	if md.Version() < kbfsmd.SegregatedKeyBundlesVer {
+		return nil, nil
+	}
+	wkbID, rkbID := md.GetTLFWriterKeyBundleID(), md.GetTLFReaderKeyBundleID()
+	res, err := keybase1.MetadataClient{Cli: mc.cli}.GetKeyBundles(ctx, keybase1.GetKeyBundlesArg{
+		FolderID:       md.TlfID().String(),
+		WriterBundleID: wkbID.String(),
+		ReaderBundleID: rkbID.String(),
+	})
+	if err != nil {
+		r.md.close()
+		r.md = nil
+		return nil, err
+	}
+	if res.WriterBundle.Version != int(kbfsmd.SegregatedKeyBundlesVer) ||
+		res.ReaderBundle.Version != int(kbfsmd.SegregatedKeyBundlesVer) {
+		return nil, fmt.Errorf("unsupported key bundle versions %d and %d",
+			res.WriterBundle.Version, res.ReaderBundle.Version)
+	}
+	var wkb kbfsmd.TLFWriterKeyBundleV3
+	if err := codecHandle.Decode(res.WriterBundle.Bundle, &wkb); err != nil {
+		return nil, err
+	}
+	var rkb kbfsmd.TLFReaderKeyBundleV3
+	if err := codecHandle.Decode(res.ReaderBundle.Bundle, &rkb); err != nil {
+		return nil, err
+	}
+	// IsValidAndSigned checks both bundles against the IDs in md.
+	return kbfsmd.NewExtraMetadataV3(wkb, rkb, false, false), nil
 }
 
 // getBlockLocked fetches, checks, decrypts and decodes one block.
@@ -518,6 +634,9 @@ func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, 
 	}
 	if fs == nil {
 		return nil, data.DirEntry{}, errors.New("does not exist")
+	}
+	if fs.errMsg != "" {
+		return nil, data.DirEntry{}, errors.New(fs.errMsg)
 	}
 	if fs.loading {
 		return nil, data.DirEntry{}, errors.New("still loading; open Keybase")
