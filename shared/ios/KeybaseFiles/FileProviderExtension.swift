@@ -179,15 +179,17 @@ private func revision(_ dir: String) throws -> Int64 {
 }
 
 // What the working set last reported: each folder Files has listed with its
-// children's versions, and the revision of each top-level folder they were
-// last compared at. The anchor is epoch:counter; a new state gets a new epoch,
-// so anchors from before it expire.
+// children's versions, the revision of each top-level folder they were last
+// compared at, and when Files last used each top-level folder. The anchor is
+// epoch:counter; a new state gets a new epoch, so anchors from before it
+// expire. Fields added later must be optional so older files still decode.
 private struct ChangeState: Codable, Equatable {
   var epoch = UUID().uuidString
   var uid = ""
   var counter = 0
   var revisions: [String: Int64] = [:]
   var folders: [String: [String: String]] = [:]
+  var usedAt: [String: Date]?
 
   var anchor: NSFileProviderSyncAnchor { NSFileProviderSyncAnchor(Data("\(epoch):\(counter)".utf8)) }
 
@@ -198,7 +200,15 @@ private struct ChangeState: Codable, Equatable {
     }
     for key in revisions.keys where key == dir || key.hasPrefix(dir + "/") {
       revisions[key] = nil
+      usedAt?[key] = nil
     }
+  }
+
+  // Notes that Files used top, at most once an hour so lookups rarely write.
+  mutating func use(_ top: String) {
+    if let at = usedAt?[top], Date().timeIntervalSince(at) < 3600 { return }
+    usedAt = usedAt ?? [:]
+    usedAt?[top] = Date()
   }
 }
 
@@ -214,10 +224,7 @@ private func withChanges<T>(_ f: (inout ChangeState) throws -> T) rethrows -> T 
   defer { changesLock.unlock() }
   let loaded = (try? Data(contentsOf: changesURL)).flatMap { try? JSONDecoder().decode(ChangeState.self, from: $0) }
   var state = loaded ?? ChangeState()
-  configureLock.lock()
-  let uid = configuredUID
-  configureLock.unlock()
-  if let uid, state.uid != uid {
+  if let uid = currentUID(), state.uid != uid {
     state = ChangeState()
     state.uid = uid
   }
@@ -239,14 +246,28 @@ private func topFolder(_ path: String) -> String? {
 private func recordListing(_ dir: String, _ items: [Item]) {
   guard dir != rootPath else { return }
   let top = topFolder(dir)
-  let rev = top.flatMap { try? revision($0) }
+  // An older revision kept for the other folders it covers still holds:
+  // they haven't been compared since.
+  let rev = top.flatMap { top in withChanges { $0.revisions[top] } == nil ? try? revision(top) : nil }
   withChanges { state in
     state.folders[dir] = Dictionary(items.map { (($0.path as NSString).lastPathComponent, $0.version) },
                                     uniquingKeysWith: { a, _ in a })
-    // An older revision kept for the other folders it covers still holds:
-    // they haven't been compared since.
-    if let top, let rev, state.revisions[top] == nil { state.revisions[top] = rev }
+    if let top {
+      state.use(top)
+      if let rev, state.revisions[top] == nil { state.revisions[top] = rev }
+    }
   }
+}
+
+private func recordUse(_ path: String) {
+  guard let top = topFolder(path) else { return }
+  withChanges { $0.use(top) }
+}
+
+private func currentUID() -> String? {
+  configureLock.lock()
+  defer { configureLock.unlock() }
+  return configuredUID
 }
 
 private let signalLock = NSLock()
@@ -264,12 +285,18 @@ private func signalChanges(_ domain: NSFileProviderDomain) {
   }
 }
 
-// Re-lists the remembered folders whose top-level folder has a new revision,
-// and the ones above top-level folders, which cost no request.
+// Re-lists the remembered folders whose top-level folder Files used in the
+// last day and has a new revision, and the ones above top-level folders,
+// which cost no request. Folders in top-level folders not used for a day are
+// forgotten.
 private func changesSince(_ anchor: NSFileProviderSyncAnchor) throws
   -> (updated: [Item], deleted: [NSFileProviderItemIdentifier], anchor: NSFileProviderSyncAnchor)
 {
   try ensureConfigured()
+  let uid = currentUID()
+  // Thrown, so nothing is saved or reported, if the reader was configured for
+  // another account meanwhile.
+  let switched = NSError(domain: NSFileProviderErrorDomain, code: NSFileProviderError.serverUnreachable.rawValue)
   return try withChanges { state in
     guard anchor == state.anchor else { throw NSFileProviderError(.syncAnchorExpired) }
     var updated: [Item] = []
@@ -277,6 +304,10 @@ private func changesSince(_ anchor: NSFileProviderSyncAnchor) throws
     for (top, dirs) in Dictionary(grouping: state.folders.keys, by: topFolder) {
       var rev: Int64?
       if let top {
+        guard let at = state.usedAt?[top], Date().timeIntervalSince(at) < 24 * 3600 else {
+          state.drop(top)
+          continue
+        }
         guard let r = try? revision(top), r != state.revisions[top] else { continue }
         rev = r
       }
@@ -289,6 +320,12 @@ private func changesSince(_ anchor: NSFileProviderSyncAnchor) throws
           where err.domain == NSFileProviderErrorDomain && err.code == NSFileProviderError.noSuchItem.rawValue
         {
           deleted.insert(dir)
+          state.drop(dir)
+          continue
+        } catch let err as NSError
+          where (err.userInfo[NSUnderlyingErrorKey] as? NSError)?.localizedDescription.contains("not a directory") == true
+        {
+          // Replaced by a file, which its parent's listing reports.
           state.drop(dir)
           continue
         } catch {
@@ -309,11 +346,14 @@ private func changesSince(_ anchor: NSFileProviderSyncAnchor) throws
           state.drop(gone)
         }
       }
+      if currentUID() != uid { throw switched }
       // A folder that couldn't be listed is compared again next time.
       if let top, let rev, !failed, state.folders.keys.contains(where: { topFolder($0) == top }) {
         state.revisions[top] = rev
       }
     }
+    if currentUID() != uid { throw switched }
+    state.usedAt = state.usedAt?.filter { Date().timeIntervalSince($0.value) < 24 * 3600 }
     if !updated.isEmpty || !deleted.isEmpty { state.counter += 1 }
     return (updated, deleted.map { identifier(for: $0) }, state.anchor)
   }
@@ -420,6 +460,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       do {
         let e = try JSONDecoder().decode(Entry.self, from: Data(json.utf8))
         completionHandler(Item(path: p, entry: e), nil)
+        recordUse(p)
         signalChanges(self.domain)
       } catch {
         completionHandler(nil, error)
