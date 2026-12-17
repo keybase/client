@@ -124,7 +124,7 @@ const knownChannels: ReadonlySet<string> = new Set<Channel>([
 const knownActions: {[K in Action['type']]: true} = {
   DEVwriteMenuIcons: true, activeChanged: true, appStartedUp: true, clearNotificationGroup: true, closeRenderer: true, closeWindow: true,
   closeWindows: true, copyToClipboard: true, ctlQuit: true, darwinCopyToChatTempUploadFile: true,
-  darwinCopyToKBFSTempUploadFile: true, darwinFSKit: true, dumpNodeLogger: true, exitApp: true, getPathType: true,
+  darwinCopyToKBFSTempUploadFile: true, dumpNodeLogger: true, exitApp: true, getPathType: true,
   getRemoteProps: true, hideWindow: true, installCachedDokan: true, isDirectory: true, makeRenderer: true,
   openPathInFinder: true, openURL: true, quitApp: true, readImageFromClipboard: true,
   relaunchApp: true, rendererNewProps: true, requestWindowsStartService: true,

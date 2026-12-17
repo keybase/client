@@ -270,6 +270,18 @@ kb_yarn_modules() {
   echo "$stamp" > "$stamp_file"
 }
 
+# Only KeybaseFS.appex requires macOS 27. Keep the arm64 Go programs at
+# the installer's deployment target even when built with the macOS 27 SDK.
+kb_go_deployment_target() {
+  if [ "${PLATFORM:-}" = "darwin-arm64" ]; then
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.5}"
+    # Include the target in Go's cache key for both cgo and the final link.
+    local flag="-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+    export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} $flag"
+    export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} $flag"
+  fi
+}
+
 # kb_guard_go_cache
 # The release builds reuse the Go build cache (no `go build -a`), but the cache
 # doesn't key cgo objects on the macOS SDK headers and libraries. So on macOS,

@@ -15,12 +15,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// HasBundledFSKit reports whether this KBFS executable will use its app's
-// FSKit extension by default. Keep launchd and KBFS in agreement.
-func HasBundledFSKit(exe string) bool {
+// BundledFSKitPath returns the extension belonging to this executable, or
+// an empty path when this app or macOS version does not support FSKit.
+func BundledFSKitPath(exe string) string {
 	extension := filepath.Join(filepath.Dir(exe), "..", "..", "Extensions", "KeybaseFS.appex")
 	info, err := os.Stat(extension)
-	return err == nil && info.IsDir() && IsFSKitMac()
+	if err != nil || !info.IsDir() || !IsFSKitMac() {
+		return ""
+	}
+	return extension
+}
+
+// HasBundledFSKit reports whether KBFS will use FSKit by default.
+func HasBundledFSKit(exe string) bool {
+	return BundledFSKitPath(exe) != ""
 }
 
 // IsFSKitMac matches the Files tab's choice of Finder integration, even

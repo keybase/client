@@ -383,14 +383,12 @@ export type DriverStatusUnknown = Readonly<{
   type: DriverStatusType.Unknown
 }>
 
-export type FSKitStatus = 'unavailable' | 'unregistered' | 'disabled' | 'enabled' | 'mounted'
-
 export type DriverStatusDisabled = Readonly<{
   type: DriverStatusType.Disabled
   isEnabling: boolean
   // macOS only
   kextPermissionError: boolean
-  fsKit?: Exclude<FSKitStatus, 'mounted'> | 'error'
+  fsKit?: Exclude<RPCTypes.FSKitStatus, RPCTypes.FSKitStatus.mounted> | 'error'
 }>
 
 export type DriverStatusEnabled = Readonly<{

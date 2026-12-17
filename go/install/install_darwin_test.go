@@ -16,6 +16,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFSKitAutoInstallComponents(t *testing.T) {
+	contents := t.TempDir()
+	kbfs := filepath.Join(contents, "SharedSupport", "bin", "kbfs")
+	basic := []string{"cli", "updater", "service", "kbfs"}
+	legacy := []string{"cli", "updater", "service", "kbfs", "helper", "fuse", "mountdir", "redirector", "kbfs"}
+
+	require.Equal(t, basic, autoInstallComponents(kbfs, func() bool { return false }))
+	require.Equal(t, legacy, autoInstallComponents(kbfs, func() bool { return true }))
+
+	// An upgrade can leave an installed but unloaded kbfuse on disk.
+	require.NoError(t, os.MkdirAll(filepath.Join(contents, "Extensions", "KeybaseFS.appex"), 0o700))
+	queried := false
+	components := autoInstallComponents(kbfs, func() bool {
+		queried = true
+		return true
+	})
+	if sysutils.IsFSKitMac() {
+		require.False(t, queried)
+		require.Equal(t, basic, components)
+	} else {
+		require.Equal(t, legacy, components)
+	}
+}
+
 func TestFSKitRelaunchAfterEject(t *testing.T) {
 	tc := libkb.SetupTest(t, "TestFSKitRelaunchAfterEject", 1)
 	defer tc.Cleanup()

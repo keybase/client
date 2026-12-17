@@ -11,7 +11,6 @@ import {useRouterState} from '@/stores/router'
 import {installFakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
 import {installNavigation, makeRootState, uninstallNavigation} from '@/test/navigation'
-import KB2 from '@/util/electron'
 import {kbfsNotification} from '@/util/platform-specific/kbfs-notifications'
 import {resetAllStores} from '@/util/zustand'
 import {FsDaemonProvider} from './daemon'
@@ -69,7 +68,6 @@ const setupStatus = () => {
 afterEach(() => {
   cleanup()
   jest.restoreAllMocks()
-  delete KB2.functions.darwinFSKit
   uninstallNavigation()
   resetAllStores()
   // a reset keeps the nav state, as the navigator outlives an account; each test starts the app afresh
@@ -86,8 +84,8 @@ test('Finder checks the new mount even when KBFS restarts without a visible disc
   const {fake, initialized} = setupStatus()
   fake.answer('keybase.1.kbfsMount.GetCurrentMountDir', () => '/Volumes/Keybase (test)')
   fake.answer('keybase.1.kbfsMount.GetPreferredMountDirs', () => [])
-  const check = jest.fn().mockResolvedValueOnce('mounted').mockResolvedValue('disabled')
-  KB2.functions.darwinFSKit = check
+  const check = jest.fn().mockResolvedValueOnce(T.RPCGen.FSKitStatus.mounted).mockResolvedValue(T.RPCGen.FSKitStatus.disabled)
+  fake.answer('keybase.1.install.fsKit', check)
   render(
     <FsDaemonProvider>
       <SystemFileManagerIntegrationProvider>

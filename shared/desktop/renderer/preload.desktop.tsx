@@ -53,7 +53,6 @@ if (isRenderer) {
     ctlQuit: () => {
       ignorePromise(invoke({type: 'ctlQuit'}))
     },
-    darwinFSKit: async payload => invoke({payload, type: 'darwinFSKit'}),
     darwinCopyToChatTempUploadFile: async (dst: string, originalFilePath: string) => {
       if (!isDarwin) {
         throw new Error('Unsupported platform')

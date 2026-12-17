@@ -2,7 +2,7 @@ import * as React from 'react'
 import * as T from '@/constants/types'
 import * as Constants from '@/constants/fs'
 import logger from '@/logger'
-import KB2, {type FSKitRequest} from '@/util/electron'
+import KB2 from '@/util/electron'
 import {isWindows, pathSep, isDarwin, isFSKitMac} from '@/constants/platform'
 import {uint8ArrayToHex} from '@/util/uint8array'
 import {join} from '@/util/path'
@@ -98,12 +98,8 @@ export const openPathInSystemFileManagerDesktop = async (
   )
 }
 
-const requestFSKit = async (action: FSKitRequest['action']) => {
-  const mountDir = await T.RPCGen.kbfsMountGetCurrentMountDirRpcPromise()
-  const {darwinFSKit} = KB2.functions
-  if (!darwinFSKit) throw new Error('KeybaseFS is unavailable')
-  return darwinFSKit({action, mountDir})
-}
+const requestFSKit = async (action: keyof typeof T.RPCGen.FSKitAction) =>
+  T.RPCGen.installFsKitRpcPromise({action: T.RPCGen.FSKitAction[action]})
 
 export const refreshDriverStatusDesktop = async (
   action: 'initialStatus' | 'status' = 'status'
@@ -114,7 +110,7 @@ export const refreshDriverStatusDesktop = async (
   if (isFSKitMac) {
     try {
       const fsKit = await requestFSKit(action)
-      return fsKit === 'mounted'
+      return fsKit === T.RPCGen.FSKitStatus.mounted
         ? Constants.emptyDriverStatusEnabled
         : {...Constants.emptyDriverStatusDisabled, fsKit}
     } catch (error) {
@@ -160,7 +156,9 @@ export const afterDriverEnabledDesktop = async (
   }
   if (isFSKitMac) {
     const status = await requestFSKit(isRetry ? 'resume' : 'install')
-    return !isRetry && (status === 'disabled' || status === 'unregistered') ? 'fsKitSettings' : 'refresh'
+    return !isRetry && (status === T.RPCGen.FSKitStatus.disabled || status === T.RPCGen.FSKitStatus.unregistered)
+      ? 'fsKitSettings'
+      : 'refresh'
   }
   const {installCachedDokan} = KB2.functions
 

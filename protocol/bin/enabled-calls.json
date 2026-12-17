@@ -325,6 +325,7 @@
   "keybase.1.incomingShare.getIncomingShareItems": {"promise":true},
   "keybase.1.incomingShare.getPreference": {"promise":true},
   "keybase.1.incomingShare.setPreference": {"promise":true},
+  "keybase.1.install.fsKit": {"promise":true},
   "keybase.1.install.fuseStatus": {"promise":true},
   "keybase.1.install.installFuse": {"promise":true},
   "keybase.1.install.installKBFS": {"promise":true},

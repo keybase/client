@@ -10,11 +10,9 @@ import path from 'path'
 import {promisify} from 'util'
 import {spawn, execFile} from 'child_process'
 import startWinService from './start-win-service.desktop'
-import {handleFSKit} from './fskit.desktop'
 import {
   cacheRoot,
   isDarwin,
-  isFSKitMac,
   isLinux,
   isWindows,
   socketPath,
@@ -287,9 +285,6 @@ export const setupIPCHandlers = (deps: {
 
   const handleAction = async (event: Electron.IpcMainInvokeEvent, action: Action) => {
     switch (action.type) {
-      case 'darwinFSKit':
-        if (!isFSKitMac) return 'unavailable'
-        return handleFSKit(process.resourcesPath, action.payload)
       case 'uninstallDokan': {
         await uninstallDokan(action.payload.execPath)
         return

@@ -1472,18 +1472,18 @@ export const useFileManagerSetup = (driverStatus: T.FS.DriverStatus, invert = fa
     const instructions =
       'In System Settings → General → Login Items & Extensions → File System Extensions, turn on KeybaseFS. Then return to Keybase.'
     const setup = {
-      disabled: {body: `KeybaseFS is installed. ${instructions}`, buttonText: 'Open System Settings'},
-      enabled: {
+      [T.RPCGen.FSKitStatus.disabled]: {body: `KeybaseFS is installed. ${instructions}`, buttonText: 'Open System Settings'},
+      [T.RPCGen.FSKitStatus.enabled]: {
         body: 'KeybaseFS is enabled. Connect to access your Keybase files in Finder.',
         buttonText: 'Connect to Finder',
       },
       error: {body: `Couldn’t connect to KeybaseFS. ${instructions}`, buttonText: 'Try again'},
-      unavailable: {
+      [T.RPCGen.FSKitStatus.unavailable]: {
         body: 'This copy of Keybase is missing KeybaseFS. Install the latest Apple silicon version of Keybase.',
         buttonText: undefined,
       },
-      unregistered: {body: instructions, buttonText: 'Install KeybaseFS'},
-    }[driverStatus.fsKit ?? 'unregistered']
+      [T.RPCGen.FSKitStatus.unregistered]: {body: instructions, buttonText: 'Install KeybaseFS'},
+    }[driverStatus.fsKit ?? T.RPCGen.FSKitStatus.unregistered]
     return {
       ...setup,
       canContinue: !!setup.buttonText && !driverStatus.isEnabling,

@@ -385,34 +385,40 @@ func ServiceStatus(context Context, label ServiceLabel, wait time.Duration, log 
 	}
 }
 
-// InstallAuto installs everything it can without asking for privileges or
-// extensions. If the user has already installed Fuse, we install everything.
-func InstallAuto(context Context, binPath string, sourcePath string, timeout time.Duration, log Log) keybase1.InstallResult {
-	var components []string
-	status := KeybaseFuseStatus("", log)
-	if status.InstallStatus == keybase1.InstallStatus_INSTALLED {
-		components = []string{
-			ComponentNameCLI.String(),
-			ComponentNameUpdater.String(),
-			ComponentNameService.String(),
-			ComponentNameKBFS.String(),
+func autoInstallComponents(kbfsBinPath string, fuseInstalled func() bool) []string {
+	components := []string{
+		ComponentNameCLI.String(),
+		ComponentNameUpdater.String(),
+		ComponentNameService.String(),
+		ComponentNameKBFS.String(),
+	}
+	// A previous macOS installation may have left kbfuse installed. With
+	// FSKit, KBFS handles the mount directory after checking enablement.
+	if !sysutils.HasBundledFSKit(kbfsBinPath) && fuseInstalled() {
+		components = append(components,
 			ComponentNameHelper.String(),
 			ComponentNameFuse.String(),
 			ComponentNameMountDir.String(),
 			ComponentNameRedirector.String(),
 			ComponentNameKBFS.String(),
-		}
-	} else {
-		components = []string{
-			ComponentNameCLI.String(),
-			ComponentNameUpdater.String(),
-			ComponentNameService.String(),
-			ComponentNameKBFS.String(),
-		}
+		)
 	}
+	return components
+}
 
-	log.Info("InstallAuto: fuseInstallStatus=%v timeout=%s components=%v binPath=%q",
-		status.InstallStatus, timeout, components, binPath)
+// InstallAuto installs the core services and maintains existing legacy FUSE installations.
+func InstallAuto(context Context, binPath string, sourcePath string, timeout time.Duration, log Log) keybase1.InstallResult {
+	kbfsBinPath, err := KBFSBinPath(context.GetRunMode(), binPath)
+	if err != nil {
+		return newInstallResult([]keybase1.ComponentResult{componentResult(ComponentNameKBFS.String(), err)})
+	}
+	components := autoInstallComponents(kbfsBinPath, func() bool {
+		status := KeybaseFuseStatus("", log)
+		log.Debug("InstallAuto: fuseInstallStatus=%v", status.InstallStatus)
+		return status.InstallStatus == keybase1.InstallStatus_INSTALLED
+	})
+
+	log.Info("InstallAuto: timeout=%s components=%v binPath=%q", timeout, components, binPath)
 
 	// A force unmount is needed to change from one mountpoint to another
 	// if the mount is in use after an upgrade, and install-auto is

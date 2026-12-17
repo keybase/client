@@ -25,6 +25,10 @@ func NewInstallHandler(xp rpc.Transporter, g *libkb.GlobalContext) *InstallHandl
 	}
 }
 
+func (h *InstallHandler) FsKit(ctx context.Context, action keybase1.FSKitAction) (keybase1.FSKitStatus, error) {
+	return install.FSKit(ctx, h.G(), action, h.G().Log)
+}
+
 func (h *InstallHandler) FuseStatus(_ context.Context, arg keybase1.FuseStatusArg) (keybase1.FuseStatus, error) {
 	status := install.KeybaseFuseStatus(arg.BundleVersion, h.G().Log)
 	return status, nil

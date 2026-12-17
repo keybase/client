@@ -21,8 +21,11 @@ import (
 	"github.com/keybase/client/go/kbfs/libfs"
 	"github.com/keybase/client/go/kbfs/libfuse/internal/fskit"
 	"github.com/keybase/client/go/kbfs/libkbfs"
+	"github.com/keybase/client/go/kbfs/sysutils"
 	"github.com/keybase/client/go/logger"
 	kbmount "github.com/keybase/client/go/mounter"
+	"github.com/keybase/client/go/protocol/keybase1"
+	"github.com/keybase/client/go/utils"
 )
 
 func startMounting(ctx context.Context,
@@ -42,9 +45,26 @@ func startMounting(ctx context.Context,
 				return err
 			}
 		}
-		// macOS removes the default mount directory under /Volumes on eject.
+		// The default directory is missing both after eject and on a fresh
+		// install. Creating it can prompt for administrator authorization.
 		if options.MountPoint == kbCtx.GetEnv().GetMountDirDefault() {
 			if _, err := os.Lstat(options.MountPoint); errors.Is(err, os.ErrNotExist) {
+				exe, err := utils.BinPath()
+				if err != nil {
+					return err
+				}
+				status, err := libnativeinstaller.FSKitStatus(sysutils.BundledFSKitPath(exe))
+				if err != nil {
+					log.Warning("Skipping FSKit mount directory creation: %v", err)
+					return err
+				}
+				if status != keybase1.FSKitStatus_ENABLED {
+					log.Debug("Skipping FSKit mount directory creation: %s", status)
+					return fmt.Errorf("KeybaseFS is not enabled: %s", status)
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if err := libnativeinstaller.InstallMountDir(kbCtx.GetRunMode(), log); err != nil {
 					return fmt.Errorf("create FSKit mount directory %q: %w", options.MountPoint, err)
 				}

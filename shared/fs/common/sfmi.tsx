@@ -334,7 +334,7 @@ export const SystemFileManagerIntegrationProvider = ({
         driverKextPermissionError,
         () => {
           waitingForFSKit.current = true
-          setDriverStatus({...Constants.emptyDriverStatusDisabled, fsKit: 'disabled'})
+          setDriverStatus({...Constants.emptyDriverStatusDisabled, fsKit: T.RPCGen.FSKitStatus.disabled})
         },
         refreshDriverStatus,
         error => {

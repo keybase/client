@@ -76,6 +76,25 @@ protocol install {
     Status status;
   }
 
+  enum FSKitAction {
+    STATUS_0,
+    INITIAL_STATUS_1,
+    INSTALL_2,
+    RESUME_3,
+    SETTINGS_4
+  }
+
+  enum FSKitStatus {
+    UNAVAILABLE_0,
+    UNREGISTERED_1,
+    DISABLED_2,
+    ENABLED_3,
+    MOUNTED_4
+  }
+
+  /** Check or set up Finder integration for the running app's KeybaseFS extension. */
+  FSKitStatus fsKit(FSKitAction action);
+
   /*
     Return status for Fuse install.
     If you specify bundleVersion, it will tell you if an upgrade is needed.

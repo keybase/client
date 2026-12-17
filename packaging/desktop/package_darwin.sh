@@ -171,11 +171,6 @@ package_app() { (
 		codesign --verify --strict "$KBFSKIT_APPEX"
 		mkdir -p "$out_dir/$app_name.app/Contents/Extensions"
 		ditto "$KBFSKIT_APPEX" "$out_dir/$app_name.app/Contents/Extensions/KeybaseFS.appex"
-		local settings="$shared_support_dir/bin/keybase-fskit"
-		xcrun swiftc -parse-as-library -O -target arm64-apple-macos27.0 \
-			"$client_dir/osx/KBFSKit/Settings.swift" -o "$settings"
-		PLATFORM="$platform" kb_sign_binary "$settings"
-		codesign --verify --strict "$settings"
 	fi
 	mkdir -p "$resources_dir"
 	echo "Copying icons"
