@@ -502,6 +502,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
     KbEmitAppLifecycle("active")
     Keybasego.KeybaseFPRefreshFolderKeys()
     fileProviderHost.signalChanges()
+    fileProviderHost.evictUnused()
   }
 
   override func applicationWillEnterForeground(_ application: UIApplication) {
@@ -557,6 +558,30 @@ private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHos
     }
   }
 
+  // Makes the files Files downloaded dataless again once the extension's
+  // record says they are due. Only the extension writes that record; it drops
+  // a file's entry when it next finds the file evicted.
+  func evictUnused() {
+    queue.async {
+      guard UserDefaults.standard.string(forKey: self.shownForKey) != nil,
+            let manager = NSFileProviderManager(for: self.domain),
+            let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase"),
+            let data = try? Data(contentsOf: group.appendingPathComponent(self.changesPath)),
+            let evictAt = (try? JSONDecoder().decode(EvictRecord.self, from: data))?.evictAt
+      else { return }
+      let now = Date()
+      for (id, at) in evictAt where at <= now {
+        manager.evictItem(identifier: NSFileProviderItemIdentifier(id)) { _ in }
+      }
+    }
+  }
+
+  private let changesPath = "Library/Application Support/fileprovider-home/changes.json"
+
+  private struct EvictRecord: Decodable {
+    let evictAt: [String: Date]?
+  }
+
   private var exportTask: UIBackgroundTaskIdentifier = .invalid
 
   // Asks iOS for time to finish an export if the app leaves the foreground;
@@ -600,8 +625,7 @@ private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHos
       }
       // The extension's record of what Files was shown goes with the location.
       if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase") {
-        try? FileManager.default.removeItem(
-          at: group.appendingPathComponent("Library/Application Support/fileprovider-home/changes.json"))
+        try? FileManager.default.removeItem(at: group.appendingPathComponent(changesPath))
       }
       UserDefaults.standard.removeObject(forKey: shownForKey)
     }

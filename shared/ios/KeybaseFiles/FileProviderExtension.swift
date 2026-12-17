@@ -182,7 +182,9 @@ private func revision(_ dir: String) throws -> Int64 {
 // children's versions, the revision of each top-level folder they were last
 // compared at, and when Files last used each top-level folder. The anchor is
 // epoch:counter; a new state gets a new epoch, so anchors from before it
-// expire. Fields added later must be optional so older files still decode.
+// expire. evictAt holds when each file Files downloaded becomes due for
+// eviction; the app reads it too. Fields added later must be optional so older
+// files still decode.
 private struct ChangeState: Codable, Equatable {
   var epoch = UUID().uuidString
   var uid = ""
@@ -190,6 +192,7 @@ private struct ChangeState: Codable, Equatable {
   var revisions: [String: Int64] = [:]
   var folders: [String: [String: String]] = [:]
   var usedAt: [String: Date]?
+  var evictAt: [String: Date]?
 
   var anchor: NSFileProviderSyncAnchor { NSFileProviderSyncAnchor(Data("\(epoch):\(counter)".utf8)) }
 
@@ -272,6 +275,48 @@ private func currentUID() -> String? {
 
 private let signalLock = NSLock()
 private var lastSignal = Date.distantPast
+private var lastEvict = Date.distantPast
+
+// How long a downloaded file stays on the phone after Files last fetched or
+// used it.
+private let evictAfter: TimeInterval = 24 * 3600
+
+// Restarts the eviction clock of a downloaded file; with onlyListed, only if
+// it is already listed, so files that were never downloaded aren't added.
+private func restartEvictClock(_ id: NSFileProviderItemIdentifier, onlyListed: Bool = false) {
+  withChanges { state in
+    if onlyListed, state.evictAt?[id.rawValue] == nil { return }
+    state.evictAt = state.evictAt ?? [:]
+    state.evictAt?[id.rawValue] = Date().addingTimeInterval(evictAfter)
+  }
+}
+
+// Makes the downloaded files that are due dataless again, at most every
+// 10 min. A file that is open or fails to evict stays listed and is tried
+// again next time.
+private func evictUnused(_ domain: NSFileProviderDomain) {
+  signalLock.lock()
+  let due = Date().timeIntervalSince(lastEvict) >= 600
+  if due { lastEvict = Date() }
+  signalLock.unlock()
+  guard due, let manager = NSFileProviderManager(for: domain) else { return }
+  let now = Date()
+  let expired = withChanges { $0.evictAt?.filter { $0.value <= now } ?? [:] }
+  for (id, at) in expired {
+    manager.evictItem(identifier: NSFileProviderItemIdentifier(id)) { err in
+      if let err = err as NSError?,
+         err.domain != NSFileProviderErrorDomain || err.code != NSFileProviderError.noSuchItem.rawValue
+      {
+        log.info("evict: \(err.domain, privacy: .public) \(err.code)")
+        return
+      }
+      // Kept if fetched again meanwhile.
+      withChanges { state in
+        if state.evictAt?[id] == at { state.evictAt?[id] = nil }
+      }
+    }
+  }
+}
 
 // Asks the system to fetch the working set's changes, at most every 30 s.
 private func signalChanges(_ domain: NSFileProviderDomain) {
@@ -386,6 +431,7 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
         observer.finishEnumerating(upTo: nil)
         recordListing(dir, items)
         signalChanges(self.domain)
+        evictUnused(self.domain)
       } catch {
         observer.finishEnumeratingWithError(error)
       }
@@ -462,6 +508,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         completionHandler(Item(path: p, entry: e), nil)
         recordUse(p)
         signalChanges(self.domain)
+        evictUnused(self.domain)
       } catch {
         completionHandler(nil, error)
       }
@@ -495,6 +542,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         ?? Entry(name: dest.lastPathComponent, isDir: false, size: 0, mtimeMs: 0)
       log.info("fetch \(p): \(entry.size) bytes in \(Date().timeIntervalSince(start), privacy: .public)s")
       progress.completedUnitCount = 1
+      restartEvictClock(itemIdentifier)
       completionHandler(dest, Item(path: p, entry: entry), nil)
     }
     return progress
@@ -511,7 +559,22 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                   changedFields: NSFileProviderItemFields, contents newContents: URL?,
                   options: NSFileProviderModifyItemOptions = [], request: NSFileProviderRequest,
                   completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void) -> Progress {
-    completionHandler(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
+    // Opening a downloaded file restarts its eviction clock. Nothing else can
+    // change: the location is read-only.
+    guard changedFields.contains(.lastUsedDate), (item.lastUsedDate ?? nil) != nil else {
+      completionHandler(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
+      return Progress()
+    }
+    DispatchQueue.global(qos: .utility).async {
+      try? ensureConfigured()
+      restartEvictClock(item.itemIdentifier, onlyListed: true)
+      if changedFields == .lastUsedDate {
+        // Returning the item as the system sent it accepts the new date.
+        completionHandler(item, [], false, nil)
+      } else {
+        completionHandler(nil, [], false, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
+      }
+    }
     return Progress()
   }
 
