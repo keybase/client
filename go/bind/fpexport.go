@@ -525,6 +525,8 @@ func fpVerifiedHead(ctx context.Context, f *fpreader.Folder) {
 	if err != nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	head, err := (*cfg).MDOps().GetForTLF(ctx, id, nil)
 	if err != nil {
 		log("fileprovider: verifying a folder's head: %v", err)

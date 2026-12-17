@@ -504,11 +504,19 @@ func (fs *folderState) verifyHead(ctx context.Context, rmds *kbfsmd.RootMetadata
 	if rmds.MD.TypeForKeying() != keying {
 		return errors.New("folder keys changed; open Keybase")
 	}
+	// For the head the app verified, the trust root is the metadata ID the
+	// app exported, a hash of the content, not the signing keys: any key of a
+	// current member is accepted, and the signatures must still verify.
 	anyKey, err := fs.verifiedByApp(rmds.MD)
 	if err != nil {
 		return err
 	}
 	if err := rmds.IsValidAndSigned(ctx, codecHandle, teamChecker{fs: fs, anyKey: anyKey}, extra, keybase1.OfflineAvailability_NONE); err != nil {
+		if keying == tlf.TeamKeying && !anyKey {
+			// The writer's key may be from a device revoked since; the app
+			// can verify that.
+			return fmt.Errorf("metadata verification: %w; open Keybase", err)
+		}
 		return fmt.Errorf("metadata verification: %w", err)
 	}
 	if keying == tlf.PrivateKeying {

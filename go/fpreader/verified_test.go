@@ -62,7 +62,9 @@ func TestTeamHeadVerifiedByApp(t *testing.T) {
 
 	head := signedTeamHead(t, id, 2, 1, revokedKey)
 	fs := teamFolder(t, id)
-	require.ErrorContains(t, fs.verifyHead(ctx, head, nil), "Invalid modifying writer")
+	err := fs.verifyHead(ctx, head, nil)
+	require.ErrorContains(t, err, "Invalid modifying writer")
+	require.ErrorContains(t, err, "open Keybase")
 	verifiedBy(t, fs, head.MD)
 	require.NoError(t, fs.verifyHead(ctx, head, nil))
 
