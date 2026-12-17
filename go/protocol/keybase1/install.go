@@ -322,13 +322,17 @@ type FuseStatusArg struct {
 	BundleVersion string `codec:"bundleVersion" json:"bundleVersion"`
 }
 
-type InstallFuseArg struct{}
+type InstallFuseArg struct {
+}
 
-type InstallKBFSArg struct{}
+type InstallKBFSArg struct {
+}
 
-type UninstallKBFSArg struct{}
+type UninstallKBFSArg struct {
+}
 
-type InstallCommandLinePrivilegedArg struct{}
+type InstallCommandLinePrivilegedArg struct {
+}
 
 type InstallInterface interface {
 	// Check or set up Finder integration for the running app's KeybaseFS extension.
