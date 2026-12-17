@@ -366,275 +366,337 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 	}
 	switch r.Op {
 	case "access":
-		if r.Mode == nil || *r.Mode&^0o7 != 0 {
-			return syscall.EINVAL
-		}
-		if *r.Mode != 0 {
-			if err := checkAccess(ctx, n, *r.Mode); err != nil {
-				return err
-			}
-		}
-		if r.DeleteItem {
-			if err := s.checkDeleteChild(ctx, s.node(item.parent)); err != nil {
-				return err
-			}
-		}
-		if r.DeleteChild {
-			return s.checkDeleteChild(ctx, item)
-		}
+		return s.access(ctx, item, r)
 	case "sync":
-		var firstErr error
-		s.mu.RLock()
-		ids := slices.Collect(maps.Keys(s.dirty))
-		s.mu.RUnlock()
-		for _, id := range ids {
-			if err := s.syncFile(ctx, id); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		return firstErr
+		return s.syncVolume(ctx)
 	case "release":
-		if err := s.syncFile(ctx, r.ID); err != nil {
-			return err
-		}
-		if h, ok := n.(fs.HandleReleaser); ok {
-			return h.Release(ctx, &fuse.ReleaseRequest{})
-		}
+		return s.release(ctx, n, r.ID)
 	case "refresh":
-		names, err := s.pathComponents(r.ID)
-		if err != nil {
-			return err
-		}
-		s.refresh(filepath.Join(names...))
+		return s.refreshItem(r.ID)
 	case "getxattr", "setxattr", "listxattr":
 		return s.xattr(ctx, r, out)
 	case "statfs":
-		out.Stats = &fuse.StatfsResponse{}
-		return s.fs.Statfs(ctx, &fuse.StatfsRequest{Header: fuse.Header{Pid: uint32(os.Getpid())}}, out.Stats)
+		return s.statfs(ctx, out)
 	case "getattr":
 		out.Attr, err = attributes(ctx, item, r.ID, "")
+		return err
 	case "lookup":
-		if r.Name == "" {
-			return syscall.EINVAL
-		}
-		out.Attr, err = s.child(ctx, r.ID, r.Name, nil)
+		return s.lookup(ctx, r, out)
 	case "readdir":
-		out.Parent = item.parent
-		dir, ok := n.(fs.HandleReadDirAller)
-		if !ok {
-			return syscall.ENOTDIR
-		}
-		entries, err := dir.ReadDirAll(ctx)
-		if err != nil {
-			return err
-		}
-		// Dir.ReadDirAll iterates a map. Cookies need a reproducible order.
-		slices.SortFunc(entries, func(a, b fuse.Dirent) int { return strings.Compare(a.Name, b.Name) })
-		out.Entries = make([]attr, 0, len(entries))
-		for _, e := range entries {
-			if !r.NamesOnly {
-				a, err := s.child(ctx, r.ID, e.Name, nil)
-				if err == nil {
-					out.Entries = append(out.Entries, *a)
-					continue
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if errno(err) == syscall.ENOENT {
-					continue
-				}
-			}
-			// ReadDirAll already gave us the name and type. A failure
-			// identifying one favorite must not hide the other entries.
-			kind := "file"
-			switch e.Type {
-			case fuse.DT_Dir:
-				kind = "directory"
-			case fuse.DT_Link:
-				kind = "symlink"
-			}
-			id := s.reserveID(entry{r.ID, e.Name})
-			out.Entries = append(out.Entries, attr{ID: id, Parent: r.ID, Name: e.Name, Kind: kind, Partial: true})
-		}
+		return s.readDir(ctx, item, r, out)
 	case "readlink":
-		link, ok := n.(fs.NodeReadlinker)
-		if !ok {
-			return syscall.EINVAL
-		}
-		out.Target, err = link.Readlink(ctx, &fuse.ReadlinkRequest{})
+		return readlink(ctx, n, out)
 	case "read":
 		out.Data, err = read(ctx, n, r)
+		return err
 	case "write":
-		writer, ok := n.(fs.HandleWriter)
-		if !ok {
-			return syscall.EACCES
-		}
-		if r.Offset < 0 {
-			return syscall.EINVAL
-		}
-		var resp fuse.WriteResponse
-		if err := writer.Write(ctx, &fuse.WriteRequest{Offset: r.Offset, Data: r.Data}, &resp); err != nil {
-			return err
-		}
-		out.Count = resp.Size
-		if resp.Size > 0 {
-			s.markDirty(r.ID, n)
-		}
+		return s.write(ctx, n, r, out)
 	case "setattr":
-		set, ok := n.(fs.NodeSetattrer)
-		if !ok {
-			// O_TRUNC precedes a write to a KBFS control file. These
-			// zero-length nodes act only on Write and have no Setattr.
-			_, writable := n.(fs.HandleWriter)
-			if !writable || r.Size == nil || *r.Size != 0 || r.Mode != nil || r.Mtime != nil {
-				return syscall.ENOTSUP
-			}
-			out.Attr, err = attributes(ctx, item, r.ID, "")
-			if err == nil && (out.Attr.Kind != "file" || out.Attr.Size != 0) {
-				return syscall.ENOTSUP
-			}
-			return err
-		}
-		var req fuse.SetattrRequest
-		if r.Size != nil {
-			req.Valid |= fuse.SetattrSize
-			req.Size = *r.Size
-		}
-		if r.Mode != nil {
-			req.Valid |= fuse.SetattrMode
-			req.Mode = os.FileMode(*r.Mode)
-		}
-		if r.Mtime != nil {
-			req.Valid |= fuse.SetattrMtime
-			req.Mtime = time.Unix(0, *r.Mtime)
-		}
-		if err := set.Setattr(ctx, &req, &fuse.SetattrResponse{}); err != nil {
-			return err
-		}
-		s.markDirty(r.ID, n)
-		out.Attr, err = attributes(ctx, item, r.ID, "")
+		return s.setattr(ctx, item, r, out)
 	case "create", "mkdir", "symlink":
-		if r.Mode == nil || r.Name == "" {
-			return syscall.EINVAL
-		}
-		parent, err := s.xattrPath(ctx, r.ID)
-		if err != nil {
-			return err
-		}
-		var child fs.Node
-		switch r.Op {
-		case "symlink":
-			dir, ok := n.(fs.NodeSymlinker)
-			if !ok {
-				return syscall.ENOTSUP
-			}
-			child, err = dir.Symlink(ctx, &fuse.SymlinkRequest{NewName: r.Name, Target: r.Target})
-		case "mkdir":
-			dir, ok := n.(fs.NodeMkdirer)
-			if !ok {
-				return syscall.EACCES
-			}
-			child, err = dir.Mkdir(ctx, &fuse.MkdirRequest{Name: r.Name, Mode: os.FileMode(*r.Mode)})
-		case "create":
-			dir, ok := n.(fs.NodeCreater)
-			if !ok {
-				return syscall.EACCES
-			}
-			// FSKit doesn't pass open flags here. KBFS already rejects
-			// existing names. Forcing O_EXCL would pull remote updates
-			// instead of allowing a concurrent create to be merged.
-			child, _, err = dir.Create(ctx, &fuse.CreateRequest{
-				Name: r.Name, Mode: os.FileMode(*r.Mode), Flags: fuse.OpenCreate | fuse.OpenReadWrite,
-			}, &fuse.CreateResponse{})
-		}
-		if err != nil {
-			return err
-		}
-		// The name exists now, even if reading attributes fails.
-		s.markDirty(r.ID, n)
-		out.Attr, err = s.child(ctx, r.ID, r.Name, child)
-		return errors.Join(err, s.moveXattrs(nil, childPath(parent, r.Name)))
+		return s.create(ctx, n, r, out)
 	case "remove", "rmdir":
-		if r.Name == "" {
-			return syscall.EINVAL
-		}
-		dir, ok := n.(fs.NodeRemover)
-		if !ok {
-			return syscall.EACCES
-		}
-		req := &fuse.RemoveRequest{Name: r.Name, Dir: r.Op == "rmdir"}
-		if s.fs.IsFolderList(n) {
-			// Unfavoriting leaves the folder, its children and their local xattrs intact.
-			return dir.Remove(ctx, req)
-		}
-		parent, err := s.xattrPath(ctx, r.ID)
-		if err != nil {
-			return err
-		}
-		if err := dir.Remove(ctx, req); err != nil {
-			return err
-		}
-		s.mu.Lock()
-		delete(s.ids, entry{r.ID, r.Name})
-		s.mu.Unlock()
-		s.markDirty(r.ID, n)
-		// The name is gone. Reporting failure can make macOS reopen the
-		// unlinked node instead of creating a new file at the same path.
-		if err := s.moveXattrs(nil, childPath(parent, r.Name)); err != nil {
-			// Retrying later could delete attributes of a replacement file.
-			logger.New("fskit").CWarningf(ctx, "Deleting local extended attributes after %s failed: %v", r.Op, err)
-		}
-		return nil
+		return s.remove(ctx, n, r)
 	case "rename":
-		if r.Name == "" || r.NewName == "" {
-			return syscall.EINVAL
-		}
-		dir, ok := n.(fs.NodeRenamer)
-		if !ok {
-			return syscall.EACCES
-		}
-		dst := s.node(r.NewParent)
-		if dst == nil {
-			return syscall.ESTALE
-		}
-		old := entry{r.ID, r.Name}
-		s.mu.RLock()
-		id := s.ids[old]
-		src := s.nodes[id]
-		s.mu.RUnlock()
-		if src == nil {
-			return syscall.ENOENT
-		}
-		srcPath, err := s.xattrPath(ctx, r.ID)
-		if err != nil {
-			return err
-		}
-		dstPath, err := s.xattrPath(ctx, r.NewParent)
-		if err != nil {
-			return err
-		}
-		if err := dir.Rename(ctx, &fuse.RenameRequest{OldName: r.Name, NewName: r.NewName}, dst.Node); err != nil {
-			return err
-		}
-		moved := *src
-		moved.parent, moved.name = r.NewParent, r.NewName
-		s.mu.Lock()
-		delete(s.ids, old)
-		s.ids[entry{r.NewParent, r.NewName}] = id
-		s.nodes[id] = &moved
-		s.mu.Unlock()
-		// Both directories are in the same folder branch. Fsync covers both.
-		s.markDirty(r.ID, n)
-		// The rename already took effect. Reporting failure here can make
-		// macOS reopen the unlinked destination on the next save.
-		if err := s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName)); err != nil {
-			// Don't retry a path-based move after either name may have been reused.
-			logger.New("fskit").CWarningf(ctx, "Moving local extended attributes after rename failed: %v", err)
-		}
-		return nil
+		return s.rename(ctx, n, r)
 	default:
 		return syscall.ENOTSUP
 	}
+}
+
+func (s *server) access(ctx context.Context, item *node, r request) error {
+	if r.Mode == nil || *r.Mode&^0o7 != 0 {
+		return syscall.EINVAL
+	}
+	if *r.Mode != 0 {
+		if err := checkAccess(ctx, item.Node, *r.Mode); err != nil {
+			return err
+		}
+	}
+	if r.DeleteItem {
+		if err := s.checkDeleteChild(ctx, s.node(item.parent)); err != nil {
+			return err
+		}
+	}
+	if r.DeleteChild {
+		return s.checkDeleteChild(ctx, item)
+	}
+	return nil
+}
+
+func (s *server) syncVolume(ctx context.Context) error {
+	var firstErr error
+	s.mu.RLock()
+	ids := slices.Collect(maps.Keys(s.dirty))
+	s.mu.RUnlock()
+	for _, id := range ids {
+		if err := s.syncFile(ctx, id); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (s *server) release(ctx context.Context, n fs.Node, id uint64) error {
+	if err := s.syncFile(ctx, id); err != nil {
+		return err
+	}
+	if h, ok := n.(fs.HandleReleaser); ok {
+		return h.Release(ctx, &fuse.ReleaseRequest{})
+	}
+	return nil
+}
+
+func (s *server) refreshItem(id uint64) error {
+	names, err := s.pathComponents(id)
+	if err != nil {
+		return err
+	}
+	s.refresh(filepath.Join(names...))
+	return nil
+}
+
+func (s *server) statfs(ctx context.Context, out *response) error {
+	out.Stats = &fuse.StatfsResponse{}
+	return s.fs.Statfs(ctx, &fuse.StatfsRequest{Header: fuse.Header{Pid: uint32(os.Getpid())}}, out.Stats)
+}
+
+func (s *server) lookup(ctx context.Context, r request, out *response) (err error) {
+	if r.Name == "" {
+		return syscall.EINVAL
+	}
+	out.Attr, err = s.child(ctx, r.ID, r.Name, nil)
 	return err
+}
+
+func (s *server) readDir(ctx context.Context, item *node, r request, out *response) error {
+	out.Parent = item.parent
+	dir, ok := item.Node.(fs.HandleReadDirAller)
+	if !ok {
+		return syscall.ENOTDIR
+	}
+	entries, err := dir.ReadDirAll(ctx)
+	if err != nil {
+		return err
+	}
+	// Dir.ReadDirAll iterates a map. Cookies need a reproducible order.
+	slices.SortFunc(entries, func(a, b fuse.Dirent) int { return strings.Compare(a.Name, b.Name) })
+	out.Entries = make([]attr, 0, len(entries))
+	for _, e := range entries {
+		if !r.NamesOnly {
+			a, err := s.child(ctx, r.ID, e.Name, nil)
+			if err == nil {
+				out.Entries = append(out.Entries, *a)
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errno(err) == syscall.ENOENT {
+				continue
+			}
+		}
+		// ReadDirAll already gave us the name and type. A failure
+		// identifying one favorite must not hide the other entries.
+		kind := "file"
+		switch e.Type {
+		case fuse.DT_Dir:
+			kind = "directory"
+		case fuse.DT_Link:
+			kind = "symlink"
+		}
+		id := s.reserveID(entry{r.ID, e.Name})
+		out.Entries = append(out.Entries, attr{ID: id, Parent: r.ID, Name: e.Name, Kind: kind, Partial: true})
+	}
+	return nil
+}
+
+func readlink(ctx context.Context, n fs.Node, out *response) (err error) {
+	link, ok := n.(fs.NodeReadlinker)
+	if !ok {
+		return syscall.EINVAL
+	}
+	out.Target, err = link.Readlink(ctx, &fuse.ReadlinkRequest{})
+	return err
+}
+
+func (s *server) write(ctx context.Context, n fs.Node, r request, out *response) error {
+	writer, ok := n.(fs.HandleWriter)
+	if !ok {
+		return syscall.EACCES
+	}
+	if r.Offset < 0 {
+		return syscall.EINVAL
+	}
+	var resp fuse.WriteResponse
+	if err := writer.Write(ctx, &fuse.WriteRequest{Offset: r.Offset, Data: r.Data}, &resp); err != nil {
+		return err
+	}
+	out.Count = resp.Size
+	if resp.Size > 0 {
+		s.markDirty(r.ID, n)
+	}
+	return nil
+}
+
+func (s *server) setattr(ctx context.Context, item *node, r request, out *response) (err error) {
+	n := item.Node
+	set, ok := n.(fs.NodeSetattrer)
+	if !ok {
+		// O_TRUNC precedes a write to a KBFS control file. These
+		// zero-length nodes act only on Write and have no Setattr.
+		_, writable := n.(fs.HandleWriter)
+		if !writable || r.Size == nil || *r.Size != 0 || r.Mode != nil || r.Mtime != nil {
+			return syscall.ENOTSUP
+		}
+		out.Attr, err = attributes(ctx, item, r.ID, "")
+		if err == nil && (out.Attr.Kind != "file" || out.Attr.Size != 0) {
+			return syscall.ENOTSUP
+		}
+		return err
+	}
+	var req fuse.SetattrRequest
+	if r.Size != nil {
+		req.Valid |= fuse.SetattrSize
+		req.Size = *r.Size
+	}
+	if r.Mode != nil {
+		req.Valid |= fuse.SetattrMode
+		req.Mode = os.FileMode(*r.Mode)
+	}
+	if r.Mtime != nil {
+		req.Valid |= fuse.SetattrMtime
+		req.Mtime = time.Unix(0, *r.Mtime)
+	}
+	if err := set.Setattr(ctx, &req, &fuse.SetattrResponse{}); err != nil {
+		return err
+	}
+	s.markDirty(r.ID, n)
+	out.Attr, err = attributes(ctx, item, r.ID, "")
+	return err
+}
+
+func (s *server) create(ctx context.Context, n fs.Node, r request, out *response) error {
+	if r.Mode == nil || r.Name == "" {
+		return syscall.EINVAL
+	}
+	parent, err := s.xattrPath(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	var child fs.Node
+	switch r.Op {
+	case "symlink":
+		dir, ok := n.(fs.NodeSymlinker)
+		if !ok {
+			return syscall.ENOTSUP
+		}
+		child, err = dir.Symlink(ctx, &fuse.SymlinkRequest{NewName: r.Name, Target: r.Target})
+	case "mkdir":
+		dir, ok := n.(fs.NodeMkdirer)
+		if !ok {
+			return syscall.EACCES
+		}
+		child, err = dir.Mkdir(ctx, &fuse.MkdirRequest{Name: r.Name, Mode: os.FileMode(*r.Mode)})
+	case "create":
+		dir, ok := n.(fs.NodeCreater)
+		if !ok {
+			return syscall.EACCES
+		}
+		// FSKit doesn't pass open flags here. KBFS already rejects
+		// existing names. Forcing O_EXCL would pull remote updates
+		// instead of allowing a concurrent create to be merged.
+		child, _, err = dir.Create(ctx, &fuse.CreateRequest{
+			Name: r.Name, Mode: os.FileMode(*r.Mode), Flags: fuse.OpenCreate | fuse.OpenReadWrite,
+		}, &fuse.CreateResponse{})
+	}
+	if err != nil {
+		return err
+	}
+	// The name exists now, even if reading attributes fails.
+	s.markDirty(r.ID, n)
+	out.Attr, err = s.child(ctx, r.ID, r.Name, child)
+	return errors.Join(err, s.moveXattrs(nil, childPath(parent, r.Name)))
+}
+
+func (s *server) remove(ctx context.Context, n fs.Node, r request) error {
+	if r.Name == "" {
+		return syscall.EINVAL
+	}
+	dir, ok := n.(fs.NodeRemover)
+	if !ok {
+		return syscall.EACCES
+	}
+	req := &fuse.RemoveRequest{Name: r.Name, Dir: r.Op == "rmdir"}
+	if s.fs.IsFolderList(n) {
+		// Unfavoriting leaves the folder, its children and their local xattrs intact.
+		return dir.Remove(ctx, req)
+	}
+	parent, err := s.xattrPath(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	if err := dir.Remove(ctx, req); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.ids, entry{r.ID, r.Name})
+	s.mu.Unlock()
+	s.markDirty(r.ID, n)
+	// The name is gone. Reporting failure can make macOS reopen the
+	// unlinked node instead of creating a new file at the same path.
+	if err := s.moveXattrs(nil, childPath(parent, r.Name)); err != nil {
+		// Retrying later could delete attributes of a replacement file.
+		logger.New("fskit").CWarningf(ctx, "Deleting local extended attributes after %s failed: %v", r.Op, err)
+	}
+	return nil
+}
+
+func (s *server) rename(ctx context.Context, n fs.Node, r request) error {
+	if r.Name == "" || r.NewName == "" {
+		return syscall.EINVAL
+	}
+	dir, ok := n.(fs.NodeRenamer)
+	if !ok {
+		return syscall.EACCES
+	}
+	dst := s.node(r.NewParent)
+	if dst == nil {
+		return syscall.ESTALE
+	}
+	old := entry{r.ID, r.Name}
+	s.mu.RLock()
+	id := s.ids[old]
+	src := s.nodes[id]
+	s.mu.RUnlock()
+	if src == nil {
+		return syscall.ENOENT
+	}
+	srcPath, err := s.xattrPath(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	dstPath, err := s.xattrPath(ctx, r.NewParent)
+	if err != nil {
+		return err
+	}
+	if err := dir.Rename(ctx, &fuse.RenameRequest{OldName: r.Name, NewName: r.NewName}, dst.Node); err != nil {
+		return err
+	}
+	moved := *src
+	moved.parent, moved.name = r.NewParent, r.NewName
+	s.mu.Lock()
+	delete(s.ids, old)
+	s.ids[entry{r.NewParent, r.NewName}] = id
+	s.nodes[id] = &moved
+	s.mu.Unlock()
+	// Both directories are in the same folder branch. Fsync covers both.
+	s.markDirty(r.ID, n)
+	// The rename already took effect. Reporting failure here can make
+	// macOS reopen the unlinked destination on the next save.
+	if err := s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName)); err != nil {
+		// Don't retry a path-based move after either name may have been reused.
+		logger.New("fskit").CWarningf(ctx, "Moving local extended attributes after rename failed: %v", err)
+	}
+	return nil
 }
