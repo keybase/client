@@ -25,6 +25,9 @@ private let configureLock = NSLock()
 // The label of the keychain item the reader was configured from; the app
 // changes it on every save.
 private var configuredFrom: String?
+// The account the reader was configured for, "" after a logout, nil until
+// this process has read the keychain item.
+private var configuredUID: String?
 
 private let keysQuery: [String: Any] = [
   kSecClass as String: kSecClassGenericPassword,
@@ -48,6 +51,7 @@ private func ensureConfigured() throws {
     if status == errSecItemNotFound, configuredFrom != nil {
       FpreaderReset()
       configuredFrom = nil
+      configuredUID = ""
     }
     log.error("no folder keys from the app: status=\(status)")
     throw NSFileProviderError(.notAuthenticated) as NSError
@@ -76,6 +80,11 @@ private func ensureConfigured() throws {
     throw goError(err)
   }
   configuredFrom = label
+  configuredUID = (try? JSONDecoder().decode(BundleUID.self, from: data))?.uid ?? ""
+}
+
+private struct BundleUID: Decodable {
+  let uid: String
 }
 
 private struct Entry: Decodable {
@@ -136,8 +145,9 @@ final class Item: NSObject, NSFileProviderItem {
   }
   // A version from size+mtime is enough for the system to notice a re-listed
   // file differs.
+  var version: String { "\(entry.size)-\(entry.mtimeMs)" }
   var itemVersion: NSFileProviderItemVersion {
-    let v = "\(entry.size)-\(entry.mtimeMs)".data(using: .utf8)!
+    let v = Data(version.utf8)
     return NSFileProviderItemVersion(contentVersion: v, metadataVersion: v)
   }
 }
@@ -160,11 +170,164 @@ private func list(_ dir: String) throws -> [Item] {
   return entries.map { Item(path: (dir as NSString).appendingPathComponent($0.name), entry: $0) }
 }
 
+private func revision(_ dir: String) throws -> Int64 {
+  try ensureConfigured()
+  var rev: Int64 = 0
+  var err: NSError?
+  if !FpreaderRevision(dir, &rev, &err) { throw goError(err) }
+  return rev
+}
+
+// What the working set last reported: each folder Files has listed with its
+// children's versions, and the revision of each top-level folder they were
+// last compared at. The anchor is epoch:counter; a new state gets a new epoch,
+// so anchors from before it expire.
+private struct ChangeState: Codable, Equatable {
+  var epoch = UUID().uuidString
+  var uid = ""
+  var counter = 0
+  var revisions: [String: Int64] = [:]
+  var folders: [String: [String: String]] = [:]
+
+  var anchor: NSFileProviderSyncAnchor { NSFileProviderSyncAnchor(Data("\(epoch):\(counter)".utf8)) }
+
+  // Forgets dir and every folder under it.
+  mutating func drop(_ dir: String) {
+    for key in folders.keys where key == dir || key.hasPrefix(dir + "/") {
+      folders[key] = nil
+    }
+    for key in revisions.keys where key == dir || key.hasPrefix(dir + "/") {
+      revisions[key] = nil
+    }
+  }
+}
+
+private let changesLock = NSLock()
+private var changesURL: URL {
+  URL(fileURLWithPath: (extHome as NSString).appendingPathComponent("changes.json"))
+}
+
+// Runs f on the saved state, starting over if it belongs to another account.
+// Callers configure the reader first, so the account is known.
+private func withChanges<T>(_ f: (inout ChangeState) throws -> T) rethrows -> T {
+  changesLock.lock()
+  defer { changesLock.unlock() }
+  let loaded = (try? Data(contentsOf: changesURL)).flatMap { try? JSONDecoder().decode(ChangeState.self, from: $0) }
+  var state = loaded ?? ChangeState()
+  configureLock.lock()
+  let uid = configuredUID
+  configureLock.unlock()
+  if let uid, state.uid != uid {
+    state = ChangeState()
+    state.uid = uid
+  }
+  let out = try f(&state)
+  if state != loaded, let data = try? JSONEncoder().encode(state) {
+    try? data.write(to: changesURL, options: .atomic)
+  }
+  return out
+}
+
+// The top-level folder holding a path, such as /keybase/private/x; nil above
+// them, where listings come from the folder keys rather than the servers.
+private func topFolder(_ path: String) -> String? {
+  let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+  return parts.count >= 4 ? parts.prefix(4).joined(separator: "/") : nil
+}
+
+// Remembers what Files was just shown for dir.
+private func recordListing(_ dir: String, _ items: [Item]) {
+  guard dir != rootPath else { return }
+  let top = topFolder(dir)
+  let rev = top.flatMap { try? revision($0) }
+  withChanges { state in
+    state.folders[dir] = Dictionary(items.map { (($0.path as NSString).lastPathComponent, $0.version) },
+                                    uniquingKeysWith: { a, _ in a })
+    // An older revision kept for the other folders it covers still holds:
+    // they haven't been compared since.
+    if let top, let rev, state.revisions[top] == nil { state.revisions[top] = rev }
+  }
+}
+
+private let signalLock = NSLock()
+private var lastSignal = Date.distantPast
+
+// Asks the system to fetch the working set's changes, at most every 30 s.
+private func signalChanges(_ domain: NSFileProviderDomain) {
+  signalLock.lock()
+  let due = Date().timeIntervalSince(lastSignal) >= 30
+  if due { lastSignal = Date() }
+  signalLock.unlock()
+  guard due else { return }
+  NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) { err in
+    if let err { log.info("signal working set: \(err.localizedDescription, privacy: .public)") }
+  }
+}
+
+// Re-lists the remembered folders whose top-level folder has a new revision,
+// and the ones above top-level folders, which cost no request.
+private func changesSince(_ anchor: NSFileProviderSyncAnchor) throws
+  -> (updated: [Item], deleted: [NSFileProviderItemIdentifier], anchor: NSFileProviderSyncAnchor)
+{
+  try ensureConfigured()
+  return try withChanges { state in
+    guard anchor == state.anchor else { throw NSFileProviderError(.syncAnchorExpired) }
+    var updated: [Item] = []
+    var deleted: Set<String> = []
+    for (top, dirs) in Dictionary(grouping: state.folders.keys, by: topFolder) {
+      var rev: Int64?
+      if let top {
+        guard let r = try? revision(top), r != state.revisions[top] else { continue }
+        rev = r
+      }
+      var failed = false
+      for dir in dirs.sorted() where state.folders[dir] != nil {
+        let items: [Item]
+        do {
+          items = try list(dir)
+        } catch let err as NSError
+          where err.domain == NSFileProviderErrorDomain && err.code == NSFileProviderError.noSuchItem.rawValue
+        {
+          deleted.insert(dir)
+          state.drop(dir)
+          continue
+        } catch {
+          failed = true
+          continue
+        }
+        let old = state.folders[dir] ?? [:]
+        var now: [String: String] = [:]
+        for item in items {
+          let name = (item.path as NSString).lastPathComponent
+          now[name] = item.version
+          if old[name] != item.version { updated.append(item) }
+        }
+        state.folders[dir] = now
+        for name in old.keys where now[name] == nil {
+          let gone = (dir as NSString).appendingPathComponent(name)
+          deleted.insert(gone)
+          state.drop(gone)
+        }
+      }
+      // A folder that couldn't be listed is compared again next time.
+      if let top, let rev, !failed, state.folders.keys.contains(where: { topFolder($0) == top }) {
+        state.revisions[top] = rev
+      }
+    }
+    if !updated.isEmpty || !deleted.isEmpty { state.counter += 1 }
+    return (updated, deleted.map { identifier(for: $0) }, state.anchor)
+  }
+}
+
 final class Enumerator: NSObject, NSFileProviderEnumerator {
   private let dir: String?
+  private let workingSet: Bool
+  private let domain: NSFileProviderDomain
 
-  init(dir: String?) {
+  init(dir: String?, workingSet: Bool = false, domain: NSFileProviderDomain) {
     self.dir = dir
+    self.workingSet = workingSet
+    self.domain = domain
   }
 
   func invalidate() {}
@@ -181,23 +344,51 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
         log.info("list \(dir): \(items.count) items in \(Date().timeIntervalSince(start), privacy: .public)s")
         observer.didEnumerate(items)
         observer.finishEnumerating(upTo: nil)
+        recordListing(dir, items)
+        signalChanges(self.domain)
       } catch {
         observer.finishEnumeratingWithError(error)
       }
     }
   }
 
+  // Only the working set reports changes; the system ignores signals for
+  // other containers of a replicated extension.
   func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
-    observer.finishEnumeratingChanges(upTo: anchor, moreComing: false)
+    guard workingSet else {
+      observer.finishEnumeratingChanges(upTo: anchor, moreComing: false)
+      return
+    }
+    DispatchQueue.global(qos: .utility).async {
+      do {
+        let changes = try changesSince(anchor)
+        if !changes.updated.isEmpty { observer.didUpdate(changes.updated) }
+        if !changes.deleted.isEmpty { observer.didDeleteItems(withIdentifiers: changes.deleted) }
+        log.info("changes: \(changes.updated.count) updated, \(changes.deleted.count) deleted")
+        observer.finishEnumeratingChanges(upTo: changes.anchor, moreComing: false)
+      } catch {
+        observer.finishEnumeratingWithError(error)
+      }
+    }
   }
 
   func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
-    completionHandler(NSFileProviderSyncAnchor(Data("0".utf8)))
+    guard workingSet else {
+      completionHandler(NSFileProviderSyncAnchor(Data("0".utf8)))
+      return
+    }
+    DispatchQueue.global(qos: .utility).async {
+      try? ensureConfigured()
+      completionHandler(withChanges { $0.anchor })
+    }
   }
 }
 
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
+  private let domain: NSFileProviderDomain
+
   required init(domain: NSFileProviderDomain) {
+    self.domain = domain
     super.init()
   }
 
@@ -229,6 +420,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       do {
         let e = try JSONDecoder().decode(Entry.self, from: Data(json.utf8))
         completionHandler(Item(path: p, entry: e), nil)
+        signalChanges(self.domain)
       } catch {
         completionHandler(nil, error)
       }
@@ -291,9 +483,12 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 
   func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier,
                   request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
-    if containerItemIdentifier == .workingSet || containerItemIdentifier == .trashContainer {
-      return Enumerator(dir: nil)
+    if containerItemIdentifier == .workingSet {
+      return Enumerator(dir: nil, workingSet: true, domain: domain)
     }
-    return Enumerator(dir: path(for: containerItemIdentifier))
+    if containerItemIdentifier == .trashContainer {
+      return Enumerator(dir: nil, domain: domain)
+    }
+    return Enumerator(dir: path(for: containerItemIdentifier), domain: domain)
   }
 }

@@ -501,6 +501,7 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
     Keybasego.KeybaseSetAppStateForeground()
     KbEmitAppLifecycle("active")
     Keybasego.KeybaseFPRefreshFolderKeys()
+    fileProviderHost.signalChanges()
   }
 
   override func applicationWillEnterForeground(_ application: UIApplication) {
@@ -541,9 +542,19 @@ private let fileProviderHost = FileProviderHost()
 private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHostProtocol {
   private let queue = DispatchQueue(label: "keybase.fileprovider.host")
   private let domain = NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("keybase"), displayName: "Keybase")
+  private let shownForKey = "fileProviderUID"
 
   func folderKeysChanged() {
     queue.async { self.reconcile() }
+  }
+
+  // Tells Files to fetch changes made elsewhere while the app was away.
+  func signalChanges() {
+    queue.async {
+      guard UserDefaults.standard.string(forKey: self.shownForKey) != nil,
+            let manager = NSFileProviderManager(for: self.domain) else { return }
+      manager.signalEnumerator(for: .workingSet) { _ in }
+    }
   }
 
   private var exportTask: UIBackgroundTaskIdentifier = .invalid
@@ -578,7 +589,6 @@ private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHos
     // Locked: the item can't be read, which is not a logout.
     if status == errSecInteractionNotAllowed { return }
     let uid = (out as? Data).flatMap { try? JSONDecoder().decode(SavedKeys.self, from: $0) }?.uid
-    let shownForKey = "fileProviderUID"
     // The location, and the copies of files the system keeps for it, never
     // carry over from one account to another.
     if uid == nil || UserDefaults.standard.string(forKey: shownForKey) != uid {
@@ -587,6 +597,11 @@ private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHos
           if let err { log.info("file provider remove: \(err.localizedDescription, privacy: .public)") }
           done()
         }
+      }
+      // The extension's record of what Files was shown goes with the location.
+      if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase") {
+        try? FileManager.default.removeItem(
+          at: group.appendingPathComponent("Library/Application Support/fileprovider-home/changes.json"))
       }
       UserDefaults.standard.removeObject(forKey: shownForKey)
     }

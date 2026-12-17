@@ -51,6 +51,8 @@ type folderState struct {
 
 	root   data.DirEntry
 	rootAt time.Time
+	// rootRev is the revision of the head root came from.
+	rootRev kbfsmd.Revision
 	// writers and readers map each member to their device keys. Only a
 	// folder with no team has readers.
 	writers map[keybase1.UID][]string
@@ -488,7 +490,7 @@ func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry
 			logf("saving revisions: %v", err)
 		}
 	}
-	fs.root, fs.rootAt = pmd.Dir, time.Now()
+	fs.root, fs.rootAt, fs.rootRev = pmd.Dir, time.Now(), rev
 	return fs.root, nil
 }
 
@@ -662,27 +664,32 @@ func (r *reader) writeFileLocked(ctx context.Context, fs *folderState, ptr data.
 	return nil
 }
 
+// folderLocked returns the configured folder holding a /keybase/... path.
+func (r *reader) folderLocked(path string) (*folderState, error) {
+	if r.bundle == nil {
+		return nil, errors.New("fpreader: not configured; open Keybase")
+	}
+	for _, fs := range r.folders {
+		if path != fs.path && !strings.HasPrefix(path, fs.path+"/") {
+			continue
+		}
+		if fs.errMsg != "" {
+			return nil, errors.New(fs.errMsg)
+		}
+		if fs.loading {
+			return nil, errors.New("still loading; open Keybase")
+		}
+		return fs, nil
+	}
+	return nil, errors.New("does not exist")
+}
+
 // resolveLocked maps a /keybase/... path inside a configured folder to its
 // folder and directory entry.
 func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, data.DirEntry, error) {
-	if r.bundle == nil {
-		return nil, data.DirEntry{}, errors.New("fpreader: not configured; open Keybase")
-	}
-	var fs *folderState
-	for _, f := range r.folders {
-		if path == f.path || strings.HasPrefix(path, f.path+"/") {
-			fs = f
-			break
-		}
-	}
-	if fs == nil {
-		return nil, data.DirEntry{}, errors.New("does not exist")
-	}
-	if fs.errMsg != "" {
-		return nil, data.DirEntry{}, errors.New(fs.errMsg)
-	}
-	if fs.loading {
-		return nil, data.DirEntry{}, errors.New("still loading; open Keybase")
+	fs, err := r.folderLocked(path)
+	if err != nil {
+		return nil, data.DirEntry{}, err
 	}
 	entry, err := r.rootLocked(ctx, fs)
 	if err != nil {
@@ -784,6 +791,25 @@ func list(path string) ([]item, error) {
 		items = append(items, toItem(name, kids[name]))
 	}
 	return items, nil
+}
+
+// Revision returns the revision of the verified head of the folder holding a
+// /keybase/... path, the one List and Stat read. Like them, it fetches the
+// head again only once the cached one is headTTL old.
+func Revision(path string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ctx, cancel := ctxWithTimeout(time.Minute)
+	defer cancel()
+	fs, err := r.folderLocked(path)
+	if err != nil {
+		return 0, plainErr(err)
+	}
+	if _, err := r.rootLocked(ctx, fs); err != nil {
+		logf("revision: %v", err)
+		return 0, plainErr(err)
+	}
+	return int64(fs.rootRev), nil
 }
 
 // Stat returns one /keybase/... entry as JSON.
