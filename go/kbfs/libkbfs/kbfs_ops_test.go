@@ -3476,6 +3476,45 @@ func TestForceFastForwardOnEmptyTLF(t *testing.T) {
 		"Couldn't wait for fast forward: %+v", err)
 }
 
+func TestUnlinkedFileAttributesAfterSync(t *testing.T) {
+	config, _, ctx, cancel := kbfsOpsInitNoMocks(t, "alice")
+	defer kbfsTestShutdownNoMocks(ctx, t, config, cancel)
+	root := GetRootNodeOrBust(ctx, t, config, "alice", tlf.Private)
+	ops := config.KBFSOps()
+	name := root.ChildName("file")
+	file, _, err := ops.CreateFile(ctx, root, name, false, NoExcl)
+	require.NoError(t, err)
+	require.NoError(t, ops.SyncAll(ctx, root.GetFolderBranch()))
+	require.NoError(t, ops.RemoveEntry(ctx, root, name))
+	require.NoError(t, ops.SyncAll(ctx, root.GetFolderBranch()))
+
+	// The open node keeps its own attributes even when its name is reused.
+	replacement, _, err := ops.CreateFile(ctx, root, name, false, NoExcl)
+	require.NoError(t, err)
+	require.NoError(t, ops.SetEx(ctx, file, true))
+	require.NoError(t, ops.Write(ctx, file, []byte("123"), 0))
+	info, err := ops.Stat(ctx, file)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, info.Size)
+	require.Equal(t, data.Exec, info.Type)
+	require.NoError(t, ops.Truncate(ctx, file, 2))
+	info, err = ops.Stat(ctx, file)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, info.Size)
+	mtime := time.Unix(123456789, 0)
+	require.NoError(t, ops.SetMtime(ctx, file, &mtime))
+	require.NoError(t, ops.SyncAll(ctx, root.GetFolderBranch()))
+	oldInfo, err := ops.Stat(ctx, file)
+	require.NoError(t, err)
+	require.Equal(t, data.Exec, oldInfo.Type)
+	require.Equal(t, mtime.UnixNano(), oldInfo.Mtime)
+	newInfo, err := ops.Stat(ctx, replacement)
+	require.NoError(t, err)
+	require.Equal(t, data.File, newInfo.Type)
+	require.Zero(t, newInfo.Size)
+	require.NotEqual(t, mtime.UnixNano(), newInfo.Mtime)
+}
+
 // Regression test for KBFS-2161.
 func TestDirtyPathsAfterRemoveDir(t *testing.T) {
 	config, _, ctx, cancel := kbfsOpsInitNoMocks(t, "test_user")
