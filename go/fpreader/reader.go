@@ -785,9 +785,9 @@ func list(path string) ([]item, error) {
 	return items, nil
 }
 
-// Revision returns the revision of the verified head of the folder holding a
-// /keybase/... path, the one List and Stat read. Like them, it fetches the
-// head again only once the cached one is headTTL old.
+// Revision fetches the verified head of the folder holding a /keybase/...
+// path and returns its revision. List and Stat then read that head until it
+// is headTTL old.
 func Revision(path string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -797,6 +797,7 @@ func Revision(path string) (int64, error) {
 	if err != nil {
 		return 0, plainErr(err)
 	}
+	fs.rootAt = time.Time{}
 	if _, err := r.rootLocked(ctx, fs); err != nil {
 		logf("revision: %v", err)
 		return 0, plainErr(err)

@@ -337,10 +337,10 @@ private func evictUnused(_ domain: NSFileProviderDomain) {
   }
 }
 
-// Asks the system to fetch the working set's changes, at most every 30 s.
+// Asks the system to fetch the working set's changes, at most every 5 s.
 private func signalChanges(_ domain: NSFileProviderDomain) {
   signalLock.lock()
-  let due = Date().timeIntervalSince(lastSignal) >= 30
+  let due = Date().timeIntervalSince(lastSignal) >= 5
   if due { lastSignal = Date() }
   signalLock.unlock()
   guard due else { return }
@@ -609,6 +609,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
   func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier,
                   request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
     let listed = containerItemIdentifier != .workingSet && containerItemIdentifier != .trashContainer
+    // Files asks for a folder's enumerator whenever the folder is on screen,
+    // though it lists the folder only the first time.
+    if listed { signalChanges(domain) }
     return Enumerator(dir: listed ? path(for: containerItemIdentifier) : nil,
                       workingSet: containerItemIdentifier == .workingSet, domain: domain)
   }

@@ -8,7 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRevisionReadsCachedHead(t *testing.T) {
+func TestRevisionFetchesHead(t *testing.T) {
+	saved := mdServers
+	mdServers = []string{"127.0.0.1:1"}
+	t.Cleanup(func() { mdServers = saved })
 	fs := teamFolder(t, tlf.FakeID(1, tlf.SingleTeam))
 	fs.rootAt, fs.rootRev = time.Now(), 7
 	loading, err := newFolderState(Folder{Path: "/keybase/team/u"}, nil)
@@ -22,9 +25,10 @@ func TestRevisionReadsCachedHead(t *testing.T) {
 	t.Cleanup(Reset)
 
 	for _, p := range []string{"/keybase/team/t", "/keybase/team/t/a/b"} {
-		rev, err := Revision(p)
-		require.NoError(t, err)
-		require.EqualValues(t, 7, rev)
+		// The cached head isn't used: the fetch reaches the (absent) server.
+		fs.rootAt = time.Now()
+		_, err := Revision(p)
+		require.ErrorContains(t, err, "connection refused")
 	}
 	_, err = Revision("/keybase/team/u")
 	require.ErrorContains(t, err, "still loading")
