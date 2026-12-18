@@ -98,6 +98,8 @@ final class Bridge: Sendable {
         var reads = 0
         var mutations = 0
         var closed = false
+        var statsPending = false
+        var lastStats: Reply.Stats?
 
         var nextCall: Int? {
             // Leave room for sync under stalled reads and for independent
@@ -339,16 +341,27 @@ final class Bridge: Sendable {
         }
     }
 
-    // FSKit exposes volume statistics through a synchronous property.
+    // FSKit queries free space synchronously on a queue needed for unmount.
+    // A timeout leaves the request in flight, so reuse the cached figures
+    // until it finishes instead of filling the bridge with statfs requests.
     func statistics(root: UInt64) -> Reply.Stats? {
-        let done = DispatchSemaphore(value: 0)
-        let result = Mutex<Reply.Stats?>(nil)
-        submit(Request(op: "statfs", id: root)) { reply in
-            result.withLock { $0 = try? reply.get().stats }
-            done.signal()
+        let refresh = state.withLock { state in
+            guard !state.statsPending else { return false }
+            state.statsPending = true
+            return true
         }
-        done.wait()
-        return result.withLock { $0 }
+        if refresh {
+            let done = DispatchSemaphore(value: 0)
+            submit(Request(op: "statfs", id: root)) { reply in
+                self.state.withLock { state in
+                    if let stats = try? reply.get().stats { state.lastStats = stats }
+                    state.statsPending = false
+                }
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + .seconds(1))
+        }
+        return state.withLock { $0.lastStats }
     }
 
     func sendAndLogError(_ request: Request) {

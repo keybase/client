@@ -70,13 +70,14 @@ func ctlStop(g *libkb.GlobalContext, components map[string]bool) error {
 			errs = append(errs, err)
 		}
 	}
-	if ok := components[install.ComponentNameService.String()]; ok {
-		if err := install.UninstallKeybaseServices(g, g.Log); err != nil {
+	// KBFS can still need the service for quota and session lookups during unmount.
+	if ok := components[install.ComponentNameKBFS.String()]; ok {
+		if err := install.UninstallKBFSOnStop(g, g.Log); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if ok := components[install.ComponentNameKBFS.String()]; ok {
-		if err := install.UninstallKBFSOnStop(g, g.Log); err != nil {
+	if ok := components[install.ComponentNameService.String()]; ok {
+		if err := install.UninstallKeybaseServices(g, g.Log); err != nil {
 			errs = append(errs, err)
 		}
 	}
