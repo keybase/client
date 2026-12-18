@@ -3,9 +3,9 @@ PODS:
     - ReactNativeDependencies
   - DoubleConversion (1.1.6):
     - ReactNativeDependencies
-  - EXConstants (59.0.0):
+  - EXConstants (59.0.1):
     - ExpoModulesCore
-  - Expo (59.0.2):
+  - Expo (59.0.5):
     - ExpoModulesCore
     - ExpoModulesJSI
     - hermes-engine
@@ -33,9 +33,9 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ExpoAsset (59.0.0):
+  - ExpoAsset (59.0.2):
     - ExpoModulesCore
-  - ExpoAudio (59.0.1):
+  - ExpoAudio (59.0.3):
     - ExpoMediaSession
     - ExpoModulesCore
   - ExpoCamera (59.0.1):
@@ -52,43 +52,41 @@ PODS:
     - ExpoModulesCore
   - ExpoDomWebView (59.0.0):
     - ExpoModulesCore
-  - ExpoFileSystem (59.0.1):
+  - ExpoFileSystem (59.0.3):
     - ExpoModulesCore
-  - ExpoFont (59.0.0):
+  - ExpoFont (59.0.1):
     - ExpoModulesCore
   - ExpoGlassEffect (59.0.0):
     - ExpoModulesCore
   - ExpoHaptics (59.0.0):
     - ExpoModulesCore
-  - ExpoImage (59.0.1):
+  - ExpoImage (59.0.4):
     - ExpoModulesCore
-    - libavif/libdav1d
     - libwebp (>= 1.3.2)
     - SDWebImage (~> 5.21.0)
-    - SDWebImageAVIFCoder (~> 0.11.0)
     - SDWebImageSVGCoder (~> 1.7.0)
     - SDWebImageWebPCoder (~> 0.14.6)
-  - ExpoImagePicker (59.0.0):
+  - ExpoImagePicker (59.0.1):
     - ExpoModulesCore
   - ExpoKeepAwake (59.0.0):
     - ExpoModulesCore
   - ExpoLocalization (59.0.0):
     - ExpoModulesCore
-  - ExpoLocation (59.0.1):
+  - ExpoLocation (59.0.3):
     - ExpoModulesCore
-  - ExpoLocationMotionActivity (59.0.1):
+  - ExpoLocationMotionActivity (59.0.3):
     - ExpoLocation
-  - ExpoLogBox (59.0.2):
+  - ExpoLogBox (59.0.3):
     - React-Core
-  - ExpoMediaLibrary (59.0.2):
+  - ExpoMediaLibrary (59.0.3):
     - ExpoModulesCore
     - React-Core
-  - ExpoMediaLibraryImageLoader (59.0.2):
+  - ExpoMediaLibraryImageLoader (59.0.3):
     - React-Core
     - React-RCTImage
   - ExpoMediaSession (59.0.1):
     - ExpoModulesCore
-  - ExpoModulesCore (59.0.2):
+  - ExpoModulesCore (59.0.5):
     - ExpoModulesJSI
     - hermes-engine
     - RCTRequired
@@ -114,13 +112,13 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ExpoModulesJSI (59.0.2):
+  - ExpoModulesJSI (59.0.3):
     - React-Core
     - ReactCommon
-  - ExpoModulesWorklets (59.0.2):
+  - ExpoModulesWorklets (59.0.5):
     - ExpoModulesCore
     - ExpoModulesJSI
-  - ExpoModulesWorkletsAdapter (59.0.2):
+  - ExpoModulesWorkletsAdapter (59.0.5):
     - ExpoModulesCore
     - ExpoModulesJSI
     - ExpoModulesWorklets
@@ -133,9 +131,9 @@ PODS:
     - ExpoModulesCore
   - ExpoStatusBar (59.0.0):
     - ExpoModulesCore
-  - ExpoTaskManager (59.0.1):
+  - ExpoTaskManager (59.0.2):
     - ExpoModulesCore
-  - ExpoVideo (59.0.0):
+  - ExpoVideo (59.0.1):
     - ExpoModulesCore
   - fast_float (8.0.0):
     - ReactNativeDependencies
@@ -149,11 +147,6 @@ PODS:
     - hermes-engine/Pre-built (= 260318099.0.9)
   - hermes-engine/Pre-built (260318099.0.9)
   - KBCommon (1.0.0)
-  - libavif/core (1.0.0)
-  - libavif/libdav1d (1.0.0):
-    - libavif/core
-    - libdav1d (>= 0.6.0)
-  - libdav1d (1.2.0)
   - libwebp (1.6.0):
     - libwebp/demux (= 1.6.0)
     - libwebp/mux (= 1.6.0)
@@ -2655,9 +2648,6 @@ PODS:
   - SDWebImage (5.21.7):
     - SDWebImage/Core (= 5.21.7)
   - SDWebImage/Core (5.21.7)
-  - SDWebImageAVIFCoder (0.11.1):
-    - libavif/core (>= 0.11.0)
-    - SDWebImage (~> 5.10)
   - SDWebImageSVGCoder (1.7.0):
     - SDWebImage/Core (~> 5.6)
   - SDWebImageWebPCoder (0.14.6):
@@ -2812,12 +2802,9 @@ DEPENDENCIES:
 
 SPEC REPOS:
   trunk:
-    - libavif
-    - libdav1d
     - libwebp
     - lottie-ios
     - SDWebImage
-    - SDWebImageAVIFCoder
     - SDWebImageSVGCoder
     - SDWebImageWebPCoder
     - ZXingObjC
@@ -3094,48 +3081,46 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   boost: 8502bfdc46e2804408af2e163049ece181009af4
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
-  EXConstants: bedb31f509ecc91f032212fa7f107d204139e910
-  Expo: ccb09520f20a70264b9c0b05d655dce28d7776d3
-  ExpoAsset: c461f9da81eba706bb6051b8b9d916782c52b1f6
-  ExpoAudio: eabb18506ea9b1715fd508ae6914b2ea6a66626c
+  EXConstants: 3b92ef93866a71b91049e95632f3725ac4faa616
+  Expo: aaa30921f5db880f913eb35c9b1d1302abe26590
+  ExpoAsset: 5f910da5a57441ce6f2de05cfe240e1fb8f97575
+  ExpoAudio: dead1683661654bac78e0aa9a7493073d28bd43e
   ExpoCamera: e98d62f4a1219b4d061d9a6b7956d7ec823bccf8
   ExpoCameraBarcodeScanning: d756a2fc862f922b8b958dc60777879a0a1bcc7c
   ExpoClipboard: 8afbc279063da4ef4663f47f731751f6fc38a797
   ExpoContacts: bc4dc35b555524deb388ac7ab5efed650e1791a1
   ExpoDocumentPicker: 5381dc1ff9a990245d0d69cc29f6c5b41ce9753c
   ExpoDomWebView: 2a7519d504378ef7491f67c6eaaff1708f6a4eb4
-  ExpoFileSystem: 55e35e825e04c4f9af407ef1f234d126b0b390f2
-  ExpoFont: 3033ad3cc0cee216091fbc025878f40e326b80aa
+  ExpoFileSystem: 0d7e1148a870e85e66e5aa2896f3c504d8c94ce0
+  ExpoFont: 5b00bdfff9b6aca7e721551b508aa9b7cf650389
   ExpoGlassEffect: cb501e258112e256d922e424f66a6f76b59e3c6a
   ExpoHaptics: ee8a91e167bbeaa7176b5b7854b21a266b85afc5
-  ExpoImage: 7859f1179b19d31628ed6b473150fab58fb05538
-  ExpoImagePicker: b652254b674d0dc7a4a0bb4ce5e2393f70c32c32
+  ExpoImage: 8eb96de0be7dba51c861d32bcd9909eb5320d8fb
+  ExpoImagePicker: 6f853bc702656171f59d17c77a2dfa966b74836f
   ExpoKeepAwake: 7325a26031b43fa4b25f031671e367ba9826f921
   ExpoLocalization: 2b159f8f6d98acd14fede85716f6dfa910bc28bd
-  ExpoLocation: e02a875c44f8ece02d3f750f944543b9946c067d
-  ExpoLocationMotionActivity: c707b7bc61d67ddf7926574c9a6765ca49a8625f
-  ExpoLogBox: c12b019cb05f90f6bda53232bd25d3dbeec56223
-  ExpoMediaLibrary: ac610b018763491c56f74a6d466386b0c5bd4b7f
-  ExpoMediaLibraryImageLoader: 371b994641373bd9e5e082ac1a1868232de9a16d
+  ExpoLocation: 77573bab44af83605d15e9b0b1951c4a11ea2795
+  ExpoLocationMotionActivity: feee1fdb874ae36ee695b497d3f7203210e2b71c
+  ExpoLogBox: 02536f6aeecb0e6666fc187964103c1de4eacecd
+  ExpoMediaLibrary: 4427745794e2e6609edd8807bdb9f9c45a612919
+  ExpoMediaLibraryImageLoader: 87a6d30a958e59991d2036c6491d27ad9f008c43
   ExpoMediaSession: bafbc4927453e550a5dfc7729f9daaca6797c444
-  ExpoModulesCore: 6b4b5705fead989722e3a7bc0a2a2da11525e007
-  ExpoModulesJSI: 5d8a1904eff60b4a60265ef46129b17896cd82d0
-  ExpoModulesWorklets: f7b7fb810709a52a01f7f4eccfe4cf7a0f74818c
-  ExpoModulesWorkletsAdapter: ec345b34d63d77e7bd7ebb625145fa82a25b4ff5
+  ExpoModulesCore: f4d33c0f8e86b8d09f72bfd01606f4a478abedbe
+  ExpoModulesJSI: a8a8aac91daca4234f4eafbcc6578c5edc7eca80
+  ExpoModulesWorklets: 9005abe5adefdeef707668fba34f69268dfe77f5
+  ExpoModulesWorkletsAdapter: 334dc2c7b4876aaa327e9a8c4db902162368a9d5
   ExpoNetwork: 1bc8b5bd2064c3cad59677f6118aeacb69a16f63
   ExpoScreenCapture: 0a63138588acfc469b8d91ff8491476ec17e9889
   ExpoSMS: 1e328eed329cd478b0037672003ab9d7df343a97
   ExpoStatusBar: bd1ab7ca813b84d894f2dd159bfad41b8b41df63
-  ExpoTaskManager: 292ad07dad019e352d0653cc26c6d02a0a5b9cce
-  ExpoVideo: 849a0c686600034cf55f64231499315a807d91e5
+  ExpoTaskManager: 8cd93e69749dba6f5633863159ba2f39e2a6b12e
+  ExpoVideo: c3546614c28321c0ce7cb1a4074c13b9ee486ba8
   fast_float: 7c925d1cebf8328d4018d061f49377e9f887e3b4
   FBLazyVector: e64a34cec007e2e5867ee26ec5297ed91d060dda
   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
   hermes-engine: 319297c29f3f1ae72ab9c015de2a23b212be4cc2
   KBCommon: bd1f35bb07924f4cc57417b00dab6734747b6423
-  libavif: 5f8e715bea24debec477006f21ef9e95432e254d
-  libdav1d: 23581a4d8ec811ff171ed5e2e05cd27bad64c39f
   libwebp: af5937a13536ef73f3784d69cc342b98961acf33
   lottie-ios: 8f959969761e9c45d70353667d00af0e5b9cadb3
   lottie-react-native: 67e6e464d81a397853213561807e7579f3587ea1
@@ -3227,7 +3212,6 @@ SPEC CHECKSUMS:
   RNScreens: 90833826e94a3b4b28692173db6f01267ec1afac
   RNWorklets: 0cb385bc542c89384fc1a8818badaf798ca0c215
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
-  SDWebImageAVIFCoder: afe194a084e851f70228e4be35ef651df0fc5c57
   SDWebImageSVGCoder: 15a300a97ec1c8ac958f009c02220ac0402e936c
   SDWebImageWebPCoder: e38c0a70396191361d60c092933e22c20d5b1380
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
