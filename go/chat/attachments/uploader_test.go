@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/storage"
 	"github.com/keybase/client/go/chat/types"
+	"github.com/keybase/client/go/chat/utils"
 	"github.com/keybase/client/go/kbtest"
 	"github.com/keybase/client/go/libkb"
 	"github.com/stretchr/testify/require"
@@ -110,6 +112,47 @@ func (m mockInboxSource) Stop(context.Context) chan struct{} {
 	ch := make(chan struct{})
 	close(ch)
 	return ch
+}
+
+func TestDesktopUploadTempCleanup(t *testing.T) {
+	t.Setenv("KEYBASE_APP_TYPE", string(libkb.DesktopAppType))
+	tc := libkb.SetupTest(t, "uploadtemps", 1)
+	defer tc.Cleanup()
+	g := globals.NewContext(tc.G, &globals.ChatContext{})
+	// Run startup cleanup explicitly, without scheduling the background sweep.
+	u := &Uploader{
+		Contextified:         globals.NewContextified(g),
+		DebugLabeler:         utils.NewDebugLabeler(tc.G, "uploader", false),
+		taskStorage:          newUploaderTaskStorage(g),
+		versionUploaderTemps: 1,
+	}
+	ctx := t.Context()
+	paste := func(age time.Duration) (chat1.OutboxID, string) {
+		t.Helper()
+		id, err := storage.NewOutboxID()
+		require.NoError(t, err)
+		path, err := u.GetUploadTempFile(ctx, id, "paste.png")
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, []byte("clipboard"), libkb.PermFile))
+		mtime := time.Now().Add(-age)
+		require.NoError(t, os.Chtimes(filepath.Dir(path), mtime, mtime))
+		return id, path
+	}
+
+	_, recent := paste(23 * time.Hour)
+	staleID, stale := paste(25 * time.Hour)
+	// A saved task doesn't extend the lifetime of the temporary files.
+	require.NoError(t, os.MkdirAll(u.taskStorage.getDir(), libkb.PermDir))
+	require.NoError(t, os.WriteFile(u.taskStorage.taskOutboxIDPath(staleID), nil, libkb.PermFile))
+
+	// The caption dialog has opened, but Send hasn't registered an upload yet.
+	_, fresh := paste(0)
+	u.clearOldUploaderTempDirs(ctx, 0)
+	data, err := os.ReadFile(fresh)
+	require.NoError(t, err)
+	require.Equal(t, "clipboard", string(data))
+	require.FileExists(t, recent)
+	require.NoDirExists(t, filepath.Dir(stale))
 }
 
 func TestAttachmentUploader(t *testing.T) {
