@@ -34,9 +34,12 @@ var (
 	blockServers = []string{"bserver-0.kbfs.keybaseapi.com:443", "bserver-1.kbfs.keybaseapi.com:443"}
 )
 
-// headTTL is how long a folder's root is reused before the head metadata is
-// fetched again.
-const headTTL = 30 * time.Second
+// headTTL is how long List and Stat reuse a folder's root before the head
+// metadata is fetched again; Revision reuses it for revisionTTL.
+const (
+	headTTL     = 30 * time.Second
+	revisionTTL = 5 * time.Second
+)
 
 type folderState struct {
 	path string
@@ -412,9 +415,9 @@ type privateMetadata struct {
 }
 
 // rootLocked returns the folder's root directory entry from its latest
-// verified head metadata.
-func (r *reader) rootLocked(ctx context.Context, fs *folderState) (data.DirEntry, error) {
-	if time.Since(fs.rootAt) < headTTL {
+// verified head metadata, fetched again if the cached one is maxAge old.
+func (r *reader) rootLocked(ctx context.Context, fs *folderState, maxAge time.Duration) (data.DirEntry, error) {
+	if time.Since(fs.rootAt) < maxAge {
 		return fs.root, nil
 	}
 	mc, err := r.mdConnLocked(ctx)
@@ -683,7 +686,7 @@ func (r *reader) resolveLocked(ctx context.Context, path string) (*folderState, 
 	if err != nil {
 		return nil, data.DirEntry{}, err
 	}
-	entry, err := r.rootLocked(ctx, fs)
+	entry, err := r.rootLocked(ctx, fs, headTTL)
 	if err != nil {
 		return nil, data.DirEntry{}, err
 	}
@@ -785,9 +788,9 @@ func list(path string) ([]item, error) {
 	return items, nil
 }
 
-// Revision fetches the verified head of the folder holding a /keybase/...
-// path and returns its revision. List and Stat then read that head until it
-// is headTTL old.
+// Revision returns the revision of the verified head of the folder holding a
+// /keybase/... path, fetching the head again once the cached one is
+// revisionTTL old. List and Stat then read that head.
 func Revision(path string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -797,8 +800,7 @@ func Revision(path string) (int64, error) {
 	if err != nil {
 		return 0, plainErr(err)
 	}
-	fs.rootAt = time.Time{}
-	if _, err := r.rootLocked(ctx, fs); err != nil {
+	if _, err := r.rootLocked(ctx, fs, revisionTTL); err != nil {
 		logf("revision: %v", err)
 		return 0, plainErr(err)
 	}

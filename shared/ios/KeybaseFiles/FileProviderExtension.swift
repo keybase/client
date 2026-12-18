@@ -609,8 +609,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
   func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier,
                   request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
     let listed = containerItemIdentifier != .workingSet && containerItemIdentifier != .trashContainer
-    // Files asks for a folder's enumerator whenever the folder is on screen,
-    // though it lists the folder only the first time.
+    // Files lists a folder only the first time it is opened, but asks for its
+    // enumerator again when it is shown, so the change check is asked for here.
     if listed { signalChanges(domain) }
     return Enumerator(dir: listed ? path(for: containerItemIdentifier) : nil,
                       workingSet: containerItemIdentifier == .workingSet, domain: domain)

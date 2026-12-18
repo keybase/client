@@ -8,12 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRevisionFetchesHead(t *testing.T) {
+func TestRevisionRefetchesHeadAfterFiveSeconds(t *testing.T) {
 	saved := mdServers
 	mdServers = []string{"127.0.0.1:1"}
 	t.Cleanup(func() { mdServers = saved })
 	fs := teamFolder(t, tlf.FakeID(1, tlf.SingleTeam))
-	fs.rootAt, fs.rootRev = time.Now(), 7
+	fs.rootRev = 7
 	loading, err := newFolderState(Folder{Path: "/keybase/team/u"}, nil)
 	require.NoError(t, err)
 	_, err = Revision("/keybase/team/t")
@@ -25,10 +25,17 @@ func TestRevisionFetchesHead(t *testing.T) {
 	t.Cleanup(Reset)
 
 	for _, p := range []string{"/keybase/team/t", "/keybase/team/t/a/b"} {
-		// The cached head isn't used: the fetch reaches the (absent) server.
 		fs.rootAt = time.Now()
-		_, err := Revision(p)
-		require.ErrorContains(t, err, "connection refused")
+		rev, err := Revision(p)
+		require.NoError(t, err)
+		require.EqualValues(t, 7, rev)
+		// Older than revisionTTL but within headTTL: fetched again, and the
+		// cached root is kept when that fails.
+		at := time.Now().Add(-10 * time.Second)
+		fs.rootAt = at
+		_, err = Revision(p)
+		require.Error(t, err)
+		require.Equal(t, at, fs.rootAt)
 	}
 	_, err = Revision("/keybase/team/u")
 	require.ErrorContains(t, err, "still loading")
