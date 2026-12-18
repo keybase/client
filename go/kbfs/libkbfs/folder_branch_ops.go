@@ -3903,7 +3903,7 @@ func (fbo *folderBranchOps) statEntry(ctx context.Context, node Node) (
 	}
 
 	return fbo.blocks.GetEntryEvenIfDeleted(
-		ctx, lState, md.ReadOnly(), nodePath, node,
+		ctx, lState, md.ReadOnly(), nodePath,
 	)
 }
 
@@ -5957,7 +5957,7 @@ func (fbo *folderBranchOps) setExLocked(
 	}
 
 	de, err := fbo.blocks.GetEntryEvenIfDeleted(
-		ctx, lState, md.ReadOnly(), filePath, file,
+		ctx, lState, md.ReadOnly(), filePath,
 	)
 	if err != nil {
 		return err
@@ -5995,13 +5995,24 @@ func (fbo *folderBranchOps) setExLocked(
 	}
 	sao.AddSelfUpdate(parentPtr)
 
+	// If the node has been unlinked, we can safely ignore this setex.
+	if fbo.nodeCache.IsUnlinked(file) {
+		fbo.vlog.CLogf(
+			ctx, libkb.VLog1, "Skipping setex for a removed file %v",
+			filePath.TailPointer(),
+		)
+		_ = fbo.blocks.UpdateCachedEntryAttributesOnRemovedFile(
+			ctx, lState, md.ReadOnly(), sao, filePath, de,
+		)
+		return nil
+	}
+
 	sao.setFinalPath(filePath)
 
 	dirCacheUndoFn, err := fbo.blocks.SetAttrInDirEntryInCache(
-		ctx, lState, md, filePath, file, de, sao.Attr,
+		ctx, lState, md, filePath, de, sao.Attr,
 	)
-	// Only linked entries have a change to send to the server.
-	if err != nil || dirCacheUndoFn == nil {
+	if err != nil {
 		return err
 	}
 	return fbo.notifyAndSyncOrSignal(
@@ -6055,7 +6066,7 @@ func (fbo *folderBranchOps) setMtimeLocked(
 	}
 
 	de, err := fbo.blocks.GetEntryEvenIfDeleted(
-		ctx, lState, md.ReadOnly(), filePath, file,
+		ctx, lState, md.ReadOnly(), filePath,
 	)
 	if err != nil {
 		return err
@@ -6074,13 +6085,25 @@ func (fbo *folderBranchOps) setMtimeLocked(
 	}
 	sao.AddSelfUpdate(parentPtr)
 
+	// If the node has been unlinked, we can safely ignore this
+	// setmtime.
+	if fbo.nodeCache.IsUnlinked(file) {
+		fbo.vlog.CLogf(
+			ctx, libkb.VLog1, "Skipping setmtime for a removed file %v",
+			filePath.TailPointer(),
+		)
+		_ = fbo.blocks.UpdateCachedEntryAttributesOnRemovedFile(
+			ctx, lState, md.ReadOnly(), sao, filePath, de,
+		)
+		return nil
+	}
+
 	sao.setFinalPath(filePath)
 
 	dirCacheUndoFn, err := fbo.blocks.SetAttrInDirEntryInCache(
-		ctx, lState, md.ReadOnly(), filePath, file, de, sao.Attr,
+		ctx, lState, md.ReadOnly(), filePath, de, sao.Attr,
 	)
-	// Only linked entries have a change to send to the server.
-	if err != nil || dirCacheUndoFn == nil {
+	if err != nil {
 		return err
 	}
 	return fbo.notifyAndSyncOrSignal(

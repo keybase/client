@@ -1411,60 +1411,85 @@ func (fbo *folderBlockOps) RenameDirEntryInCache(
 	}), nil
 }
 
-// SetAttrInDirEntryInCache updates the open node or its parent directory.
-// For unlinked files there is no directory change to undo or sync, so the
-// returned undo function is nil.
-// Merge only the changed attribute since a concurrent write can change the size.
-func (fbo *folderBlockOps) SetAttrInDirEntryInCache(
+func (fbo *folderBlockOps) setCachedAttrLocked(
 	ctx context.Context, lState *kbfssync.LockState,
-	kmd KeyMetadataWithRootDirEntry, p data.Path, node Node,
-	newDe data.DirEntry, attr attrChange,
+	kmd KeyMetadataWithRootDirEntry, dir data.Path, name data.PathPartString,
+	attr attrChange, realEntry data.DirEntry,
 ) (dirCacheUndoFn, error) {
-	fbo.blockLock.Lock(lState)
-	defer fbo.blockLock.Unlock(lState)
+	fbo.blockLock.AssertLocked(lState)
 
-	dir, name := *p.ParentPath(), p.TailName()
+	chargedTo, err := fbo.getChargedToLocked(ctx, lState, kmd)
+	if err != nil {
+		return nil, err
+	}
+
 	if !dir.IsValid() {
 		// Can't set attrs directly on the root entry, primarily
 		// because there's no way to indicate it's dirty.  TODO: allow
 		// mtime-setting on the root dir?
 		return nil, InvalidParentPathError{dir}
 	}
+	var de data.DirEntry
+	var unlinkedNode Node
 
-	apply := func(de data.DirEntry) data.DirEntry {
-		switch attr {
-		case exAttr:
-			de.Type = newDe.Type
-		case mtimeAttr:
-			de.Mtime = newDe.Mtime
-		}
-		de.Ctime = newDe.Ctime
-		return de
-	}
-	if fbo.nodeCache.IsUnlinked(node) {
-		de := fbo.nodeCache.UnlinkedDirEntry(node)
-		fbo.nodeCache.UpdateUnlinkedDirEntry(node, apply(de))
-		return nil, nil
-	}
-
-	chargedTo, err := fbo.getChargedToLocked(ctx, lState, kmd)
-	if err != nil {
-		return nil, err
-	}
 	dd := fbo.newDirDataLocked(lState, dir, chargedTo, kmd)
-	de, err := dd.Lookup(ctx, name)
-	if err != nil {
+	de, err = dd.Lookup(ctx, name)
+	var noSuchNameErr idutil.NoSuchNameError
+	if errors.As(err, &noSuchNameErr) {
+		// The node may be unlinked.
+		unlinkedNode = fbo.nodeCache.Get(realEntry.Ref())
+		if unlinkedNode != nil && !fbo.nodeCache.IsUnlinked(unlinkedNode) {
+			unlinkedNode = nil
+		}
+		if unlinkedNode != nil {
+			de = fbo.nodeCache.UnlinkedDirEntry(unlinkedNode)
+		} else {
+			return nil, err
+		}
+	} else if err != nil {
 		return nil, err
 	}
-	unrefs, err := dd.UpdateEntry(ctx, name, apply(de))
-	if err != nil {
-		return nil, err
+
+	oldDe := de
+	switch attr {
+	case exAttr:
+		de.Type = realEntry.Type
+	case mtimeAttr:
+		de.Mtime = realEntry.Mtime
 	}
-	undoDirtyFn := fbo.makeDirDirtyLocked(lState, dir.TailPointer(), unrefs)
+	de.Ctime = realEntry.Ctime
+
+	var undoDirtyFn func()
+	if unlinkedNode != nil {
+		fbo.nodeCache.UpdateUnlinkedDirEntry(unlinkedNode, de)
+	} else {
+		unrefs, err := dd.UpdateEntry(ctx, name, de)
+		if err != nil {
+			return nil, err
+		}
+		undoDirtyFn = fbo.makeDirDirtyLocked(lState, dir.TailPointer(), unrefs)
+	}
+
 	return fbo.wrapWithBlockLock(func() {
-		_, _ = dd.UpdateEntry(ctx, name, de)
-		undoDirtyFn()
+		if unlinkedNode != nil {
+			fbo.nodeCache.UpdateUnlinkedDirEntry(unlinkedNode, oldDe)
+		} else {
+			_, _ = dd.UpdateEntry(ctx, name, oldDe)
+			undoDirtyFn()
+		}
 	}), nil
+}
+
+// SetAttrInDirEntryInCache updates an entry from the given directory.
+func (fbo *folderBlockOps) SetAttrInDirEntryInCache(
+	ctx context.Context, lState *kbfssync.LockState,
+	kmd KeyMetadataWithRootDirEntry, p data.Path, newDe data.DirEntry,
+	attr attrChange,
+) (dirCacheUndoFn, error) {
+	fbo.blockLock.Lock(lState)
+	defer fbo.blockLock.Unlock(lState)
+	return fbo.setCachedAttrLocked(
+		ctx, lState, kmd, *p.ParentPath(), p.TailName(), attr, newDe)
 }
 
 // getDirtyDirLocked composes getDirLocked and
@@ -1530,15 +1555,9 @@ func (fbo *folderBlockOps) GetEntries(
 
 func (fbo *folderBlockOps) getEntryLocked(ctx context.Context,
 	lState *kbfssync.LockState, kmd KeyMetadataWithRootDirEntry, file data.Path,
-	node Node,
+	includeDeleted bool,
 ) (de data.DirEntry, err error) {
 	fbo.blockLock.AssertAnyLocked(lState)
-
-	// An open, unlinked node keeps its own entry. Its saved parent path
-	// may still resolve to a historical block containing the original name.
-	if node != nil && fbo.nodeCache.IsUnlinked(node) {
-		return fbo.nodeCache.UnlinkedDirEntry(node), nil
-	}
 
 	// See if this is the root.
 	if !file.HasValidParent() {
@@ -1551,11 +1570,16 @@ func (fbo *folderBlockOps) getEntryLocked(ctx context.Context,
 	dd := fbo.newDirDataLocked(
 		lState, *file.ParentPath(), keybase1.UserOrTeamID(""), kmd)
 	de, err = dd.Lookup(ctx, file.TailName())
-	if err != nil {
+	var noSuchNameErr idutil.NoSuchNameError
+	noExist := errors.As(err, &noSuchNameErr)
+	if includeDeleted && (noExist || de.BlockPointer != file.TailPointer()) {
+		unlinkedNode := fbo.nodeCache.Get(file.TailPointer().Ref())
+		if unlinkedNode != nil && fbo.nodeCache.IsUnlinked(unlinkedNode) {
+			return fbo.nodeCache.UnlinkedDirEntry(unlinkedNode), nil
+		}
 		return data.DirEntry{}, err
-	}
-	if node != nil && de.BlockPointer != file.TailPointer() {
-		return data.DirEntry{}, idutil.NoSuchNameError{Name: file.TailName().String()}
+	} else if err != nil {
+		return data.DirEntry{}, err
 	}
 	return de, nil
 }
@@ -1563,13 +1587,9 @@ func (fbo *folderBlockOps) getEntryLocked(ctx context.Context,
 // file must have a valid parent.
 func (fbo *folderBlockOps) updateEntryLocked(ctx context.Context,
 	lState *kbfssync.LockState, kmd KeyMetadataWithRootDirEntry, file data.Path,
-	de data.DirEntry, node Node,
+	de data.DirEntry, includeDeleted bool,
 ) error {
-	fbo.blockLock.AssertLocked(lState)
-	if fbo.nodeCache.IsUnlinked(node) {
-		fbo.nodeCache.UpdateUnlinkedDirEntry(node, de)
-		return nil
-	}
+	fbo.blockLock.AssertAnyLocked(lState)
 
 	chargedTo, err := fbo.getChargedToLocked(ctx, lState, kmd)
 	if err != nil {
@@ -1578,10 +1598,21 @@ func (fbo *folderBlockOps) updateEntryLocked(ctx context.Context,
 	parentPath := *file.ParentPath()
 	dd := fbo.newDirDataLocked(lState, parentPath, chargedTo, kmd)
 	unrefs, err := dd.UpdateEntry(ctx, file.TailName(), de)
-	if err != nil {
+	var noSuchNameErr idutil.NoSuchNameError
+	noExist := errors.As(err, &noSuchNameErr)
+	switch {
+	case noExist && includeDeleted:
+		unlinkedNode := fbo.nodeCache.Get(file.TailPointer().Ref())
+		if unlinkedNode != nil && fbo.nodeCache.IsUnlinked(unlinkedNode) {
+			fbo.nodeCache.UpdateUnlinkedDirEntry(unlinkedNode, de)
+			return nil
+		}
 		return err
+	case err != nil:
+		return err
+	default:
+		_ = fbo.makeDirDirtyLocked(lState, parentPath.TailPointer(), unrefs)
 	}
-	_ = fbo.makeDirDirtyLocked(lState, parentPath.TailPointer(), unrefs)
 
 	// If we're in the middle of syncing the directories, but the
 	// current file is not yet being synced, we need to re-apply this
@@ -1592,12 +1623,13 @@ func (fbo *folderBlockOps) updateEntryLocked(ctx context.Context,
 	// during `SyncAll`.
 	if fbo.dirtyDirsSyncing && !fbo.doDeferWrite {
 		fbo.log.CDebugf(ctx, "Deferring update entry during sync")
+		n := fbo.nodeCache.Get(file.TailRef())
 		fbo.deferredDirUpdates = append(
 			fbo.deferredDirUpdates, func(lState *kbfssync.LockState) error {
-				file := fbo.nodeCache.PathFromNode(node)
+				file := fbo.nodeCache.PathFromNode(n)
 				de.BlockPointer = file.TailPointer()
 				return fbo.updateEntryLocked(
-					ctx, lState, kmd, file, de, node)
+					ctx, lState, kmd, file, de, includeDeleted)
 			})
 	}
 
@@ -1612,7 +1644,7 @@ func (fbo *folderBlockOps) GetEntry(
 ) (data.DirEntry, error) {
 	fbo.blockLock.RLock(lState)
 	defer fbo.blockLock.RUnlock(lState)
-	return fbo.getEntryLocked(ctx, lState, kmd, file, nil)
+	return fbo.getEntryLocked(ctx, lState, kmd, file, false)
 }
 
 // GetEntryEvenIfDeleted returns the possibly-dirty DirEntry of the
@@ -1620,11 +1652,11 @@ func (fbo *folderBlockOps) GetEntry(
 // deleted. file must have a valid parent.
 func (fbo *folderBlockOps) GetEntryEvenIfDeleted(
 	ctx context.Context, lState *kbfssync.LockState,
-	kmd KeyMetadataWithRootDirEntry, file data.Path, node Node,
+	kmd KeyMetadataWithRootDirEntry, file data.Path,
 ) (data.DirEntry, error) {
 	fbo.blockLock.RLock(lState)
 	defer fbo.blockLock.RUnlock(lState)
-	return fbo.getEntryLocked(ctx, lState, kmd, file, node)
+	return fbo.getEntryLocked(ctx, lState, kmd, file, true)
 }
 
 func (fbo *folderBlockOps) getChildNodeLocked(
@@ -1678,7 +1710,7 @@ func (fbo *folderBlockOps) Lookup(
 	}
 
 	childPath := dirPath.ChildPathNoPtr(name, fbo.nodeCache.ObfuscatorMaker()())
-	de, err := fbo.getEntryLocked(ctx, lState, kmd, childPath, nil)
+	de, err := fbo.getEntryLocked(ctx, lState, kmd, childPath, false)
 	if err != nil {
 		return nil, data.DirEntry{}, err
 	}
@@ -1921,7 +1953,7 @@ func (fbo *folderBlockOps) PrepRename(
 
 	// Look up in the old path. Won't be modified, so only fetch for reading.
 	newDe, err = fbo.getEntryLocked(
-		ctx, lState, kmd, oldParent.ChildPathNoPtr(oldName, nil), nil)
+		ctx, lState, kmd, oldParent.ChildPathNoPtr(oldName, nil), false)
 	if err != nil {
 		return data.DirEntry{}, data.DirEntry{}, nil, err
 	}
@@ -1942,7 +1974,7 @@ func (fbo *folderBlockOps) PrepRename(
 	}
 
 	replacedDe, err = fbo.getEntryLocked(
-		ctx, lState, kmd, newParent.ChildPathNoPtr(newName, nil), nil)
+		ctx, lState, kmd, newParent.ChildPathNoPtr(newName, nil), false)
 	var noSuchNameErr idutil.NoSuchNameError
 	if errors.As(err, &noSuchNameErr) {
 		return newDe, data.DirEntry{}, ro, nil
@@ -2135,7 +2167,7 @@ func (fbo *folderBlockOps) writeGetFileLocked(
 // to be cleaned up if the write is deferred.
 func (fbo *folderBlockOps) writeDataLocked(
 	ctx context.Context, lState *kbfssync.LockState,
-	kmd KeyMetadataWithRootDirEntry, node Node, file data.Path, buf []byte, off int64) (
+	kmd KeyMetadataWithRootDirEntry, file data.Path, buf []byte, off int64) (
 	latestWrite WriteRange, dirtyPtrs []data.BlockPointer,
 	newlyDirtiedChildBytes int64, err error,
 ) {
@@ -2191,7 +2223,7 @@ func (fbo *folderBlockOps) writeDataLocked(
 		}
 	}()
 
-	de, err := fbo.getEntryLocked(ctx, lState, kmd, file, node)
+	de, err := fbo.getEntryLocked(ctx, lState, kmd, file, true)
 	if err != nil {
 		return WriteRange{}, nil, 0, err
 	}
@@ -2218,7 +2250,7 @@ func (fbo *folderBlockOps) writeDataLocked(
 	now := fbo.nowUnixNano()
 	newDe.Mtime = now
 	newDe.Ctime = now
-	err = fbo.updateEntryLocked(ctx, lState, kmd, file, newDe, node)
+	err = fbo.updateEntryLocked(ctx, lState, kmd, file, newDe, true)
 	if err != nil {
 		return WriteRange{}, nil, newlyDirtiedChildBytes, err
 	}
@@ -2305,7 +2337,7 @@ func (fbo *folderBlockOps) Write(
 	}()
 
 	latestWrite, dirtyPtrs, newlyDirtiedChildBytes, err := fbo.writeDataLocked(
-		ctx, lState, kmd, file, filePath, buf, off)
+		ctx, lState, kmd, filePath, buf, off)
 	if err != nil {
 		return err
 	}
@@ -2340,7 +2372,7 @@ func (fbo *folderBlockOps) Write(
 				// Write the data again.  We know this won't be
 				// deferred, so no need to check the new ptrs.
 				_, _, _, err = fbo.writeDataLocked(
-					ctx, lState, kmd, file, f, bufCopy, off)
+					ctx, lState, kmd, f, bufCopy, off)
 				return err
 			})
 		ds.waitBytes += newlyDirtiedChildBytes
@@ -2354,7 +2386,7 @@ func (fbo *folderBlockOps) Write(
 // creates a hole.
 func (fbo *folderBlockOps) truncateExtendLocked(
 	ctx context.Context, lState *kbfssync.LockState,
-	kmd KeyMetadataWithRootDirEntry, node Node, file data.Path, size uint64,
+	kmd KeyMetadataWithRootDirEntry, file data.Path, size uint64,
 	parentBlocks []data.ParentBlockAndChildIndex) (
 	WriteRange, []data.BlockPointer, error,
 ) {
@@ -2370,7 +2402,7 @@ func (fbo *folderBlockOps) truncateExtendLocked(
 
 	fd := fbo.newFileData(lState, file, chargedTo, kmd)
 
-	de, err := fbo.getEntryLocked(ctx, lState, kmd, file, node)
+	de, err := fbo.getEntryLocked(ctx, lState, kmd, file, true)
 	if err != nil {
 		return WriteRange{}, nil, err
 	}
@@ -2384,7 +2416,7 @@ func (fbo *folderBlockOps) truncateExtendLocked(
 	now := fbo.nowUnixNano()
 	newDe.Mtime = now
 	newDe.Ctime = now
-	err = fbo.updateEntryLocked(ctx, lState, kmd, file, newDe, node)
+	err = fbo.updateEntryLocked(ctx, lState, kmd, file, newDe, true)
 	if err != nil {
 		return WriteRange{}, nil, err
 	}
@@ -2414,7 +2446,7 @@ func (fbo *folderBlockOps) truncateExtendLocked(
 // that might need to be cleaned up if the truncate is deferred.
 func (fbo *folderBlockOps) truncateLocked(
 	ctx context.Context, lState *kbfssync.LockState,
-	kmd KeyMetadataWithRootDirEntry, node Node, file data.Path, size uint64) (
+	kmd KeyMetadataWithRootDirEntry, file data.Path, size uint64) (
 	wr *WriteRange, ptrs []data.BlockPointer, dirtyBytes int64, err error,
 ) {
 	_, wasAlreadyUnref := fbo.unrefCache[file.TailPointer().Ref()]
@@ -2458,7 +2490,7 @@ func (fbo *folderBlockOps) truncateLocked(
 	switch {
 	case currLen+truncateExtendCutoffPoint < iSize:
 		latestWrite, dirtyPtrs, err := fbo.truncateExtendLocked(
-			ctx, lState, kmd, node, file, uint64(iSize), parentBlocks) //nolint:gosec // G115: File sizes bounded by filesystem limits
+			ctx, lState, kmd, file, uint64(iSize), parentBlocks) //nolint:gosec // G115: File sizes bounded by filesystem limits
 		if err != nil {
 			return &latestWrite, dirtyPtrs, 0, err
 		}
@@ -2466,7 +2498,7 @@ func (fbo *folderBlockOps) truncateLocked(
 	case currLen < iSize:
 		moreNeeded := iSize - currLen
 		latestWrite, dirtyPtrs, newlyDirtiedChildBytes, err := fbo.writeDataLocked(
-			ctx, lState, kmd, node, file, make([]byte, moreNeeded), currLen)
+			ctx, lState, kmd, file, make([]byte, moreNeeded), currLen)
 		if err != nil {
 			return &latestWrite, dirtyPtrs, newlyDirtiedChildBytes, err
 		}
@@ -2480,7 +2512,7 @@ func (fbo *folderBlockOps) truncateLocked(
 	}
 
 	// update the local entry size
-	de, err := fbo.getEntryLocked(ctx, lState, kmd, file, node)
+	de, err := fbo.getEntryLocked(ctx, lState, kmd, file, true)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -2507,7 +2539,7 @@ func (fbo *folderBlockOps) truncateLocked(
 	now := fbo.nowUnixNano()
 	newDe.Mtime = now
 	newDe.Ctime = now
-	err = fbo.updateEntryLocked(ctx, lState, kmd, file, newDe, node)
+	err = fbo.updateEntryLocked(ctx, lState, kmd, file, newDe, true)
 	if err != nil {
 		return nil, nil, newlyDirtiedChildBytes, err
 	}
@@ -2559,7 +2591,7 @@ func (fbo *folderBlockOps) Truncate(
 	}()
 
 	latestWrite, dirtyPtrs, newlyDirtiedChildBytes, err := fbo.truncateLocked(
-		ctx, lState, kmd, file, filePath, size)
+		ctx, lState, kmd, filePath, size)
 	if err != nil {
 		return err
 	}
@@ -2590,7 +2622,7 @@ func (fbo *folderBlockOps) Truncate(
 				// Truncate the file again.  We know this won't be
 				// deferred, so no need to check the new ptrs.
 				_, _, _, err := fbo.truncateLocked(
-					ctx, lState, kmd, file, f, size)
+					ctx, lState, kmd, f, size)
 				return err
 			})
 		ds.waitBytes += newlyDirtiedChildBytes
@@ -3572,6 +3604,22 @@ func (fbo *folderBlockOps) SearchForPaths(ctx context.Context,
 	return paths, nil
 }
 
+// UpdateCachedEntryAttributesOnRemovedFile updates any cached entry
+// for the given path of an unlinked file, according to the given op,
+// and it makes a new dirty cache entry if one doesn't exist yet.  We
+// assume Sync will be called eventually on the corresponding open
+// file handle, which will clear out the entry.
+func (fbo *folderBlockOps) UpdateCachedEntryAttributesOnRemovedFile(
+	ctx context.Context, lState *kbfssync.LockState,
+	kmd KeyMetadataWithRootDirEntry, op *setAttrOp, p data.Path, de data.DirEntry,
+) error {
+	fbo.blockLock.Lock(lState)
+	defer fbo.blockLock.Unlock(lState)
+	_, err := fbo.setCachedAttrLocked(
+		ctx, lState, kmd, *p.ParentPath(), p.TailName(), op.Attr, de)
+	return err
+}
+
 func (fbo *folderBlockOps) getDeferredWriteCountForTest(
 	lState *kbfssync.LockState,
 ) int {
@@ -3660,7 +3708,7 @@ func (fbo *folderBlockOps) unlinkDuringFastForwardLocked(ctx context.Context,
 	fbo.vlog.CLogf(
 		ctx, libkb.VLog1, "Unlinking missing node %s/%v during "+
 			"fast-forward", oldPath, ref)
-	de, err := fbo.getEntryLocked(ctx, lState, kmd, oldPath, oldNode)
+	de, err := fbo.getEntryLocked(ctx, lState, kmd, oldPath, true)
 	if err != nil {
 		fbo.log.CDebugf(ctx, "Couldn't find old dir entry for %s/%v: %+v",
 			oldPath, ref, err)
