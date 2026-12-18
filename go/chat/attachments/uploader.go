@@ -28,6 +28,7 @@ const (
 	uploadedPreviewsDir = "uploadedpreviews"
 	uploadedFullsDir    = "uploadedfulls"
 	uploadedTempsDir    = "uploadtemps"
+	uploadTempMaxAge    = 24 * time.Hour
 )
 
 type uploaderTask struct {
@@ -263,9 +264,33 @@ func (u *Uploader) clearOldUploaderTempDirs(ctx context.Context, delay time.Dura
 	if u.G().IsMobileAppType() {
 		u.clearExpoAudioPaths(ctx)
 	} else {
-		dir := u.getUploadTempBaseDir(u.versionUploaderTemps)
-		u.Debug(ctx, "clearOldUploaderTempDirs: clearing current dir: %s", dir)
-		os.RemoveAll(dir)
+		u.clearStaleUploadTempDirs(ctx)
+	}
+}
+
+func (u *Uploader) clearStaleUploadTempDirs(ctx context.Context) {
+	dir := u.getUploadTempBaseDir(u.versionUploaderTemps)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			u.Debug(ctx, "clearStaleUploadTempDirs: failed to read dir: %s", err)
+		}
+		return
+	}
+
+	// A paste can already be in the caption dialog when startup cleanup runs.
+	cutoff := time.Now().Add(-uploadTempMaxAge)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			u.Debug(ctx, "clearStaleUploadTempDirs: failed to remove %s: %s", entry.Name(), err)
+		}
 	}
 }
 
