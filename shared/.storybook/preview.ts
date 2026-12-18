@@ -10,6 +10,7 @@ const kb2Stub: KB2 = {
   constants: {
     assetRoot: '/',
     configOverload: {},
+    darwinMajorVersion: 0,
     dokanPath: '',
     downloadFolder: '',
     env: {

@@ -227,26 +227,47 @@ func (f *Folder) invalidateNodeDataRange(node fs.Node, write libkbfs.WriteRange)
 	return f.fs.fuse.InvalidateNodeDataRange(node, off, size)
 }
 
-// LocalChange is called for changes originating within in this process.
+func (f *Folder) shouldInvalidate(ctx context.Context) bool {
+	origin, _ := ctx.Value(libfs.CtxAppIDKey).(*FS)
+	return origin != f.fs && (f.fs.invalidateFSKit != nil ||
+		(f.fs.conn != nil && f.fs.conn.Protocol().HasInvalidate()))
+}
+
+// Only retain the ID across the observer callback. The notification
+// processor can block on the kernel without holding any KBFS locks.
+func (f *Folder) queueFSKitInvalidation(node libkbfs.Node) {
+	id := node.GetID()
+	f.fs.queueNotification(func() {
+		f.nodesMu.Lock()
+		n := f.nodes[id]
+		f.nodesMu.Unlock()
+		if n != nil {
+			f.fs.invalidateFSKit(n)
+		}
+	})
+}
+
+// LocalChange is called for changes originating within this process.
 func (f *Folder) LocalChange(ctx context.Context, node libkbfs.Node, write libkbfs.WriteRange) {
-	if !f.fs.conn.Protocol().HasInvalidate() {
-		// OSXFUSE 2.x does not support notifications
+	if !f.shouldInvalidate(ctx) {
 		return
 	}
-	if origin, ok := ctx.Value(libfs.CtxAppIDKey).(*FS); ok && origin == f.fs {
+	if f.fs.invalidateFSKit != nil {
+		f.queueFSKitInvalidation(node)
 		return
 	}
 
 	// Handle in the background because we shouldn't lock during the
 	// notification.
-	f.fs.queueNotification(func() { f.localChangeInvalidate(ctx, node, write) })
+	id := node.GetID()
+	f.fs.queueNotification(func() { f.localChangeInvalidate(ctx, id, write) })
 }
 
-func (f *Folder) localChangeInvalidate(ctx context.Context, node libkbfs.Node,
+func (f *Folder) localChangeInvalidate(ctx context.Context, id libkbfs.NodeID,
 	write libkbfs.WriteRange,
 ) {
 	f.nodesMu.Lock()
-	n, ok := f.nodes[node.GetID()]
+	n, ok := f.nodes[id]
 	f.nodesMu.Unlock()
 	if !ok {
 		return
@@ -263,11 +284,7 @@ func (f *Folder) localChangeInvalidate(ctx context.Context, node libkbfs.Node,
 func (f *Folder) BatchChanges(
 	ctx context.Context, changes []libkbfs.NodeChange, _ []libkbfs.NodeID,
 ) {
-	if !f.fs.conn.Protocol().HasInvalidate() {
-		// OSXFUSE 2.x does not support notifications
-		return
-	}
-	if origin, ok := ctx.Value(libfs.CtxAppIDKey).(*FS); ok && origin == f.fs {
+	if !f.shouldInvalidate(ctx) {
 		return
 	}
 	if v := ctx.Value(libkbfs.CtxBackgroundSyncKey); v != nil {
@@ -276,6 +293,12 @@ func (f *Folder) BatchChanges(
 
 	// Handle in the background because we shouldn't lock during the
 	// notification.
+	if f.fs.invalidateFSKit != nil {
+		for _, change := range changes {
+			f.queueFSKitInvalidation(change.Node)
+		}
+		return
+	}
 	f.fs.queueNotification(func() { f.batchChangesInvalidate(ctx, changes) })
 }
 
@@ -575,7 +598,11 @@ func (d *Dir) Lookup(ctx context.Context, req *fuse.LookupRequest, resp *fuse.Lo
 	defer func() { d.folder.fs.config.MaybeFinishTrace(ctx, err) }()
 
 	d.folder.fs.vlog.CLogf(ctx, libkb.VLog1, "Dir Lookup %s", namePPS)
-	defer func() { err = d.folder.processError(ctx, libkbfs.ReadMode, err) }()
+	defer func() {
+		if !d.folder.fs.isSidecarMiss(req.Name, err) {
+			err = d.folder.processError(ctx, libkbfs.ReadMode, err)
+		}
+	}()
 
 	// This fits in situation 1 as described in libkbfs/delayed_cancellation.go
 	err = libcontext.EnableDelayedCancellationWithGracePeriod(

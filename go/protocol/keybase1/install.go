@@ -5,6 +5,7 @@ package keybase1
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/keybase/go-framed-msgpack-rpc/rpc"
@@ -242,6 +243,80 @@ func (o UninstallResult) DeepCopy() UninstallResult {
 	}
 }
 
+type FSKitAction int
+
+const (
+	FSKitAction_STATUS         FSKitAction = 0
+	FSKitAction_INITIAL_STATUS FSKitAction = 1
+	FSKitAction_INSTALL        FSKitAction = 2
+	FSKitAction_RESUME         FSKitAction = 3
+	FSKitAction_SETTINGS       FSKitAction = 4
+)
+
+func (o FSKitAction) DeepCopy() FSKitAction { return o }
+
+var FSKitActionMap = map[string]FSKitAction{
+	"STATUS":         0,
+	"INITIAL_STATUS": 1,
+	"INSTALL":        2,
+	"RESUME":         3,
+	"SETTINGS":       4,
+}
+
+var FSKitActionRevMap = map[FSKitAction]string{
+	0: "STATUS",
+	1: "INITIAL_STATUS",
+	2: "INSTALL",
+	3: "RESUME",
+	4: "SETTINGS",
+}
+
+func (o FSKitAction) String() string {
+	if v, ok := FSKitActionRevMap[o]; ok {
+		return v
+	}
+	return fmt.Sprintf("%v", int(o))
+}
+
+type FSKitStatus int
+
+const (
+	FSKitStatus_UNAVAILABLE  FSKitStatus = 0
+	FSKitStatus_UNREGISTERED FSKitStatus = 1
+	FSKitStatus_DISABLED     FSKitStatus = 2
+	FSKitStatus_ENABLED      FSKitStatus = 3
+	FSKitStatus_MOUNTED      FSKitStatus = 4
+)
+
+func (o FSKitStatus) DeepCopy() FSKitStatus { return o }
+
+var FSKitStatusMap = map[string]FSKitStatus{
+	"UNAVAILABLE":  0,
+	"UNREGISTERED": 1,
+	"DISABLED":     2,
+	"ENABLED":      3,
+	"MOUNTED":      4,
+}
+
+var FSKitStatusRevMap = map[FSKitStatus]string{
+	0: "UNAVAILABLE",
+	1: "UNREGISTERED",
+	2: "DISABLED",
+	3: "ENABLED",
+	4: "MOUNTED",
+}
+
+func (o FSKitStatus) String() string {
+	if v, ok := FSKitStatusRevMap[o]; ok {
+		return v
+	}
+	return fmt.Sprintf("%v", int(o))
+}
+
+type FsKitArg struct {
+	Action FSKitAction `codec:"action" json:"action"`
+}
+
 type FuseStatusArg struct {
 	SessionID     int    `codec:"sessionID" json:"sessionID"`
 	BundleVersion string `codec:"bundleVersion" json:"bundleVersion"`
@@ -260,6 +335,8 @@ type InstallCommandLinePrivilegedArg struct {
 }
 
 type InstallInterface interface {
+	// Check or set up Finder integration for the running app's KeybaseFS extension.
+	FsKit(context.Context, FSKitAction) (FSKitStatus, error)
 	FuseStatus(context.Context, FuseStatusArg) (FuseStatus, error)
 	InstallFuse(context.Context) (InstallResult, error)
 	InstallKBFS(context.Context) (InstallResult, error)
@@ -271,6 +348,21 @@ func InstallProtocol(i InstallInterface) rpc.Protocol {
 	return rpc.Protocol{
 		Name: "keybase.1.install",
 		Methods: map[string]rpc.ServeHandlerDescription{
+			"fsKit": {
+				MakeArg: func() any {
+					var ret [1]FsKitArg
+					return &ret
+				},
+				Handler: func(ctx context.Context, args any) (ret any, err error) {
+					typedArgs, ok := args.(*[1]FsKitArg)
+					if !ok {
+						err = rpc.NewTypeError((*[1]FsKitArg)(nil), args)
+						return
+					}
+					ret, err = i.FsKit(ctx, typedArgs[0].Action)
+					return
+				},
+			},
 			"fuseStatus": {
 				MakeArg: func() any {
 					var ret [1]FuseStatusArg
@@ -332,6 +424,13 @@ func InstallProtocol(i InstallInterface) rpc.Protocol {
 
 type InstallClient struct {
 	Cli rpc.GenericClient
+}
+
+// Check or set up Finder integration for the running app's KeybaseFS extension.
+func (c InstallClient) FsKit(ctx context.Context, action FSKitAction) (res FSKitStatus, err error) {
+	__arg := FsKitArg{Action: action}
+	err = c.Cli.Call(ctx, "keybase.1.install.fsKit", []any{__arg}, &res, 0*time.Millisecond)
+	return
 }
 
 func (c InstallClient) FuseStatus(ctx context.Context, __arg FuseStatusArg) (res FuseStatus, err error) {

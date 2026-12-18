@@ -95,6 +95,24 @@ clean() {
 	mkdir -p "$tmp_dir"
 }
 
+# The bot starts build_app.sh before checking out the requested branch.
+# Build the extension here so it comes from the same checkout as the app.
+build_fskit() {
+	if [ "$arch" != "arm64" ] || [ "$KB_CODESIGN_IDENTITY" = "-" ] || [ -n "${KBFSKIT_APPEX:-}" ]; then
+		return 0
+	fi
+
+	echo "Building KeybaseFS.appex for $arch"
+	local derived_data="$tmp_dir/KBFSKit"
+	xcodebuild -project "$client_dir/osx/KBFSKit/KBFSKit.xcodeproj" -scheme KeybaseFS \
+		-configuration Release -destination 'generic/platform=macOS' \
+		-derivedDataPath "$derived_data" ARCHS=arm64 \
+		CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$KB_CODESIGN_IDENTITY" \
+		PROVISIONING_PROFILE_SPECIFIER="macOS KSKit KeybaseFS" \
+		CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS=--timestamp build
+	KBFSKIT_APPEX="$derived_data/Build/Products/Release/KeybaseFS.appex"
+}
+
 get_deps() { (
 	cd "$tmp_dir"
 	echo "Downloading dependencies"
@@ -147,6 +165,13 @@ package_app() { (
 	cp "$redirector_bin" "$shared_support_dir/bin"
 	cp "$kbfs_bin" "$shared_support_dir/bin"
 	cp "$updater_bin" "$shared_support_dir/bin"
+	if [ -n "${KBFSKIT_APPEX:-}" ]; then
+		# KeybaseFS carries its own FSKit entitlement and provisioning profile.
+		echo "Bundling KeybaseFS.appex from $KBFSKIT_APPEX"
+		codesign --verify --strict "$KBFSKIT_APPEX"
+		mkdir -p "$out_dir/$app_name.app/Contents/Extensions"
+		ditto "$KBFSKIT_APPEX" "$out_dir/$app_name.app/Contents/Extensions/KeybaseFS.appex"
+	fi
 	mkdir -p "$resources_dir"
 	echo "Copying icons"
 	cp -R "$client_dir/media/icons/KeybaseFolder.icns" "$resources_dir/KeybaseFolder.icns"
@@ -273,6 +298,7 @@ s3sync() {
 }
 
 clean
+build_fskit
 get_deps
 package_electron
 package_app

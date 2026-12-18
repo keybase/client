@@ -214,9 +214,41 @@
           "name": "status"
         }
       ]
+    },
+    {
+      "type": "enum",
+      "name": "FSKitAction",
+      "symbols": [
+        "STATUS_0",
+        "INITIAL_STATUS_1",
+        "INSTALL_2",
+        "RESUME_3",
+        "SETTINGS_4"
+      ]
+    },
+    {
+      "type": "enum",
+      "name": "FSKitStatus",
+      "symbols": [
+        "UNAVAILABLE_0",
+        "UNREGISTERED_1",
+        "DISABLED_2",
+        "ENABLED_3",
+        "MOUNTED_4"
+      ]
     }
   ],
   "messages": {
+    "fsKit": {
+      "request": [
+        {
+          "name": "action",
+          "type": "FSKitAction"
+        }
+      ],
+      "response": "FSKitStatus",
+      "doc": "Check or set up Finder integration for the running app's KeybaseFS extension."
+    },
     "fuseStatus": {
       "request": [
         {

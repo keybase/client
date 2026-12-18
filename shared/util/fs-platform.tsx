@@ -3,7 +3,7 @@ import * as T from '@/constants/types'
 import * as Constants from '@/constants/fs'
 import logger from '@/logger'
 import KB2 from '@/util/electron'
-import {isWindows, pathSep, isDarwin} from '@/constants/platform'
+import {isWindows, pathSep, isDarwin, isFSKitMac} from '@/constants/platform'
 import {uint8ArrayToHex} from '@/util/uint8array'
 import {join} from '@/util/path'
 import {ExitCodeFuseKextPermissionError} from '@/constants/values'
@@ -15,7 +15,7 @@ import {fsCacheDir, fsDownloadDir} from 'react-native-kb'
 import {registerExternalResetter} from '@/util/zustand'
 
 // Desktop-only exports (stubs on mobile)
-export const fuseStatusToDriverStatus = (status?: T.RPCGen.FuseStatus): T.FS.DriverStatus => {
+const fuseStatusToDriverStatus = (status?: T.RPCGen.FuseStatus): T.FS.DriverStatus => {
   if (isMobile || !status) {
     return Constants.defaultDriverStatus
   }
@@ -98,10 +98,25 @@ export const openPathInSystemFileManagerDesktop = async (
   )
 }
 
-export const refreshDriverStatusDesktop = async (): Promise<T.RPCGen.FuseStatus | undefined> => {
+const requestFSKit = async (action: keyof typeof T.RPCGen.FSKitAction) =>
+  T.RPCGen.installFsKitRpcPromise({action: T.RPCGen.FSKitAction[action]})
+
+export const refreshDriverStatusDesktop = async (
+  action: 'initialStatus' | 'status' = 'status'
+): Promise<T.FS.DriverStatus> => {
   if (isMobile) {
-    await Promise.resolve()
-    return undefined
+    return Constants.defaultDriverStatus
+  }
+  if (isFSKitMac) {
+    try {
+      const fsKit = await requestFSKit(action)
+      return fsKit === T.RPCGen.FSKitStatus.mounted
+        ? Constants.emptyDriverStatusEnabled
+        : {...Constants.emptyDriverStatusDisabled, fsKit}
+    } catch (error) {
+      logger.warn('Failed to check KeybaseFS status', error)
+      return {...Constants.emptyDriverStatusDisabled, fsKit: 'error'}
+    }
   }
   const {windowsCheckMountFromOtherDokanInstall} = KB2.functions
 
@@ -112,7 +127,7 @@ export const refreshDriverStatusDesktop = async (): Promise<T.RPCGen.FuseStatus 
     const mountDir = await T.RPCGen.kbfsMountGetCurrentMountDirRpcPromise()
     status = await (windowsCheckMountFromOtherDokanInstall?.(mountDir, status) ?? Promise.resolve(status))
   }
-  return status
+  return fuseStatusToDriverStatus(status)
 }
 
 export const refreshMountDirsDesktop = async () => {
@@ -134,10 +149,16 @@ export const setSfmiBannerDismissedDesktop = async (dismissed: boolean) => {
 
 export const afterDriverEnabledDesktop = async (
   isRetry: boolean
-): Promise<'noop' | 'refresh' | 'kextPermissionError' | 'kextPermissionErrorRetry'> => {
+): Promise<'noop' | 'refresh' | 'fsKitSettings' | 'kextPermissionError' | 'kextPermissionErrorRetry'> => {
   if (isMobile) {
     await Promise.resolve()
     return 'noop'
+  }
+  if (isFSKitMac) {
+    const status = await requestFSKit(isRetry ? 'resume' : 'install')
+    return !isRetry && (status === T.RPCGen.FSKitStatus.disabled || status === T.RPCGen.FSKitStatus.unregistered)
+      ? 'fsKitSettings'
+      : 'refresh'
   }
   const {installCachedDokan} = KB2.functions
 
@@ -165,6 +186,10 @@ export const afterDriverDisableDesktop = async (
 ): Promise<'noop' | 'disabling' | 'refresh'> => {
   if (isMobile) {
     await Promise.resolve()
+    return 'noop'
+  }
+  if (isFSKitMac) {
+    await requestFSKit('settings')
     return 'noop'
   }
   const {uninstallKBFSDialog, uninstallDokanDialog} = KB2.functions

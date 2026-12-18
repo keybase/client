@@ -2,8 +2,8 @@ import * as C from '@/constants'
 import * as React from 'react'
 import * as T from '@/constants/types'
 import {useEngineActionListener} from '@/engine/action-listener'
-import {clientID as fsClientID, makeUUID} from './client'
-import {useKbfsDaemonStatus} from './daemon'
+import {clientID as fsClientID, subscribeToStatus} from './client'
+import {useFsSubscriptionGeneration, useKbfsDaemonStatus} from './daemon'
 import {useFsErrorActionOrThrow} from './error-state'
 
 export const filesTabBadgeToUploadIcon = (badge: T.RPCGen.FilesTabBadge): T.FS.UploadIcon | undefined => {
@@ -43,13 +43,15 @@ const fetchUploadIcon = async (
 
 export const useFilesTabUploadIcon = () => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const subscriptionGeneration = useFsSubscriptionGeneration()
   const connectedRef = React.useRef(connected)
   const generationRef = React.useRef(0)
   const errorToActionOrThrow = useFsErrorActionOrThrow()
   const [uploadIcon, setUploadIcon] = React.useState<T.FS.UploadIcon | undefined>(undefined)
   React.useLayoutEffect(() => {
     connectedRef.current = connected
-  }, [connected])
+    generationRef.current++
+  }, [connected, subscriptionGeneration])
   const onError = React.useEffectEvent((error: unknown) => {
     errorToActionOrThrow(error)
   })
@@ -64,44 +66,14 @@ export const useFilesTabUploadIcon = () => {
     loadUploadIcon()
   })
 
-  React.useEffect(() => {
-    if (!connected) {
-      generationRef.current++
-      return
-    }
-    loadUploadIcon()
-  }, [connected])
   C.Router2.useSafeFocusEffect(stableLoadUploadIcon)
 
   React.useEffect(() => {
     if (!connected) {
       return
     }
-    const subscriptionID = makeUUID()
-    const f = async () => {
-      try {
-        await T.RPCGen.SimpleFSSimpleFSSubscribeNonPathRpcPromise({
-          clientID: fsClientID,
-          deduplicateIntervalSecond: 1,
-          identifyBehavior: T.RPCGen.TLFIdentifyBehavior.fsGui,
-          subscriptionID,
-          topic: T.RPCGen.SubscriptionTopic.filesTabBadge,
-        })
-      } catch (error) {
-        onError(error)
-      }
-    }
-    C.ignorePromise(f())
-    return () => {
-      C.ignorePromise(
-        T.RPCGen.SimpleFSSimpleFSUnsubscribeRpcPromise({
-          clientID: fsClientID,
-          identifyBehavior: T.RPCGen.TLFIdentifyBehavior.fsGui,
-          subscriptionID,
-        }).catch(() => {})
-      )
-    }
-  }, [connected])
+    return subscribeToStatus(T.RPCGen.SubscriptionTopic.filesTabBadge, loadUploadIcon, onError)
+  }, [connected, subscriptionGeneration])
 
   useEngineActionListener(
     'keybase.1.NotifyFS.FSSubscriptionNotify',

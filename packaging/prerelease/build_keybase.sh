@@ -7,6 +7,7 @@ cd "$dir"
 client_dir="$dir/../../go"
 # shellcheck source=packaging/lib.sh
 source "$dir/../lib.sh"
+kb_go_deployment_target
 
 build_dir=${BUILD_DIR:-/tmp/keybase}
 

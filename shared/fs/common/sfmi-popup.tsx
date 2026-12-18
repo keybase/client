@@ -1,7 +1,7 @@
 import * as C from '@/constants'
 import * as Kb from '@/common-adapters'
 import * as T from '@/constants/types'
-import {useFuseClosedSourceConsent} from './hooks'
+import {useFileManagerSetup} from './hooks'
 import {useSystemFileManagerIntegration} from './sfmi'
 
 type Props = {
@@ -17,10 +17,7 @@ const SFMIPopup = (props: Props) => {
   const {type} = driverStatus
   const isEnabling = type === T.FS.DriverStatusType.Disabled ? driverStatus.isEnabling : false
   const enableDriver = () => driverEnable()
-  const {canContinue, component: fuseConsentComponent} = useFuseClosedSourceConsent(
-    type === T.FS.DriverStatusType.Disabled && isEnabling,
-    invert
-  )
+  const {body, buttonText, canContinue, component} = useFileManagerSetup(driverStatus, invert)
 
   const makePopup = (p: Kb.Popup2Parms) => {
     const {attachTo, hidePopup} = p
@@ -45,20 +42,21 @@ const SFMIPopup = (props: Props) => {
             Enable Keybase in {C.fileUIName}?
           </Kb.Text>
           <Kb.Text type="BodySmall" style={styles.text} center={true}>
-            Get access to your files and folders just like you normally do with your local files. It&apos;s
-            encrypted and secure.
+            {body}
           </Kb.Text>
-          <Kb.Divider style={styles.divider} />
-          {fuseConsentComponent}
-          <Kb.Box2 direction="horizontal" fullWidth={true} centerChildren={true} style={styles.buttonBox}>
-            <Kb.Button
-              type="Success"
-              label="Yes, enable"
-              waiting={type === T.FS.DriverStatusType.Disabled && isEnabling}
-              disabled={!canContinue}
-              onClick={enableDriver}
-            />
-          </Kb.Box2>
+          {!!buttonText && <Kb.Divider style={styles.divider} />}
+          {component}
+          {!!buttonText && (
+            <Kb.Box2 direction="horizontal" fullWidth={true} centerChildren={true} style={styles.buttonBox}>
+              <Kb.Button
+                type="Success"
+                label={buttonText}
+                waiting={isEnabling}
+                disabled={!canContinue}
+                onClick={enableDriver}
+              />
+            </Kb.Box2>
+          )}
         </Kb.ClickableBox>
       </Kb.Popup>
     )

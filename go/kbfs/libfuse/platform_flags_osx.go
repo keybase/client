@@ -6,11 +6,17 @@
 
 package libfuse
 
-import "flag"
+import (
+	"flag"
+
+	"github.com/keybase/client/go/kbfs/sysutils"
+	"github.com/keybase/client/go/utils"
+)
 
 // PlatformParams contains all platform-specific parameters to be
 // passed to New{Default,Force}Mounter.
 type PlatformParams struct {
+	UseFSKit      bool
 	UseSystemFuse bool
 	UseLocal      bool
 }
@@ -19,10 +25,17 @@ func (p PlatformParams) shouldAppendPlatformRootDirs() bool {
 	return p.UseLocal
 }
 
+// Keybase.app/Contents/SharedSupport/bin/kbfs can use the extension shipped
+// in the same app. Standalone binaries can opt in with -use-fskit.
+func bundledFSKit() bool {
+	exe, err := utils.BinPath()
+	return err == nil && sysutils.HasBundledFSKit(exe)
+}
+
 // GetPlatformUsageString returns a string to be included in a usage
 // string corresponding to the flags added by AddPlatformFlags.
 func GetPlatformUsageString() string {
-	return "[--use-system-fuse] [--local-experimental]\n    "
+	return "[--use-fskit | --use-system-fuse] [--local-experimental]\n    "
 }
 
 // AddPlatformFlags adds platform-specific flags to the given FlagSet
@@ -30,6 +43,7 @@ func GetPlatformUsageString() string {
 // given FlagSet is parsed.
 func AddPlatformFlags(flags *flag.FlagSet) *PlatformParams {
 	var params PlatformParams
+	flags.BoolVar(&params.UseFSKit, "use-fskit", bundledFSKit(), "Mount using the Keybase FSKit extension")
 	flags.BoolVar(&params.UseSystemFuse, "use-system-fuse", false,
 		"Use the system OSXFUSE instead of keybase's OSXFUSE")
 	flags.BoolVar(&params.UseLocal, "local-experimental", false,

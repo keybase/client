@@ -24,6 +24,7 @@ global._fromPreload = {
   constants: {
     assetRoot: '',
     configOverload: {},
+    darwinMajorVersion: 26,
     dokanPath: '',
     downloadFolder: '/tmp',
     env: {

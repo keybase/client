@@ -153,6 +153,13 @@ export function kbfsNotification(
     onClose?: () => void
   ) => void
 ) {
+  // Successful startup is for renewing subscriptions, with no desktop alert.
+  if (
+    notification.notificationType === T.RPCGen.FSNotificationType.initialized &&
+    notification.statusCode === T.RPCGen.FSStatusCode.finish
+  ) {
+    return
+  }
   const actionSrc: Partial<Record<T.RPCGen.FSNotificationType, string>> = {
     // For now, disable file notifications because they're really annoying and
     // we now have the syncing indicator.

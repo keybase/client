@@ -9,6 +9,7 @@ import (
 
 	"github.com/keybase/client/go/kbfs/idutil"
 	"github.com/keybase/client/go/kbfs/ldbutils"
+	"github.com/keybase/client/go/kbfs/sysutils"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/logger"
 	"github.com/keybase/client/go/protocol/keybase1"
@@ -27,8 +28,9 @@ const (
 	// Settings keys
 	spaceAvailableNotificationThresholdKey = "spaceAvailableNotificationThreshold"
 
-	sfmiBannerDismissedKey = "sfmiBannerDismissed"
-	syncOnCellularKey      = "syncOnCellular"
+	sfmiBannerDismissedKey  = "sfmiBannerDismissed"
+	fsKitBannerDismissedKey = "fsKitBannerDismissed"
+	syncOnCellularKey       = "syncOnCellular"
 )
 
 // ErrNoSettingsDB is returned when there is no settings DB potentially due to
@@ -47,6 +49,7 @@ type SettingsDB struct {
 	sessionGetter currentSessionGetter
 	logger        logger.Logger
 	vlogger       *libkb.VDebugLog
+	isFSKitMac    bool
 
 	lock  sync.RWMutex
 	cache map[string][]byte
@@ -90,6 +93,7 @@ func openSettingsDB(config Config) *SettingsDB {
 		sessionGetter: config,
 		logger:        logger,
 		vlogger:       vlogger,
+		isFSKitMac:    sysutils.IsFSKitMac(),
 		cache:         make(map[string][]byte),
 	}
 }
@@ -107,6 +111,15 @@ func (db *SettingsDB) getUID(ctx context.Context) keybase1.UID {
 
 func getSettingsDbKey(uid keybase1.UID, key string) []byte {
 	return append([]byte(uid), []byte(key)...)
+}
+
+// Keep the existing SimpleFS setting for the active integration, but don't
+// let an earlier dismissal of the kernel extension prompt hide FSKit setup.
+func (db *SettingsDB) bannerDismissedKey() string {
+	if db.isFSKitMac {
+		return fsKitBannerDismissedKey
+	}
+	return sfmiBannerDismissedKey
 }
 
 func (db *SettingsDB) getFromCache(key string) (val []byte, isCached bool) {
@@ -175,11 +188,12 @@ func (db *SettingsDB) Settings(ctx context.Context) (keybase1.FSSettings, error)
 	}
 
 	var sfmiBannerDismissed bool
-	sfmiBannerDismissedBytes, err := db.Get(getSettingsDbKey(uid, sfmiBannerDismissedKey), nil)
+	bannerKey := db.bannerDismissedKey()
+	sfmiBannerDismissedBytes, err := db.Get(getSettingsDbKey(uid, bannerKey), nil)
 	switch {
 	case errors.Is(err, leveldb.ErrNotFound):
 		db.vlogger.CLogf(ctx, libkb.VLog1,
-			"sfmiBannerDismissed not set; using default value")
+			"%s not set; using default value", bannerKey)
 	case err == nil:
 		sfmiBannerDismissed, err = strconv.ParseBool(string(sfmiBannerDismissedBytes))
 		if err != nil {
@@ -187,7 +201,7 @@ func (db *SettingsDB) Settings(ctx context.Context) (keybase1.FSSettings, error)
 		}
 	default:
 		db.logger.CWarningf(ctx,
-			"reading sfmiBannerDismissed from leveldb error: %+v", err)
+			"reading %s from leveldb error: %+v", bannerKey, err)
 		return keybase1.FSSettings{}, err
 	}
 
@@ -228,7 +242,7 @@ func (db *SettingsDB) SetNotificationThreshold(
 		[]byte(strconv.FormatInt(threshold, 10)), nil)
 }
 
-// SetSfmiBannerDismissed sets whether the smfi banner has been dismissed.
+// SetSfmiBannerDismissed records dismissal of the current integration's banner.
 func (db *SettingsDB) SetSfmiBannerDismissed(
 	ctx context.Context, dismissed bool,
 ) error {
@@ -236,7 +250,7 @@ func (db *SettingsDB) SetSfmiBannerDismissed(
 	if uid == keybase1.UID("") {
 		return errNoSession
 	}
-	return db.Put(getSettingsDbKey(uid, sfmiBannerDismissedKey),
+	return db.Put(getSettingsDbKey(uid, db.bannerDismissedKey()),
 		[]byte(strconv.FormatBool(dismissed)), nil)
 }
 

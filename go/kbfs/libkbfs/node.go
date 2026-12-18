@@ -83,6 +83,10 @@ func makeNodeStandard(core *nodeCore) *nodeStandard {
 }
 
 func (n *nodeStandard) GetBlockID() (blockID kbfsblock.ID) {
+	// Background sync can update the block pointer while a local
+	// extended attribute is being read or written.
+	n.core.cache.lock.RLock()
+	defer n.core.cache.lock.RUnlock()
 	return n.core.pathNode.ID
 }
 
