@@ -20,8 +20,6 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
-	"github.com/keybase/client/go/kbfs/ldbutils"
-	"github.com/keybase/client/go/logger"
 )
 
 type filesystem interface {
@@ -34,16 +32,14 @@ type filesystem interface {
 // Keep node identities for the life of the mount. Publish immutable nodes
 // under mu so callers can drop the lock before invoking KBFS callbacks.
 type server struct {
-	mu          sync.RWMutex // nodes, ids, next and dirty
-	fs          filesystem
-	nodes       map[uint64]*node
-	dirty       map[uint64]fs.NodeFsyncer
-	ids         map[entry]uint64
-	next        uint64
-	aliases     inodeAliases
-	attrs       *ldbutils.LevelDb
-	currentUser func(context.Context) (string, error)
-	refresh     func(string)
+	mu      sync.RWMutex // nodes, ids, next and dirty
+	fs      filesystem
+	nodes   map[uint64]*node
+	dirty   map[uint64]fs.NodeFsyncer
+	ids     map[entry]uint64
+	next    uint64
+	aliases inodeAliases
+	refresh func(string)
 }
 
 type node struct {
@@ -116,15 +112,16 @@ type request struct {
 }
 
 type attr struct {
-	ID      uint64 `json:"id"`
-	Parent  uint64 `json:"parent"`
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Mode    uint32 `json:"mode"`
-	Size    uint64 `json:"size"`
-	Mtime   int64  `json:"mtime"`
-	Ctime   int64  `json:"ctime"`
-	Partial bool   `json:"partial,omitempty"`
+	ID                uint64 `json:"id"`
+	Parent            uint64 `json:"parent"`
+	Name              string `json:"name"`
+	Kind              string `json:"kind"`
+	Mode              uint32 `json:"mode"`
+	Size              uint64 `json:"size"`
+	Mtime             int64  `json:"mtime"`
+	Ctime             int64  `json:"ctime"`
+	Partial           bool   `json:"partial,omitempty"`
+	HandlesQuarantine bool   `json:"handlesQuarantine"`
 }
 
 type response struct {
@@ -196,6 +193,9 @@ func attributes(ctx context.Context, n *node, id uint64, name string) (*attr, er
 		id = itemID(a.Inode)
 	}
 	out := &attr{ID: id, Parent: n.parent, Name: name, Kind: "file", Mode: uint32(a.Mode.Perm() & 0o700), Size: a.Size}
+	if h, ok := n.Node.(quarantineHandler); ok {
+		out.HandlesQuarantine = h.HandlesQuarantine()
+	}
 	if a.Mode.IsDir() {
 		out.Kind = "directory"
 		// Before a TLF is loaded, Attr deliberately reports 0500.
@@ -332,8 +332,7 @@ func (s *server) markDirty(id uint64, n fs.Node) {
 	s.dirty[id] = f
 }
 
-// FSKit syncs the whole volume. Keep failed writes pending for a later
-// sync, including when the last close couldn't report an error to macOS.
+// Keep failed writes pending for the next volume sync.
 func (s *server) syncFile(ctx context.Context, id uint64) error {
 	s.mu.RLock()
 	n := s.dirty[id]
@@ -370,11 +369,11 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 	case "sync":
 		return s.syncVolume(ctx)
 	case "release":
-		return s.release(ctx, n, r.ID)
+		return release(ctx, n)
 	case "refresh":
 		return s.refreshItem(r.ID)
 	case "getxattr", "setxattr", "listxattr":
-		return s.xattr(ctx, r, out)
+		return xattr(ctx, n, r, out)
 	case "statfs":
 		return s.statfs(ctx, out)
 	case "getattr":
@@ -437,10 +436,7 @@ func (s *server) syncVolume(ctx context.Context) error {
 	return firstErr
 }
 
-func (s *server) release(ctx context.Context, n fs.Node, id uint64) error {
-	if err := s.syncFile(ctx, id); err != nil {
-		return err
-	}
+func release(ctx context.Context, n fs.Node) error {
 	if h, ok := n.(fs.HandleReleaser); ok {
 		return h.Release(ctx, &fuse.ReleaseRequest{})
 	}
@@ -580,11 +576,8 @@ func (s *server) create(ctx context.Context, n fs.Node, r request, out *response
 	if r.Mode == nil || r.Name == "" {
 		return syscall.EINVAL
 	}
-	parent, err := s.xattrPath(ctx, r.ID)
-	if err != nil {
-		return err
-	}
 	var child fs.Node
+	var err error
 	switch r.Op {
 	case "symlink":
 		dir, ok := n.(fs.NodeSymlinker)
@@ -599,6 +592,17 @@ func (s *server) create(ctx context.Context, n fs.Node, r request, out *response
 		}
 		child, err = dir.Mkdir(ctx, &fuse.MkdirRequest{Name: r.Name, Mode: os.FileMode(*r.Mode)})
 	case "create":
+		// Opening a virtual control file can make macOS create an
+		// AppleDouble file. That write alone would make .kbfs_unstage
+		// refuse to run because the folder has unsynced changes.
+		if name, ok := strings.CutPrefix(r.Name, "._"); ok && strings.HasPrefix(name, ".kbfs_") {
+			s.mu.RLock()
+			control := s.nodes[s.ids[entry{r.ID, name}]]
+			s.mu.RUnlock()
+			if control != nil && control.synthetic {
+				return syscall.ENOTSUP
+			}
+		}
 		dir, ok := n.(fs.NodeCreater)
 		if !ok {
 			return syscall.EACCES
@@ -616,7 +620,7 @@ func (s *server) create(ctx context.Context, n fs.Node, r request, out *response
 	// The name exists now, even if reading attributes fails.
 	s.markDirty(r.ID, n)
 	out.Attr, err = s.child(ctx, r.ID, r.Name, child)
-	return errors.Join(err, s.moveXattrs(nil, childPath(parent, r.Name)))
+	return err
 }
 
 func (s *server) remove(ctx context.Context, n fs.Node, r request) error {
@@ -629,12 +633,8 @@ func (s *server) remove(ctx context.Context, n fs.Node, r request) error {
 	}
 	req := &fuse.RemoveRequest{Name: r.Name, Dir: r.Op == "rmdir"}
 	if s.fs.IsFolderList(n) {
-		// Unfavoriting leaves the folder, its children and their local xattrs intact.
+		// Unfavoriting leaves the folder and its children intact.
 		return dir.Remove(ctx, req)
-	}
-	parent, err := s.xattrPath(ctx, r.ID)
-	if err != nil {
-		return err
 	}
 	if err := dir.Remove(ctx, req); err != nil {
 		return err
@@ -643,12 +643,6 @@ func (s *server) remove(ctx context.Context, n fs.Node, r request) error {
 	delete(s.ids, entry{r.ID, r.Name})
 	s.mu.Unlock()
 	s.markDirty(r.ID, n)
-	// The name is gone. Reporting failure can make macOS reopen the
-	// unlinked node instead of creating a new file at the same path.
-	if err := s.moveXattrs(nil, childPath(parent, r.Name)); err != nil {
-		// Retrying later could delete attributes of a replacement file.
-		logger.New("fskit").CWarningf(ctx, "Deleting local extended attributes after %s failed: %v", r.Op, err)
-	}
 	return nil
 }
 
@@ -672,14 +666,6 @@ func (s *server) rename(ctx context.Context, n fs.Node, r request) error {
 	if src == nil {
 		return syscall.ENOENT
 	}
-	srcPath, err := s.xattrPath(ctx, r.ID)
-	if err != nil {
-		return err
-	}
-	dstPath, err := s.xattrPath(ctx, r.NewParent)
-	if err != nil {
-		return err
-	}
 	if err := dir.Rename(ctx, &fuse.RenameRequest{OldName: r.Name, NewName: r.NewName}, dst.Node); err != nil {
 		return err
 	}
@@ -692,11 +678,5 @@ func (s *server) rename(ctx context.Context, n fs.Node, r request) error {
 	s.mu.Unlock()
 	// Both directories are in the same folder branch. Fsync covers both.
 	s.markDirty(r.ID, n)
-	// The rename already took effect. Reporting failure here can make
-	// macOS reopen the unlinked destination on the next save.
-	if err := s.moveXattrs(childPath(srcPath, r.Name), childPath(dstPath, r.NewName)); err != nil {
-		// Don't retry a path-based move after either name may have been reused.
-		logger.New("fskit").CWarningf(ctx, "Moving local extended attributes after rename failed: %v", err)
-	}
 	return nil
 }

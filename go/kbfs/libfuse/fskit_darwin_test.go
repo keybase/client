@@ -65,10 +65,14 @@ func makeFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (*te
 	require.NoError(t, err)
 	// Never recursively clean up a mount point if unmounting failed.
 	t.Cleanup(func() { _ = os.Remove(dir) })
+	if config.XattrStore() == nil {
+		config.SetStorageRoot(t.TempDir())
+		require.NoError(t, config.MakeBlockMetadataStoreIfNotExists())
+	}
 	filesys := NewFS(config, nil, false, PlatformParams{UseFSKit: true})
 	// Like makeFuseFS, cancel only notifications. The mount must keep
 	// serving requests through the final sync during unmount.
-	m, err := filesys.newFSKitMount(t.Context(), dir, t.TempDir())
+	m, err := filesys.newFSKitMount(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +154,68 @@ func TestFSKitMountDetection(t *testing.T) {
 	require.Empty(t, source)
 }
 
+func TestFSKitQuarantine(t *testing.T) {
+	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		t.Skip("requires a mounted FSKit volume")
+	}
+	ctx := libcontext.BackgroundContextWithCancellationDelayer()
+	defer testCleanupDelayer(ctx, t)
+	alice := libkbfs.MakeTestConfigOrBust(t, "alice", "bob")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, alice)
+	bob := libkbfs.ConfigAsUser(alice, "bob")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, bob)
+	m1, fs1, cancel1 := makeFS(ctx, t, alice)
+	defer m1.Close()
+	defer cancel1()
+	m2, fs2, cancel2 := makeFS(ctx, t, bob)
+	defer m2.Close()
+	defer cancel2()
+
+	// As the only writer, Alice gets macOS's normal xattr handling.
+	private := filepath.Join(m1.Dir, PrivateName, "alice", "download")
+	require.NoError(t, os.WriteFile(private, []byte("private"), 0o600))
+	const marker = "0081;673bcc01;Test;"
+	require.NoError(t, unix.Setxattr(private, quarantineXattrName, []byte(marker), 0))
+	var buf [128]byte
+	n, err := unix.Getxattr(private, quarantineXattrName, buf[:])
+	require.NoError(t, err)
+	require.Equal(t, marker, string(buf[:n]))
+
+	const folder = "alice,bob"
+	path := filepath.Join(PrivateName, folder, "download")
+	first := filepath.Join(m1.Dir, path)
+	second := filepath.Join(m2.Dir, path)
+	checkDefault := func(name string) {
+		t.Helper()
+		var buf [128]byte
+		n, err := unix.Getxattr(name, quarantineXattrName, buf[:])
+		require.NoError(t, err)
+		require.Contains(t, string(buf[:n]), quarantineAgentName)
+	}
+
+	// Removing quarantine on the writer's Mac doesn't clear it for Bob.
+	require.NoError(t, os.WriteFile(first, []byte("first"), 0o600))
+	syncFilename(t, first)
+	checkDefault(first)
+	require.NoError(t, unix.Removexattr(first, quarantineXattrName))
+	_, err = unix.Getxattr(first, quarantineXattrName, nil)
+	require.ErrorIs(t, err, unix.ENOATTR)
+	syncAll(t, folder, tlf.Private, fs1)
+	syncFolderToServer(t, folder, fs2)
+	checkDefault(second)
+
+	// Alice's local decision doesn't apply to Bob's replacement.
+	tmp := second + ".new"
+	require.NoError(t, os.WriteFile(tmp, []byte("second"), 0o600))
+	require.NoError(t, os.Rename(tmp, second))
+	syncAll(t, folder, tlf.Private, fs2)
+	syncFolderToServer(t, folder, fs1)
+	data, err := os.ReadFile(first)
+	require.NoError(t, err)
+	require.Equal(t, "second", string(data))
+	checkDefault(first)
+}
+
 func TestFSKitBinaryIO(t *testing.T) {
 	if os.Getenv("KBFS_TEST_FSKIT") != "1" {
 		t.Skip("requires a mounted FSKit volume")
@@ -225,7 +291,8 @@ func TestFSKitWriteSync(t *testing.T) {
 	require.True(t, dirty(), "mkdir should be batched")
 	require.NoError(t, syncMountedFile(f))
 	require.False(t, dirty())
-	require.NoError(t, os.Rename(f.Name(), filepath.Join(dir, "moved")))
+	moved := filepath.Join(dir, "moved")
+	require.NoError(t, os.Rename(f.Name(), moved))
 	require.True(t, dirty(), "rename should be batched")
 	require.NoError(t, syncMountedFile(f))
 	require.False(t, dirty(), "fsync should flush both directories")
@@ -233,7 +300,9 @@ func TestFSKitWriteSync(t *testing.T) {
 	_, err = f.WriteString("last")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	require.False(t, dirty(), "last close should flush outstanding writes")
+	require.True(t, dirty(), "close should leave writes for the background flusher")
+	syncFilename(t, moved)
+	require.False(t, dirty(), "fsync after reopening should flush outstanding writes")
 }
 
 func TestFSKitTailAcrossMounts(t *testing.T) {
@@ -256,6 +325,7 @@ func TestFSKitTailAcrossMounts(t *testing.T) {
 	name := filepath.Join(PrivateName, "alice", "log")
 	path := filepath.Join(mnt1.Dir, name)
 	require.NoError(t, os.WriteFile(path, []byte("ready\n"), 0o600))
+	syncFilename(t, path)
 	syncFolderToServer(t, "alice", fs2)
 
 	// Only tail may touch the reader's file. Even stat can wake it up.
@@ -351,7 +421,9 @@ func TestFSKitFolderListPermissions(t *testing.T) {
 
 	// A reader can unfavorite the folder but cannot delete its contents.
 	folder := filepath.Join(PrivateName, "alice#bob")
-	require.NoError(t, os.WriteFile(filepath.Join(mnt.Dir, folder, "file"), []byte("hello"), 0o600))
+	writerFile := filepath.Join(mnt.Dir, folder, "file")
+	require.NoError(t, os.WriteFile(writerFile, []byte("hello"), 0o600))
+	syncFilename(t, writerFile)
 	reader := libkbfs.ConfigAsUser(config, "bob")
 	defer libkbfs.CheckConfigAndShutdown(ctx, t, reader)
 	other, _, cancelOther := makeFS(ctx, t, reader)
@@ -360,16 +432,17 @@ func TestFSKitFolderListPermissions(t *testing.T) {
 	dir := filepath.Join(other.Dir, folder)
 	file := filepath.Join(dir, "file")
 	require.ErrorIs(t, os.Remove(file), os.ErrPermission)
-	const key = "io.keybase.test"
-	require.NoError(t, unix.Setxattr(file, key, []byte("tag"), 0))
+	// Even a read-only member can change quarantine on this Mac.
+	const marker = "0081;673bcc01;Keybase;"
+	require.NoError(t, unix.Setxattr(file, quarantineXattrName, []byte(marker), 0))
 	require.NoError(t, unix.Rmdir(dir))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
 	require.Equal(t, "hello", string(data))
-	buf := make([]byte, 16)
-	n, err := unix.Getxattr(file, key, buf)
+	buf := make([]byte, len(marker))
+	n, err := unix.Getxattr(file, quarantineXattrName, buf)
 	require.NoError(t, err)
-	require.Equal(t, "tag", string(buf[:n]))
+	require.Equal(t, marker, string(buf[:n]))
 }
 
 type changeNode struct{ libkbfs.Node }

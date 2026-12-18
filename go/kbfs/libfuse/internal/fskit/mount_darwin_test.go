@@ -53,7 +53,7 @@ type testDir struct{ fstestutil.Dir }
 
 func (testDir) Lookup(_ context.Context, req *fuse.LookupRequest, _ *fuse.LookupResponse) (fs.Node, error) {
 	if req.Name == "test" {
-		return testFile{}, nil
+		return &quarantinedFile{}, nil
 	}
 	return nil, fuse.ENOENT
 }
@@ -61,7 +61,7 @@ func (testDir) Lookup(_ context.Context, req *fuse.LookupRequest, _ *fuse.Lookup
 func startTestMount(t *testing.T) *Mount {
 	t.Helper()
 	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: testDir{}}}, t.TempDir(),
-		t.TempDir(), func(context.Context) (string, error) { return "alice", nil }, func(fn func()) { fn() })
+		func(fn func()) { fn() })
 	require.NoError(t, err)
 	t.Cleanup(m.Close)
 	return m
@@ -117,20 +117,21 @@ func TestBridge(t *testing.T) {
 	file := call(`{"op":"lookup","id":2,"name":"test"}`, nil).Attr
 	require.NotNil(t, file)
 	require.EqualValues(t, 3, file.ID)
+	require.True(t, file.HandlesQuarantine)
 	require.EqualValues(t, 0o600, file.Mode)
 	data := call(`{"op":"read","id":3,"length":262144}`, nil).Data
 	require.Equal(t, bytes.Repeat([]byte{0, 255}, 128*1024), data)
 
 	// Include newlines, invalid UTF-8 and a value larger than the pipe buffer.
-	const set = `{"op":"setxattr","id":3,"xattr":"test","policy":"set"}`
-	const get = `{"op":"getxattr","id":3,"xattr":"test"}`
+	const set = `{"op":"setxattr","id":3,"xattr":"com.apple.quarantine","policy":"set"}`
+	const get = `{"op":"getxattr","id":3,"xattr":"com.apple.quarantine"}`
 	for _, value := range [][]byte{bytes.Repeat([]byte{0, 255, '\n'}, 128*1024), {}} {
 		require.Zero(t, call(set, value).Errno)
 		out := call(get, nil)
 		require.Zero(t, out.Errno)
 		require.Equal(t, value, out.Data)
 	}
-	require.Zero(t, call(`{"op":"setxattr","id":3,"xattr":"test","policy":"delete"}`, nil).Errno)
+	require.Zero(t, call(`{"op":"setxattr","id":3,"xattr":"com.apple.quarantine","policy":"delete"}`, nil).Errno)
 	require.Equal(t, syscall.ENOATTR, call(get, nil).Errno)
 	require.NoError(t, requests.Close())
 	select {
@@ -300,6 +301,8 @@ func TestRetryMetadataSync(t *testing.T) {
 
 	require.NoError(t, s.handle(ctx, truncate, &response{}))
 	require.NoError(t, s.handle(ctx, request{Op: "release", ID: 4}, &response{}))
+	require.Equal(t, 2, f.syncs)
+	require.NoError(t, sync())
 	require.Equal(t, 3, f.syncs)
 	require.Empty(t, s.dirty)
 }
@@ -341,7 +344,7 @@ func TestWriteBatch(t *testing.T) {
 	require.NoError(t, call("release", 4))
 	require.Equal(t, 1, b.syncs)
 	require.NoError(t, call("release", 6))
-	require.Equal(t, 2, b.syncs)
+	require.Equal(t, 1, b.syncs, "close must leave outstanding writes for the next sync")
 	require.NoError(t, call("sync", rootID))
 	require.Equal(t, 2, a.syncs)
 	require.Equal(t, 2, b.syncs)
@@ -349,8 +352,7 @@ func TestWriteBatch(t *testing.T) {
 
 func TestDisconnectFlushesWrites(t *testing.T) {
 	file := &syncFile{err: syscall.ENOSPC}
-	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: file}}, t.TempDir(),
-		t.TempDir(), nil, nil)
+	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: file}}, t.TempDir(), nil)
 	require.NoError(t, err)
 	defer m.Close()
 	replies, err := os.Open(filepath.Join(m.dir, "replies"))
@@ -525,7 +527,7 @@ func pipeline(t *testing.T, root fs.Node, count int) (
 	func(uint32, request), func(uint32, syscall.Errno) response, func(),
 ) {
 	t.Helper()
-	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: root}}, t.TempDir(), t.TempDir(), nil, nil)
+	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: root}}, t.TempDir(), nil)
 	require.NoError(t, err)
 	t.Cleanup(m.Close)
 	in, err := os.Open(filepath.Join(m.dir, "replies"))
@@ -684,6 +686,11 @@ func (f *orderedFile) Fsync(context.Context, *fuse.FsyncRequest) error {
 	return nil
 }
 
+func (f *orderedFile) Release(context.Context, *fuse.ReleaseRequest) error {
+	f.events <- "release"
+	return nil
+}
+
 func TestConcurrentWriteOrdering(t *testing.T) {
 	f := &orderedFile{unblock: make(chan struct{}, 1), events: make(chan string, 6)}
 	send, receive, disconnect := pipeline(t, f, 5)
@@ -704,7 +711,8 @@ func TestConcurrentWriteOrdering(t *testing.T) {
 	for event := range f.events {
 		got = append(got, event)
 	}
-	require.Equal(t, []string{string(first), "sync", string(second), "sync"}, got)
+	// The disconnect flushes the second write after the handle is released.
+	require.Equal(t, []string{string(first), "sync", string(second), "release", "sync"}, got)
 }
 
 func TestFSKitSlowRead(t *testing.T) {
@@ -748,8 +756,8 @@ func mountTestDir(t *testing.T, dir fs.Node) string {
 	target, err := os.MkdirTemp("", "kbfs-test-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.Remove(target) })
-	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: dir}}, target, t.TempDir(),
-		func(context.Context) (string, error) { return "alice", nil }, func(fn func()) { fn() })
+	m, err := New(t.Context(), testFS{fstestutil.SimpleFS{Node: dir}}, target,
+		func(fn func()) { fn() })
 	require.NoError(t, err)
 	if err := m.Mount(); err != nil {
 		m.Close()

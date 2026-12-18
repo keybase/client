@@ -17,7 +17,6 @@ import (
 	fusefs "bazil.org/fuse/fs"
 
 	"github.com/keybase/client/go/install/libnativeinstaller"
-	"github.com/keybase/client/go/kbfs/idutil"
 	"github.com/keybase/client/go/kbfs/libfs"
 	"github.com/keybase/client/go/kbfs/libfuse/internal/fskit"
 	"github.com/keybase/client/go/kbfs/libkbfs"
@@ -118,7 +117,7 @@ func serveFSKit(ctx context.Context, config libkbfs.Config, options StartOptions
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	fs := NewFS(config, nil, options.KbfsParams.Debug, options.PlatformParams)
-	m, err := fs.newFSKitMount(ctx, options.MountPoint, config.StorageRoot())
+	m, err := fs.newFSKitMount(ctx, options.MountPoint)
 	if err != nil {
 		return false, err
 	}
@@ -134,18 +133,18 @@ func serveFSKit(ctx context.Context, config libkbfs.Config, options StartOptions
 	return true, err
 }
 
+// HandlesQuarantine reports whether this node uses KBFS's local quarantine handler.
+func (f *File) HandlesQuarantine() bool { return f.folder.quarantine }
+func (d *Dir) HandlesQuarantine() bool  { return d.folder.quarantine }
+
 // IsFolderList identifies directories where Remove only changes favorites.
 func (*FS) IsFolderList(n fusefs.Node) bool {
 	_, ok := n.(*FolderList)
 	return ok
 }
 
-func (fs *FS) newFSKitMount(ctx context.Context, target, storageRoot string) (*fskit.Mount, error) {
-	currentUser := func(ctx context.Context) (string, error) {
-		session, err := idutil.GetCurrentSessionIfPossible(ctx, fs.config.KBPKI(), true)
-		return session.UID.String(), err
-	}
-	m, err := fskit.New(ctx, fs, target, storageRoot, currentUser, fs.queueNotification)
+func (fs *FS) newFSKitMount(ctx context.Context, target string) (*fskit.Mount, error) {
+	m, err := fskit.New(ctx, fs, target, fs.queueNotification)
 	if err != nil {
 		return nil, err
 	}

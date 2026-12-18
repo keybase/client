@@ -8,16 +8,18 @@ import FSKit
 private final class Item: FSItem {
     let number: UInt64
     let type: ItemType
+    let handlesQuarantine: Bool
     private let isKBFSControlFile: Bool
     let isErrorFile: Bool
     var isOpen = false // Protected by Volume.lock.
-    var didWrite = false // Protected by Volume.lock.
     var listing: DirectoryListing? // Protected by Volume.lock.
     var listingGeneration: UInt64 = 0 // Protected by Volume.lock.
 
     init(_ entry: Entry) {
         number = entry.id
         type = entry.type
+        // Older KBFS builds handled quarantine for every item.
+        handlesQuarantine = entry.handlesQuarantine ?? true
         isErrorFile = entry.type == .file && entry.name == ".kbfs_error"
         isKBFSControlFile = entry.type == .file && entry.name.hasPrefix(".kbfs_")
         super.init()
@@ -84,6 +86,7 @@ private extension Entry {
         a.fileID = FSItem.Identifier(id)
         a.parentID = FSItem.Identifier(parent)
         a.type = type
+        a.supportsLimitedXAttrs = true
         // A directory may be readable even when one child's metadata isn't.
         if partial == true { return a }
         a.mode = mode
@@ -307,12 +310,16 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     func write(contents: Data, to item: FSItem, at offset: off_t) async throws -> Int {
         let file = try item.item()
         let reply = try await bridge.call(Request(op: "write", id: file.number, offset: offset), payload: contents)
-        lock.withLock { file.didWrite = true }
         return reply.count ?? 0
     }
 }
 
 extension Volume: FSVolume.XattrHandler {
+    func supportedXattrNames(for item: FSItem) -> [FSFileName] {
+        guard (item as? Item)?.handlesQuarantine == true else { return [] }
+        return [FSFileName(string: "com.apple.quarantine")]
+    }
+
     func xattr(named name: FSFileName, of item: FSItem, context: FSContext) async throws -> FSGetXattrResult {
         let request = try Request(op: "getxattr", id: item.item().number, xattr: name.text())
         let value = try await bridge.call(request).data
@@ -390,18 +397,15 @@ extension Volume: FSVolume.DataCacheHandler {
         try FSUpgradeItemResult(grantedCoherency: item.item().coherency(for: cacheMode))
     }
 
-    // DataCacheHandler gets one close when the last reference is released.
+    // Let KBFS batch ordinary writes. Only .kbfs_error holds a snapshot
+    // that must be released before the next open.
     func close(_ item: FSItem, context: FSContext) async {
         guard let file = item as? Item else { return }
-        let release = lock.withLock {
-            file.isOpen = false
-            defer { file.didWrite = false }
-            return file.didWrite || file.isErrorFile
-        }
-        if release {
+        lock.withLock { file.isOpen = false }
+        if file.isErrorFile {
             await bridge.callAndLogError(Request(op: "release", id: file.number))
+            invalidate(file.number)
         }
-        if file.isErrorFile { invalidate(file.number) }
     }
 
     private func invalidate(_ id: UInt64) {

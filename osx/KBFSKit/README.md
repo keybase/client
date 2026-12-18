@@ -4,9 +4,9 @@ KeybaseFS is an FSKit extension inside `Keybase.app`. It forwards file operation
 
 Each request and reply starts with `KBF2` and three little-endian 32-bit fields giving the request ID, metadata length and payload length. JSON metadata comes first, followed by raw file or extended attribute bytes. Rebuild the extension and KBFS together. The versioned request pipe (`requests-v2`) prevents older versions from reading the new format. This protocol is local to the Mac and does not change the shared KBFS format.
 
-The extension matches replies by ID, so a slow read can finish after an unrelated lookup. Up to 16 requests can be in flight. File reads and mutations each have a limit of 12 so that neither can fill the entire window on its own. KBFS orders conflicting operations on the same item by arrival, coordinates renames with path-based attributes, and treats a volume sync as a barrier for mutations. Each pipe still carries one complete frame at a time.
+The extension matches replies by ID, so a slow read can finish after an unrelated lookup. Up to 16 requests can be in flight. File reads and mutations each have a limit of 12 so that neither can fill the entire window on its own. KBFS orders conflicting operations on the same item by arrival, coordinates renames with path lookups, and treats a volume sync as a barrier for mutations. Each pipe still carries one complete frame at a time.
 
-KBFS batches file writes with its background flusher. A blocking FSKit volume sync waits for pending writes and reports errors. Last close flushes the file, and unmount or a lost connection flushes any remaining writes. With journaling enabled, a successful sync commits to the local journal. Uploads can continue in the background.
+As with kbfuse, closing a file leaves its writes eligible for batching by the KBFS background flusher. Use `fsync` to wait for pending writes and report errors. Unmount and bridge disconnect also attempt to flush outstanding writes. With journaling enabled, a successful sync commits to the local journal. Uploads can continue in the background.
 
 KBFS sends changes from other clients and the local Keybase service over a third pipe. The extension uses `FSVolume.DataCacheHandler` and `setCacheState` with `.pushInvalidate` to clear cached data, attributes, and directory names for each affected item. Keeping notifications separate lets the kernel issue requests while a flush is in progress.
 
@@ -26,11 +26,11 @@ ls "$kbfs/private"
 
 For scripts that use the Keybase CLI, `keybase fs ls /keybase/private` works without a local mount. The CLI interprets `/keybase` as a KBFS path. Other programs and absolute symlinks referencing `/keybase` still need the redirector.
 
-## Local extended attributes
+## Extended attributes
 
-FSKit stores extended attributes on this Mac in `kbfs_fskit_xattrs` under the KBFS storage root. Reuse the same storage root across launches to preserve Finder tags and other metadata. KBFS's existing quarantine handler takes precedence on shared items. No extended attributes are added to the shared KBFS format, and existing `._` files are left untouched.
+FSKit uses the same `com.apple.quarantine` handler as kbfuse. In team folders and folders where another user can write, KBFS supplies a default quarantine value and stores changes locally by block ID. Clearing quarantine on one Mac leaves it in place on other Macs. Replacing the file with new content gives it a fresh quarantine decision.
 
-The database uses the signed-in account and hashed path components as keys. Renames and removals through this mount move or remove the corresponding metadata. Changes made elsewhere can leave metadata at the old path, including when a different file replaces it. Attribute values are stored locally in the database in plaintext.
+macOS handles all other extended attributes, and also handles quarantine when you're the only writer in a non-team folder. It can create AppleDouble (`._`) files even for ordinary copies. KBFS syncs those files like any other file, so they're visible on Windows and Linux.
 
 ## Building
 

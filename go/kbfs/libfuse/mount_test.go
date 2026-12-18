@@ -16,8 +16,8 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -120,6 +120,22 @@ func mustBeDir(fi os.FileInfo) error {
 	return nil
 }
 
+// macOS may create an AppleDouble file for an ordinary write on FSKit.
+// Check its magic so unrelated files with a ._ prefix still fail the test.
+func isFSKitSidecar(dir, name string) bool {
+	if !strings.HasPrefix(name, "._") || runtime.GOOS != "darwin" || os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		return false
+	}
+	f, err := os.Open(path.Join(dir, name))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	_, err = io.ReadFull(f, magic[:])
+	return err == nil && magic == [4]byte{0, 5, 0x16, 7}
+}
+
 func checkDirNoTestError(
 	t testing.TB, dir string, want map[string]fileInfoCheck,
 ) error {
@@ -140,6 +156,9 @@ func checkDirNoTestError(
 					return fmt.Errorf("check failed: %v: %v", fi.Name(), err)
 				}
 			}
+			continue
+		}
+		if isFSKitSidecar(dir, fi.Name()) {
 			continue
 		}
 		return fmt.Errorf("unexpected direntry: %q size=%v mode=%v",
@@ -2979,6 +2998,9 @@ func TestStatusFile(t *testing.T) {
 	ops := config.KBFSOps()
 	status, _, err := ops.FolderStatus(ctx, jdoe.GetFolderBranch())
 	require.NoError(t, err)
+	// A batched mkdir and its AppleDouble file can still be dirty.
+	// FolderStatus returns those paths in map iteration order.
+	slices.Sort(status.DirtyPaths)
 
 	checkStatus := func(dir string) {
 		// Simply make sure the status in the file matches what we'd
@@ -2997,9 +3019,8 @@ func TestStatusFile(t *testing.T) {
 			status.LocalTimestamp, bufStatus.LocalTimestamp, time.Millisecond))
 		status.LocalTimestamp = bufStatus.LocalTimestamp
 
-		// It's safe to compare the path slices with DeepEqual since
-		// they will all be null for this test (nothing is dirtied).
-		require.True(t, reflect.DeepEqual(status, bufStatus))
+		slices.Sort(bufStatus.DirtyPaths)
+		require.Equal(t, status, bufStatus)
 	}
 	checkStatus(path.Join(mnt.Dir, PublicName, "jdoe"))
 	checkStatus(mydir)
@@ -3159,6 +3180,21 @@ func TestSimpleCRNoConflict(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	// Create the common directory without conflicting metadata edits.
+	// On FSKit, macOS can write ._dir and set dir's mtime on both
+	// branches. Use KBFS directly for this one mkdir in that case.
+	sidecars := isFSKitSidecar(root1, "._D")
+	makeMergeDir := func(config *libkbfs.ConfigLocal, dir string) {
+		t.Helper()
+		if !sidecars {
+			require.NoError(t, ioutil.Mkdir(dir, 0o755))
+			return
+		}
+		root := libkbfs.GetRootNodeOrBust(ctx, t, config, "user1,user2", tlf.Private)
+		_, _, err := config.KBFSOps().CreateDir(ctx, root, root.ChildName(path.Base(dir)))
+		require.NoError(t, err)
+	}
+
 	// user1 writes a file and makes a few directories
 	const input1 = "input round one"
 	file1 := path.Join(mnt1.Dir, PrivateName, "user1,user2", "file1")
@@ -3167,9 +3203,7 @@ func TestSimpleCRNoConflict(t *testing.T) {
 	}
 	syncFilename(t, file1)
 	dir1 := path.Join(mnt1.Dir, PrivateName, "user1,user2", "dir")
-	if err := ioutil.Mkdir(dir1, 0o755); err != nil {
-		require.NoError(t, err)
-	}
+	makeMergeDir(config1, dir1)
 	subdir1 := path.Join(mnt1.Dir, PrivateName, "user1,user2", "dir", "subdir1")
 	if err := ioutil.Mkdir(subdir1, 0o755); err != nil {
 		require.NoError(t, err)
@@ -3184,9 +3218,7 @@ func TestSimpleCRNoConflict(t *testing.T) {
 	}
 	syncFilename(t, file2)
 	dir2 := path.Join(mnt2.Dir, PrivateName, "user1,user2", "dir")
-	if err := ioutil.Mkdir(dir2, 0o755); err != nil {
-		require.NoError(t, err)
-	}
+	makeMergeDir(config2, dir2)
 	subdir2 := path.Join(mnt2.Dir, PrivateName, "user1,user2", "dir", "subdir2")
 	if err := ioutil.Mkdir(subdir2, 0o755); err != nil {
 		require.NoError(t, err)
@@ -3861,10 +3893,13 @@ func TestOpenFileCount(t *testing.T) {
 	require.NoError(t, err)
 	checkCount(2)
 
-	err = ioutil.Mkdir(
-		path.Join(mnt.Dir, PrivateName, "jdoe", "d"), os.ModeDir)
-	require.NoError(t, err)
-	checkCount(4)
+	dir := path.Join(mnt.Dir, PrivateName, "jdoe")
+	require.NoError(t, ioutil.Mkdir(path.Join(dir, "d"), os.ModeDir))
+	if isFSKitSidecar(dir, "._d") {
+		checkCount(5)
+	} else {
+		checkCount(4)
+	}
 }
 
 func TestUpdateHistoryFile(t *testing.T) {

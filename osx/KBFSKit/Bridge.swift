@@ -49,6 +49,7 @@ struct Entry: Decodable {
     let size: UInt64
     let mtime, ctime: Int64
     let partial: Bool?
+    let handlesQuarantine: Bool?
 }
 
 struct Reply: Decodable {
@@ -332,7 +333,7 @@ final class Bridge: Sendable {
         }
     }
 
-    // Last close and unmount must wait for the flush but can't return an error.
+    // Close and unmount wait for their callbacks but can't return an error.
     func callAndLogError(_ request: Request) async {
         do {
             _ = try await call(request)

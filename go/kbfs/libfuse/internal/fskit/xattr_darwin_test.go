@@ -6,9 +6,6 @@ package fskit
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 
@@ -16,38 +13,6 @@ import (
 	"bazil.org/fuse/fs"
 	"github.com/stretchr/testify/require"
 )
-
-func TestOpenXattrsRecoversManifest(t *testing.T) {
-	root := t.TempDir()
-	db, err := openXattrs(root)
-	require.NoError(t, err)
-	require.NoError(t, db.Put([]byte("tag"), []byte("blue"), nil))
-	require.NoError(t, db.FlushMemdb())
-	require.NoError(t, db.Close())
-
-	// Damage only the active manifest, leaving the stored value intact.
-	dir := filepath.Join(root, "kbfs_fskit_xattrs")
-	current, err := os.ReadFile(filepath.Join(dir, "CURRENT"))
-	require.NoError(t, err)
-	require.NoError(t, os.Truncate(filepath.Join(dir, strings.TrimSpace(string(current))), 0))
-
-	db, err = openXattrs(root)
-	require.NoError(t, err)
-	defer db.Close()
-	value, err := db.Get([]byte("tag"), nil)
-	require.NoError(t, err)
-	require.Equal(t, []byte("blue"), value)
-}
-
-func TestOpenXattrsLocked(t *testing.T) {
-	root := t.TempDir()
-	db, err := openXattrs(root)
-	require.NoError(t, err)
-	defer db.Close()
-
-	_, err = openXattrs(root)
-	require.ErrorIs(t, err, syscall.EWOULDBLOCK)
-}
 
 type metadataDir struct {
 	testDir
@@ -81,12 +46,9 @@ func (d *metadataDir) Fsync(context.Context, *fuse.FsyncRequest) error {
 func TestBatchCreates(t *testing.T) {
 	for _, op := range []string{"create", "mkdir", "symlink"} {
 		t.Run(op, func(t *testing.T) {
-			db, err := openXattrs(t.TempDir())
-			require.NoError(t, err)
-			defer db.Close()
 			dir := &metadataDir{opErr: syscall.EACCES}
 			s := server{
-				fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+				fs:    testFS{},
 				nodes: map[uint64]*node{rootID: {Node: dir}},
 				ids:   make(map[entry]uint64),
 			}
@@ -110,22 +72,19 @@ func TestBatchCreates(t *testing.T) {
 }
 
 func TestRenameWithFailedSync(t *testing.T) {
-	db, err := openXattrs(t.TempDir())
-	require.NoError(t, err)
-	defer db.Close()
 	dir := &metadataDir{opErr: syscall.EACCES, syncErr: syscall.ENOSPC}
 	s := server{
-		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+		fs: testFS{},
 		nodes: map[uint64]*node{
 			rootID: {Node: dir},
-			4:      {Node: testFile{}, parent: rootID, name: "old"},
+			4:      {Node: &quarantinedFile{}, parent: rootID, name: "old"},
 			6:      {Node: testFile{}, parent: rootID, name: "new"},
 		},
 		ids: map[entry]uint64{{rootID, "old"}: 4, {rootID, "new"}: 6},
 	}
 	ctx := t.Context()
-	tag := request{Op: "setxattr", ID: 4, Xattr: "tag", Policy: "set", Data: []byte("blue")}
-	require.NoError(t, s.handle(ctx, tag, &response{}))
+	set := request{Op: "setxattr", ID: 4, Xattr: quarantine, Policy: "set", Data: []byte("marker")}
+	require.NoError(t, s.handle(ctx, set, &response{}))
 	move := request{Op: "rename", ID: rootID, Name: "old", NewParent: rootID, NewName: "new"}
 	require.ErrorIs(t, s.handle(ctx, move, &response{}), syscall.EACCES)
 	require.Equal(t, uint64(6), s.ids[entry{rootID, "new"}])
@@ -138,36 +97,33 @@ func TestRenameWithFailedSync(t *testing.T) {
 	require.Equal(t, uint64(4), s.ids[entry{rootID, "new"}])
 	require.Equal(t, "new", s.node(4).name)
 	var out response
-	require.NoError(t, s.handle(ctx, request{Op: "getxattr", ID: 4, Xattr: "tag"}, &out))
-	require.Equal(t, tag.Data, out.Data)
+	require.NoError(t, s.handle(ctx, request{Op: "getxattr", ID: 4, Xattr: quarantine}, &out))
+	require.Equal(t, set.Data, out.Data)
 	require.ErrorIs(t, s.handle(ctx, request{Op: "sync", ID: rootID}, &response{}), syscall.ENOSPC)
 }
 
 func TestRemoveWithFailedSync(t *testing.T) {
-	db, err := openXattrs(t.TempDir())
-	require.NoError(t, err)
-	defer db.Close()
 	dir := &metadataDir{opErr: syscall.EACCES, syncErr: syscall.ENOSPC}
 	key := entry{rootID, "file"}
 	s := server{
-		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+		fs: testFS{},
 		nodes: map[uint64]*node{
 			rootID: {Node: dir},
-			4:      {Node: testFile{}, parent: rootID, name: "file"},
+			4:      {Node: &quarantinedFile{}, parent: rootID, name: "file"},
 		},
 		ids: map[entry]uint64{key: 4},
 	}
 	ctx := t.Context()
-	tag := request{Op: "setxattr", ID: 4, Xattr: "tag", Policy: "set", Data: []byte("blue")}
-	require.NoError(t, s.handle(ctx, tag, &response{}))
+	set := request{Op: "setxattr", ID: 4, Xattr: quarantine, Policy: "set", Data: []byte("marker")}
+	require.NoError(t, s.handle(ctx, set, &response{}))
 	remove := request{Op: "remove", ID: rootID, Name: "file"}
 	require.ErrorIs(t, s.handle(ctx, remove, &response{}), syscall.EACCES)
 	require.Equal(t, uint64(4), s.ids[key])
 	require.Empty(t, s.dirty)
-	get := request{Op: "getxattr", ID: 4, Xattr: "tag"}
+	get := request{Op: "getxattr", ID: 4, Xattr: quarantine}
 	var out response
 	require.NoError(t, s.handle(ctx, get, &out))
-	require.Equal(t, tag.Data, out.Data)
+	require.Equal(t, set.Data, out.Data)
 
 	dir.opErr = nil
 	require.NoError(t, s.handle(ctx, remove, &response{}))
@@ -175,11 +131,11 @@ func TestRemoveWithFailedSync(t *testing.T) {
 	require.NotContains(t, s.ids, key)
 	require.NotNil(t, s.node(4), "existing open handles must still work")
 
-	// A replacement at the same path must not inherit the removed file's tag.
-	replacement, err := s.child(ctx, rootID, "file", numberedFile{inode: 3})
+	// A replacement at the same path must not inherit the removed file's quarantine value.
+	replacement, err := s.child(ctx, rootID, "file", &quarantinedFile{})
 	require.NoError(t, err)
 	get.ID = replacement.ID
-	require.ErrorIs(t, s.handle(ctx, get, &response{}), syscall.ENOATTR)
+	require.Equal(t, syscall.ENOATTR, errno(s.handle(ctx, get, &response{})))
 
 	flush := request{Op: "sync", ID: rootID}
 	require.ErrorIs(t, s.handle(ctx, flush, &response{}), syscall.ENOSPC)
@@ -188,14 +144,11 @@ func TestRemoveWithFailedSync(t *testing.T) {
 	require.Empty(t, s.dirty)
 }
 
-func TestRmdirWithFailedXattrCleanup(t *testing.T) {
-	db, err := openXattrs(t.TempDir())
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
+func TestBatchRmdir(t *testing.T) {
 	key := entry{rootID, "dir"}
 	dir := &metadataDir{}
 	s := server{
-		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
+		fs: testFS{},
 		nodes: map[uint64]*node{
 			rootID: {Node: dir},
 			4:      {Node: testDir{}, parent: rootID, name: "dir"},
@@ -209,63 +162,12 @@ func TestRmdirWithFailedXattrCleanup(t *testing.T) {
 	require.Contains(t, s.dirty, uint64(rootID))
 }
 
-func TestLocalXattrs(t *testing.T) {
-	dir := t.TempDir()
-	user := "alice"
-	db, err := openXattrs(dir)
-	require.NoError(t, err)
-	s := server{
-		fs: testFS{}, attrs: db,
-		currentUser: func(context.Context) (string, error) { return user, nil },
-		nodes: map[uint64]*node{
-			3: {Node: testDir{}, parent: rootID, name: "dir"},
-			4: {Node: testFile{}, parent: 3, name: "file"},
-		},
-		ids: map[entry]uint64{{rootID, "dir"}: 3, {3, "file"}: 4},
-	}
-	defer func() { require.NoError(t, s.attrs.Close()) }()
-	call := func(op, policy string, data []byte, want syscall.Errno) response {
-		t.Helper()
-		var out response
-		r := request{Op: op, ID: 4, Xattr: "test", Policy: policy, Data: data}
-		require.Equal(t, want, errno(s.handle(t.Context(), r, &out)))
-		return out
-	}
-	call("getxattr", "", nil, syscall.ENOATTR)
-	call("setxattr", "replace", nil, syscall.ENOATTR)
-	call("setxattr", "create", []byte{}, 0)
-	call("setxattr", "create", []byte{}, syscall.EEXIST)
-	require.Empty(t, call("getxattr", "", nil, 0).Data)
-	value := []byte{0, 255, 1}
-	call("setxattr", "replace", value, 0)
-	require.Equal(t, []string{"test"}, call("listxattr", "", nil, 0).Xattrs)
-	user = "bob"
-	call("getxattr", "", nil, syscall.ENOATTR)
-	user = "alice"
-
-	src, err := s.xattrPath(t.Context(), 3)
-	require.NoError(t, err)
-	delete(s.ids, entry{rootID, "dir"})
-	s.nodes[3].name = "moved"
-	s.ids[entry{rootID, "moved"}] = 3
-	dst, err := s.xattrPath(t.Context(), 3)
-	require.NoError(t, err)
-	require.NoError(t, s.moveXattrs(src, dst))
-	require.NoError(t, s.attrs.Close())
-	s.attrs, err = openXattrs(dir)
-	require.NoError(t, err)
-	require.Equal(t, value, call("getxattr", "", nil, 0).Data)
-	call("setxattr", "delete", nil, 0)
-	call("setxattr", "delete", nil, syscall.ENOATTR)
-	call("setxattr", "set", value, 0)
-	require.NoError(t, s.moveXattrs(nil, dst))
-	call("getxattr", "", nil, syscall.ENOATTR)
-}
-
 type quarantinedFile struct {
 	testFile
 	value []byte
 }
+
+func (*quarantinedFile) HandlesQuarantine() bool { return true }
 
 func (f *quarantinedFile) Getxattr(_ context.Context, _ *fuse.GetxattrRequest, out *fuse.GetxattrResponse) error {
 	if f.value == nil {
@@ -286,24 +188,32 @@ func (f *quarantinedFile) Removexattr(context.Context, *fuse.RemovexattrRequest)
 }
 
 func TestQuarantineUsesKBFS(t *testing.T) {
-	file := &quarantinedFile{value: []byte("original")}
-	db, err := openXattrs(t.TempDir())
-	require.NoError(t, err)
-	defer db.Close()
-	s := server{
-		fs: testFS{}, attrs: db, currentUser: func(context.Context) (string, error) { return "alice", nil },
-		nodes: map[uint64]*node{rootID: {Node: file}},
+	file := &quarantinedFile{}
+	s := server{fs: testFS{}, nodes: map[uint64]*node{rootID: {Node: file}}}
+	call := func(op, policy string, data []byte, want syscall.Errno) response {
+		t.Helper()
+		var out response
+		r := request{Op: op, ID: rootID, Xattr: quarantine, Policy: policy, Data: data}
+		require.Equal(t, want, errno(s.handle(t.Context(), r, &out)))
+		return out
 	}
-	ctx := t.Context()
-	var out response
-	require.NoError(t, s.handle(ctx, request{Op: "listxattr", ID: rootID}, &out))
-	require.Equal(t, []string{quarantine}, out.Xattrs)
-	r := request{Op: "setxattr", ID: rootID, Xattr: quarantine, Policy: "replace", Data: []byte("updated")}
-	require.NoError(t, s.handle(ctx, r, &response{}))
-	require.Equal(t, r.Data, file.value)
-	r.Policy = "delete"
-	require.NoError(t, s.handle(ctx, r, &response{}))
+	require.Empty(t, call("listxattr", "", nil, 0).Xattrs)
+	call("getxattr", "", nil, syscall.ENOATTR)
+	call("setxattr", "replace", nil, syscall.ENOATTR)
+	call("setxattr", "create", []byte{}, 0)
+	call("setxattr", "create", []byte{}, syscall.EEXIST)
+	require.Empty(t, call("getxattr", "", nil, 0).Data)
+	value := []byte{0, 255, 1}
+	call("setxattr", "replace", value, 0)
+	require.Equal(t, []string{quarantine}, call("listxattr", "", nil, 0).Xattrs)
+	require.Equal(t, value, call("getxattr", "", nil, 0).Data)
+	call("setxattr", "delete", nil, 0)
+	call("setxattr", "delete", nil, syscall.ENOATTR)
+	call("getxattr", "", nil, syscall.ENOATTR)
+	require.Empty(t, call("listxattr", "", nil, 0).Xattrs)
+	for _, name := range []string{"com.apple.provenance", "com.apple.ResourceFork"} {
+		r := request{Op: "setxattr", ID: rootID, Xattr: name, Policy: "set", Data: value}
+		require.ErrorIs(t, s.handle(t.Context(), r, &response{}), syscall.ENOTSUP)
+	}
 	require.Nil(t, file.value)
-	r.Op = "getxattr"
-	require.Equal(t, syscall.ENOATTR, errno(s.handle(ctx, r, &response{})))
 }

@@ -60,8 +60,8 @@ func pipe(path string) (*os.File, *os.File, error) {
 }
 
 // New starts serving before mount(8), which can issue requests synchronously.
-func New(ctx context.Context, filesystem filesystem, target, storageRoot string,
-	currentUser func(context.Context) (string, error), queueNotification func(func()),
+func New(ctx context.Context, filesystem filesystem, target string,
+	queueNotification func(func()),
 ) (*Mount, error) {
 	root, err := filesystem.Root()
 	if err != nil {
@@ -98,17 +98,9 @@ func New(ctx context.Context, filesystem filesystem, target, storageRoot string,
 		changes: changes, changeReader: changeReader,
 		writer: writer, reader: reader, done: make(chan struct{}),
 	}
-	attrs, err := openXattrs(storageRoot)
-	if err != nil {
-		for _, f := range []*os.File{requests, replies, writer, reader, changes, changeReader} {
-			f.Close()
-		}
-		os.RemoveAll(dir)
-		return nil, err
-	}
 	s := server{
 		fs: filesystem, nodes: map[uint64]*node{rootID: {Node: root, parent: 1}},
-		ids: make(map[entry]uint64), attrs: attrs, currentUser: currentUser,
+		ids: make(map[entry]uint64),
 		refresh: func(path string) {
 			// Stat re-enters this same request stream. Never wait for it here.
 			queueNotification(func() { m.refresh(path) })
@@ -117,7 +109,6 @@ func New(ctx context.Context, filesystem filesystem, target, storageRoot string,
 	m.aliases = &s.aliases
 	go func() {
 		defer close(m.done)
-		defer attrs.Close()
 		defer requests.Close()
 		defer replies.Close()
 		defer changes.Close()
@@ -217,7 +208,7 @@ func (o operation) follows(p operation) bool {
 	if !o.write && !p.write {
 		return false
 	}
-	// Local attributes follow paths. A rename can move an entire subtree.
+	// A rename can change the paths used by refresh and node callbacks.
 	if (o.namespace && (p.path || p.namespace)) || (p.namespace && o.path) {
 		return true
 	}
