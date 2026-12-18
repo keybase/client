@@ -56,6 +56,8 @@ export interface Spec extends TurboModule {
   // file's contents when it is worth offering as text, '' otherwise (codegen
   // has no optional string). Resolves true when an activity ran.
   iosShareFile(path: string, text: string): Promise<boolean>
+  // iOS only: saves whether Keybase shows in the Files app and applies it.
+  iosSetFilesAppEnabled(enabled: boolean): Promise<void>
   androidShareText(text: string, mimeType: string): Promise<boolean>
   androidShare(text: string, mimeType: string): Promise<boolean>
   androidSaveToDownloads(o: {path: string; filename: string; mime: string; deleteSource: boolean}): Promise<string>

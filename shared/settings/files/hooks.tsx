@@ -4,6 +4,7 @@ import * as T from '@/constants/types'
 import {useEngineActionListener} from '@/engine/action-listener'
 import {clientID as fsClientID} from '@/fs/common/client'
 import {produce} from 'immer'
+import {iosSetFilesAppEnabled} from 'react-native-kb'
 
 export const allowedNotificationThresholds = [100 * 1024 ** 2, 1024 ** 3, 3 * 1024 ** 3, 10 * 1024 ** 3]
 export const defaultNotificationThreshold = 100 * 1024 ** 2
@@ -124,6 +125,39 @@ const useFiles = () => {
     spaceAvailableNotificationThreshold: settings.spaceAvailableNotificationThreshold,
     syncOnCellular: settings.syncOnCellular,
   }
+}
+
+// iOS: whether Keybase shows as a location in the Files app. On unless the user turned it off; native
+// saves the choice and applies it. undefined until it has loaded.
+export const useFilesAppSetting = () => {
+  const [enabled, setEnabled] = React.useState<boolean | undefined>(undefined)
+  const [saving, setSaving] = React.useState(false)
+  const loadEnabled = C.useRPC(T.RPCGen.configGuiGetValueRpcPromise)
+
+  C.useOnMountOnce(() => {
+    loadEnabled(
+      [{path: 'ui.iosFilesApp'}],
+      result => setEnabled(result.isNull || result.b !== false),
+      () => setEnabled(true)
+    )
+  })
+
+  const toggle = () => {
+    if (enabled === undefined || saving) return
+    const next = !enabled
+    const f = async () => {
+      setEnabled(next)
+      setSaving(true)
+      try {
+        await iosSetFilesAppEnabled(next)
+      } catch {
+        setEnabled(!next)
+      }
+      setSaving(false)
+    }
+    C.ignorePromise(f())
+  }
+  return {enabled, saving, toggle}
 }
 
 export default useFiles

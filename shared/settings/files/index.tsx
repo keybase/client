@@ -5,7 +5,7 @@ import * as Kb from '@/common-adapters'
 import * as Platform from '@/constants/platform'
 import * as Kbfs from '@/fs/common'
 import RefreshDriverStatusOnMount from '@/fs/common/refresh-driver-status-on-mount'
-import useFiles, {allowedNotificationThresholds, defaultNotificationThreshold} from './hooks'
+import useFiles, {allowedNotificationThresholds, defaultNotificationThreshold, useFilesAppSetting} from './hooks'
 import * as FS from '@/constants/fs'
 import * as TestIDs from '@/tests/e2e/shared/test-ids'
 import {openLocalPathInSystemFileManagerDesktop} from '@/util/fs-storeless-actions'
@@ -183,6 +183,26 @@ const ThresholdDropdown = (
   )
 }
 
+const FilesAppSetting = () => {
+  const styles = useStyles()
+  const {enabled, saving, toggle} = useFilesAppSetting()
+  return (
+    <Kb.Box2 direction="vertical" fullWidth={true} style={styles.syncContent} gap="tiny">
+      <Kb.Text type="Header">Files app</Kb.Text>
+      <Kb.Switch
+        on={!!enabled}
+        onClick={toggle}
+        disabled={enabled === undefined || saving}
+        label="Show Keybase in the Files app"
+        labelSubtitle="Browse and open your folders from other apps. Files you open there are stored decrypted on this phone, where other apps and iOS search indexes may see them."
+        gapSize={Kb.Styles.globalMargins.small}
+        style={styles.switch}
+        testID={TestIDs.SETTINGS_FILES_FILES_APP_SWITCH}
+      />
+    </Kb.Box2>
+  )
+}
+
 const FilesSettings = () => {
   const styles = useStyles()
   const props = useFiles()
@@ -241,6 +261,7 @@ const FilesSettings = () => {
             testID={TestIDs.SETTINGS_FILES_CELLULAR_SWITCH}
           />
         </Kb.Box2>
+        {isIOS && <FilesAppSetting />}
       </Kb.Box2>
     )
   }

@@ -6,6 +6,7 @@ import KBCommon
 import UIKit
 import UserNotifications
 import AVFoundation
+import FileProvider
 import Keybasego
 import os
 
@@ -197,6 +198,12 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
     }
 
     self.writeStartupTimingLog("After Go init")
+
+    // Shows the Keybase location in the Files app.
+    Keybasego.KeybaseSetFileProviderHost(fileProviderHost)
+    if UIApplication.shared.applicationState != .background {
+      Keybasego.KeybaseFPRefreshFolderKeys()
+    }
   }
 
   func notifyAppState(_ application: UIApplication) {
@@ -493,6 +500,9 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider, UNUserNotifi
     // .inactive; notifyAppState would stop the http server.
     Keybasego.KeybaseSetAppStateForeground()
     KbEmitAppLifecycle("active")
+    Keybasego.KeybaseFPRefreshFolderKeys()
+    fileProviderHost.signalChanges()
+    fileProviderHost.evictUnused()
   }
 
   override func applicationWillEnterForeground(_ application: UIApplication) {
@@ -523,5 +533,128 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
 #else
     return Bundle.main.url(forResource: "main", withExtension: "jsbundle")
 #endif
+  }
+}
+
+// Keeps the Keybase location in the Files app in step with the folder
+// keys Go saves to the shared keychain while a user is logged in.
+private let fileProviderHost = FileProviderHost()
+
+private final class FileProviderHost: NSObject, Keybasego.KeybaseFileProviderHostProtocol {
+  private let queue = DispatchQueue(label: "keybase.fileprovider.host")
+  private let domain = NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("keybase"), displayName: "Keybase")
+  private let shownForKey = "fileProviderUID"
+
+  func folderKeysChanged() {
+    queue.async { self.reconcile() }
+  }
+
+  // Tells Files to fetch changes made elsewhere while the app was away.
+  func signalChanges() {
+    queue.async {
+      guard UserDefaults.standard.string(forKey: self.shownForKey) != nil,
+            let manager = NSFileProviderManager(for: self.domain) else { return }
+      manager.signalEnumerator(for: .workingSet) { _ in }
+    }
+  }
+
+  // Makes the files Files downloaded dataless again once the extension's
+  // record says they are due. Only the extension writes that record; it drops
+  // a file's entry when its own evictItem call succeeds or finds no such item.
+  func evictUnused() {
+    queue.async {
+      guard UserDefaults.standard.string(forKey: self.shownForKey) != nil,
+            let manager = NSFileProviderManager(for: self.domain),
+            let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase"),
+            let data = try? Data(contentsOf: group.appendingPathComponent(self.changesPath)),
+            let evictAt = (try? JSONDecoder().decode(EvictRecord.self, from: data))?.evictAt
+      else { return }
+      let now = Date()
+      for (id, at) in evictAt where at <= now {
+        manager.evictItem(identifier: NSFileProviderItemIdentifier(id)) { _ in }
+      }
+    }
+  }
+
+  private let changesPath = "Library/Application Support/fileprovider-home/changes.json"
+
+  private struct EvictRecord: Decodable {
+    let evictAt: [String: Date]?
+  }
+
+  private var exportTask: UIBackgroundTaskIdentifier = .invalid
+
+  // Asks iOS for time to finish an export if the app leaves the foreground;
+  // whatever is left is picked up on the next launch or foreground.
+  func exportRunning(_ running: Bool) {
+    DispatchQueue.main.async {
+      if self.exportTask != .invalid {
+        UIApplication.shared.endBackgroundTask(self.exportTask)
+        self.exportTask = .invalid
+      }
+      guard running else { return }
+      self.exportTask = UIApplication.shared.beginBackgroundTask(withName: "keybase.fileprovider.export") {
+        UIApplication.shared.endBackgroundTask(self.exportTask)
+        self.exportTask = .invalid
+      }
+    }
+  }
+
+  // Runs one at a time and reads the item, so the last call leaves the
+  // location matching whatever Go last saved or deleted.
+  private func reconcile() {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "keybase-fpreader",
+      kSecAttrAccount as String: "bundle",
+      kSecReturnData as String: true,
+    ]
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &out)
+    // Locked: the item can't be read, which is not a logout.
+    if status == errSecInteractionNotAllowed { return }
+    let uid = (out as? Data).flatMap { try? JSONDecoder().decode(SavedKeys.self, from: $0) }?.uid
+    // The location, and the copies of files the system keeps for it, never
+    // carry over from one account to another.
+    if uid == nil || UserDefaults.standard.string(forKey: shownForKey) != uid {
+      wait { done in
+        NSFileProviderManager.remove(self.domain, mode: .removeAll) { _, err in
+          if let err { log.info("file provider remove: \(err.localizedDescription, privacy: .public)") }
+          done()
+        }
+      }
+      // The extension's record of what Files was shown goes with the location.
+      if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.keybase") {
+        try? FileManager.default.removeItem(at: group.appendingPathComponent(changesPath))
+      }
+      UserDefaults.standard.removeObject(forKey: shownForKey)
+    }
+    guard let uid else {
+      log.info("file provider location removed")
+      return
+    }
+    wait { done in
+      NSFileProviderManager.add(self.domain) { err in
+        if let err { log.error("file provider add: \(err.localizedDescription, privacy: .public)") }
+        // Tells Files the location's contents may have changed.
+        guard let manager = NSFileProviderManager(for: self.domain) else {
+          done()
+          return
+        }
+        manager.signalEnumerator(for: .workingSet) { _ in done() }
+      }
+    }
+    UserDefaults.standard.set(uid, forKey: shownForKey)
+    log.info("file provider location added")
+  }
+
+  private struct SavedKeys: Decodable {
+    let uid: String
+  }
+
+  private func wait(_ f: (@escaping () -> Void) -> Void) {
+    let sem = DispatchSemaphore(value: 0)
+    f { sem.signal() }
+    sem.wait()
   }
 }

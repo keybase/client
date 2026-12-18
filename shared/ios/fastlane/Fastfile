@@ -64,6 +64,18 @@ platform :ios do
       profile_name: share_profile
     )
 
+    sigh(app_identifier: "keybase.ios.KeybaseFiles")
+    files_profile = lane_context[SharedValues::SIGH_NAME]
+    update_code_signing_settings(
+      path: "Keybase.xcodeproj",
+      targets: ["KeybaseFiles"],
+      build_configurations: ["Release"],
+      use_automatic_signing: false,
+      code_sign_identity: "iPhone Distribution",
+      sdk: "iphoneos*",
+      profile_name: files_profile
+    )
+
     gym(
       scheme: "Keybase",
       export_method: "app-store",
@@ -71,7 +83,8 @@ platform :ios do
         signingStyle: "manual",
         provisioningProfiles: {
           "keybase.ios" => main_profile,
-          "keybase.ios.KeybaseShare" => share_profile
+          "keybase.ios.KeybaseShare" => share_profile,
+          "keybase.ios.KeybaseFiles" => files_profile
         }
       }
     )

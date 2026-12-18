@@ -149,6 +149,8 @@ if [[ -n ${KB_FORCE_GOBUILD:-} && "${KB_FORCE_GOBUILD}" != "0" ]]; then
 	needs_build="KB_FORCE_GOBUILD set"
 elif [ ! -e "$dest" ]; then
 	needs_build="$(basename "$dest") missing"
+elif [ "$arg" = "ios" ] && [ ! -e "$(dirname "$dest")/fpreader.xcframework" ]; then
+	needs_build="fpreader.xcframework missing"
 elif [ ! -f "$stamp" ]; then
 	# Artifact built before this script existed, or by a bare gobuild.sh run.
 	# Cannot tell whether it is current, so rebuild once and stamp it.
