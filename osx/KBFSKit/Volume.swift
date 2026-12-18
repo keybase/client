@@ -12,6 +12,7 @@ private final class Item: FSItem {
     private let isKBFSControlFile: Bool
     let isErrorFile: Bool
     var isOpen = false // Protected by Volume.lock.
+    var lookups: UInt64 = 1 // Protected by Volume.lock.
     var listing: DirectoryListing? // Protected by Volume.lock.
     var listingGeneration: UInt64 = 0 // Protected by Volume.lock.
 
@@ -120,7 +121,10 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     private func resolve(_ request: Request) async throws -> Item {
         let entry = try await bridge.call(request).entry()
         return lock.withLock {
-            if let item = items[entry.id] { return item }
+            if let item = items[entry.id] {
+                item.lookups += 1
+                return item
+            }
             let item = Item(entry)
             items[entry.id] = item
             return item
@@ -148,9 +152,15 @@ final class Volume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
     }
 
     func reclaimItem(_ item: FSItem) async throws {
-        let number = try item.item().number
-        lock.withLock {
-            _ = item.tryReclaim { self.items[number] = nil }
+        let file = try item.item()
+        let count = lock.withLock {
+            guard items[file.number] === file,
+                  file.tryReclaim({ self.items[file.number] = nil }) else { return UInt64(0) }
+            return file.lookups
+        }
+        // A new lookup can already be in flight for the same inode.
+        if count != 0 && file.number != root {
+            await bridge.callAndLogError(Request(op: "forget", id: file.number, lookups: count))
         }
     }
 

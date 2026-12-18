@@ -29,14 +29,17 @@ type filesystem interface {
 	IsFolderList(fs.Node) bool
 }
 
-// Keep node identities for the life of the mount. Publish immutable nodes
-// under mu so callers can drop the lock before invoking KBFS callbacks.
 type server struct {
-	mu      sync.RWMutex // nodes, ids, next and dirty
+	// libfuse can return a cached node from Lookup. Defer its Forget
+	// until competing lookups have published their references.
+	lookupMu  sync.Mutex
+	lookingUp int
+	pending   []func()
+
+	mu      sync.RWMutex // nodes, their references and names, next and dirty
 	fs      filesystem
 	nodes   map[uint64]*node
 	dirty   map[uint64]fs.NodeFsyncer
-	ids     map[entry]uint64
 	next    uint64
 	aliases inodeAliases
 	refresh func(string)
@@ -47,11 +50,19 @@ type node struct {
 	parent    uint64
 	name      string
 	synthetic bool
+	inodeID   uint64 // original ID if an enumeration reserved a different one
+
+	// Protected by server.mu. One reference per lookup or live child.
+	// A listing reserves names without retaining children.
+	refs  uint64
+	names map[string]uint64
 }
 
-type entry struct {
-	parent uint64
-	name   string
+func (n *node) bind(name string, id uint64) {
+	if n.names == nil {
+		n.names = make(map[string]uint64)
+	}
+	n.names[name] = id
 }
 
 const rootID = 2 // FSItem.Identifier.rootDirectory
@@ -61,7 +72,7 @@ const rootID = 2 // FSItem.Identifier.rootDirectory
 func itemID(inode uint64) uint64 { return 2 * inode }
 
 // Only the notification goroutine and the request stream share this map.
-// Each binding is immutable for the lifetime of the mount.
+// A binding lasts until the last reference to the item is dropped.
 type inodeAliases struct{ ids sync.Map }
 
 func (a *inodeAliases) resolve(id uint64) uint64 {
@@ -83,7 +94,7 @@ func (s *server) pathComponents(id uint64) ([]string, error) {
 	var names []string
 	for id != rootID {
 		n := s.nodes[id]
-		if n == nil || s.ids[entry{n.parent, n.name}] != id || len(names) >= len(s.nodes) {
+		if n == nil || s.nodes[n.parent] == nil || s.nodes[n.parent].names[n.name] != id || len(names) >= len(s.nodes) {
 			return nil, syscall.ESTALE
 		}
 		names = append(names, n.name)
@@ -102,6 +113,7 @@ type request struct {
 	Offset        int64
 	Length        int
 	NamesOnly     bool
+	Lookups       uint64
 	Data          []byte `json:"-"`
 	Mode          *uint32
 	DeleteItem    bool
@@ -217,26 +229,43 @@ func attributes(ctx context.Context, n *node, id uint64, name string) (*attr, er
 	return out, nil
 }
 
-func (s *server) reserveID(key entry) uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.reserveIDLocked(key)
-}
-
-func (s *server) reserveIDLocked(key entry) uint64 {
-	if id := s.ids[key]; id != 0 {
+func (s *server) reserveIDLocked(dir *node, name string) uint64 {
+	if id := dir.names[name]; id != 0 {
 		return id
 	}
 	s.next++
 	id := 2*s.next + 1
-	s.ids[key] = id
+	dir.bind(name, id)
 	return id
 }
 
+// No lock is held during network calls. In particular, a pending reclaim
+// must not block an unrelated lookup behind a slow one.
+func (s *server) beginLookup() func() {
+	s.lookupMu.Lock()
+	s.lookingUp++
+	s.lookupMu.Unlock()
+	return func() {
+		s.lookupMu.Lock()
+		defer s.lookupMu.Unlock()
+		s.lookingUp--
+		if s.lookingUp == 0 {
+			for _, drop := range s.pending {
+				drop()
+			}
+			s.pending = nil
+		}
+	}
+}
+
 func (s *server) child(ctx context.Context, parent uint64, name string, child fs.Node) (*attr, error) {
-	key := entry{parent, name}
+	defer s.beginLookup()()
 	if child == nil {
-		lookup, ok := s.node(parent).Node.(fs.NodeRequestLookuper)
+		dir := s.node(parent)
+		if dir == nil {
+			return nil, syscall.ESTALE
+		}
+		lookup, ok := dir.Node.(fs.NodeRequestLookuper)
 		if !ok {
 			return nil, syscall.ENOTDIR
 		}
@@ -251,42 +280,119 @@ func (s *server) child(ctx context.Context, parent uint64, name string, child fs
 	if err != nil {
 		return nil, err
 	}
+
 	s.mu.Lock()
+	dir := s.nodes[parent]
+	if dir == nil {
+		s.mu.Unlock()
+		return nil, syscall.ESTALE
+	}
+	reserved := dir.names[name]
 	n.synthetic = a.ID == 0
 	if n.synthetic {
 		// A symlink replacing a file must not inherit its live inode.
-		if old := s.nodes[s.ids[key]]; old != nil && !old.synthetic {
-			delete(s.ids, key)
+		if old := s.nodes[reserved]; old != nil && !old.synthetic {
+			delete(dir.names, name)
 		}
-		a.ID = s.reserveIDLocked(key)
-		// A synthetic handle such as .kbfs_error keeps its snapshot until
-		// Release. A second lookup must not swap it out mid-read.
-		if old := s.nodes[a.ID]; old != nil {
-			_, wasHandle := old.Node.(fs.HandleReleaser)
-			_, isHandle := child.(fs.HandleReleaser)
-			if wasHandle && isHandle {
-				s.mu.Unlock()
-				return attributes(ctx, old, a.ID, name)
-			}
-		}
+		a.ID = s.reserveIDLocked(dir, name)
 	} else {
-		a.ID = s.aliases.resolve(a.ID)
-		if old := s.nodes[a.ID]; old != nil {
-			// A remote rename can move an already resolved inode.
-			prev := entry{old.parent, old.name}
-			if prev != key && s.ids[prev] == a.ID {
-				delete(s.ids, prev)
-			}
-		} else if reserved := s.ids[key]; reserved != 0 && s.nodes[reserved] == nil {
-			// The first lookup must agree with an earlier name-only listing.
-			s.aliases.ids.Store(a.ID, reserved)
+		raw := a.ID
+		a.ID = s.aliases.resolve(raw)
+		if s.nodes[a.ID] == nil && reserved != 0 && s.nodes[reserved] == nil && reserved != raw {
+			// Honor the file ID already returned by a directory listing.
+			s.aliases.ids.Store(raw, reserved)
 			a.ID = reserved
 		}
+		if a.ID != raw {
+			n.inodeID = raw
+		}
 	}
-	s.ids[key] = a.ID
-	s.nodes[a.ID] = n
+	if old := s.nodes[a.ID]; old != nil {
+		// A second lookup must not replace an open .kbfs_error snapshot.
+		_, wasHandle := old.Node.(fs.HandleReleaser)
+		_, isHandle := child.(fs.HandleReleaser)
+		if wasHandle && isHandle {
+			s.mu.Unlock()
+			a, err = attributes(ctx, old, a.ID, name)
+			if err == nil {
+				s.mu.Lock()
+				old.refs++
+				s.mu.Unlock()
+			}
+			return a, err
+		}
+	}
+	oldParent := s.bindLocked(a.ID, n)
+	n.refs++
 	s.mu.Unlock()
+	s.forget(oldParent, 1, false)
 	return a, nil
+}
+
+// Both rename and lookup (after a remote rename) can move an existing
+// inode. Return the old parent reference for the caller to drop after unlock.
+func (s *server) bindLocked(id uint64, n *node) (drop uint64) {
+	parent := s.nodes[n.parent]
+	old := s.nodes[id]
+	if old != nil {
+		n.refs, n.names = old.refs, old.names
+		if prev := s.nodes[old.parent]; prev.names[old.name] == id {
+			delete(prev.names, old.name)
+		}
+		if old.parent != n.parent {
+			drop = old.parent
+		}
+	}
+	if old == nil || drop != 0 {
+		parent.refs++
+	}
+	parent.bind(n.name, id)
+	s.nodes[id] = n
+	return drop
+}
+
+// A reclaim only covers the lookups Swift has received. A newer lookup
+// may already be on its way to a different FSItem with the same ID.
+func (s *server) forget(id, count uint64, keepName bool) {
+	if id == 0 || count == 0 {
+		return
+	}
+	s.lookupMu.Lock()
+	defer s.lookupMu.Unlock()
+	if s.lookingUp > 0 {
+		s.pending = append(s.pending, func() { s.drop(id, count, keepName) })
+		return
+	}
+	s.drop(id, count, keepName)
+}
+
+func (s *server) drop(id, count uint64, keepName bool) {
+	for {
+		s.mu.Lock()
+		n := s.nodes[id]
+		if n == nil || count > n.refs {
+			s.mu.Unlock()
+			return
+		}
+		n.refs -= count
+		if n.refs > 0 || id == rootID {
+			s.mu.Unlock()
+			return
+		}
+		delete(s.nodes, id)
+		if n.inodeID != 0 {
+			s.aliases.ids.Delete(n.inodeID)
+		}
+		if parent := s.nodes[n.parent]; !keepName && parent.names[n.name] == id {
+			delete(parent.names, n.name)
+		}
+		s.mu.Unlock()
+		if f, ok := n.Node.(fs.NodeForgetter); ok {
+			f.Forget()
+		}
+		// The parent may have been reclaimed first.
+		id, count, keepName = n.parent, 1, false
+	}
 }
 
 func read(ctx context.Context, node fs.Node, req request) ([]byte, error) {
@@ -329,6 +435,7 @@ func (s *server) markDirty(id uint64, n fs.Node) {
 	if s.dirty == nil {
 		s.dirty = make(map[uint64]fs.NodeFsyncer)
 	}
+	// Keep the sync callback independently of the kernel's reference.
 	s.dirty[id] = f
 }
 
@@ -353,6 +460,10 @@ func (s *server) handle(ctx context.Context, r request, out *response) (err erro
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = s.fs.WithContext(ctx)
+	if r.Op == "forget" {
+		s.forget(r.ID, r.Lookups, false)
+		return nil
+	}
 	item := s.node(r.ID)
 	if item == nil {
 		return syscall.ESTALE
@@ -482,6 +593,7 @@ func (s *server) readDir(ctx context.Context, item *node, r request, out *respon
 		if !r.NamesOnly {
 			a, err := s.child(ctx, r.ID, e.Name, nil)
 			if err == nil {
+				s.forget(a.ID, 1, true)
 				out.Entries = append(out.Entries, *a)
 				continue
 			}
@@ -501,7 +613,9 @@ func (s *server) readDir(ctx context.Context, item *node, r request, out *respon
 		case fuse.DT_Link:
 			kind = "symlink"
 		}
-		id := s.reserveID(entry{r.ID, e.Name})
+		s.mu.Lock()
+		id := s.reserveIDLocked(s.nodes[r.ID], e.Name)
+		s.mu.Unlock()
 		out.Entries = append(out.Entries, attr{ID: id, Parent: r.ID, Name: e.Name, Kind: kind, Partial: true})
 	}
 	return nil
@@ -573,6 +687,7 @@ func (s *server) setattr(ctx context.Context, item *node, r request, out *respon
 }
 
 func (s *server) create(ctx context.Context, n fs.Node, r request, out *response) error {
+	defer s.beginLookup()()
 	if r.Mode == nil || r.Name == "" {
 		return syscall.EINVAL
 	}
@@ -597,7 +712,7 @@ func (s *server) create(ctx context.Context, n fs.Node, r request, out *response
 		// refuse to run because the folder has unsynced changes.
 		if name, ok := strings.CutPrefix(r.Name, "._"); ok && strings.HasPrefix(name, ".kbfs_") {
 			s.mu.RLock()
-			control := s.nodes[s.ids[entry{r.ID, name}]]
+			control := s.nodes[s.nodes[r.ID].names[name]]
 			s.mu.RUnlock()
 			if control != nil && control.synthetic {
 				return syscall.ENOTSUP
@@ -640,7 +755,7 @@ func (s *server) remove(ctx context.Context, n fs.Node, r request) error {
 		return err
 	}
 	s.mu.Lock()
-	delete(s.ids, entry{r.ID, r.Name})
+	delete(s.nodes[r.ID].names, r.Name)
 	s.mu.Unlock()
 	s.markDirty(r.ID, n)
 	return nil
@@ -658,9 +773,8 @@ func (s *server) rename(ctx context.Context, n fs.Node, r request) error {
 	if dst == nil {
 		return syscall.ESTALE
 	}
-	old := entry{r.ID, r.Name}
 	s.mu.RLock()
-	id := s.ids[old]
+	id := s.nodes[r.ID].names[r.Name]
 	src := s.nodes[id]
 	s.mu.RUnlock()
 	if src == nil {
@@ -669,13 +783,15 @@ func (s *server) rename(ctx context.Context, n fs.Node, r request) error {
 	if err := dir.Rename(ctx, &fuse.RenameRequest{OldName: r.Name, NewName: r.NewName}, dst.Node); err != nil {
 		return err
 	}
-	moved := *src
-	moved.parent, moved.name = r.NewParent, r.NewName
 	s.mu.Lock()
-	delete(s.ids, old)
-	s.ids[entry{r.NewParent, r.NewName}] = id
-	s.nodes[id] = &moved
+	var oldParent uint64
+	if current := s.nodes[id]; current != nil {
+		moved := *current
+		moved.parent, moved.name = r.NewParent, r.NewName
+		oldParent = s.bindLocked(id, &moved)
+	}
 	s.mu.Unlock()
+	s.forget(oldParent, 1, false)
 	// Both directories are in the same folder branch. Fsync covers both.
 	s.markDirty(r.ID, n)
 	return nil

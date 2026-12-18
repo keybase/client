@@ -191,7 +191,7 @@ func (f *snapshotFile) ReadAll(context.Context) ([]byte, error)             { re
 func (f *snapshotFile) Release(context.Context, *fuse.ReleaseRequest) error { return nil }
 
 func TestOpenSnapshotSurvivesLookup(t *testing.T) {
-	s := server{fs: testFS{}, nodes: make(map[uint64]*node), ids: make(map[entry]uint64)}
+	s := server{fs: testFS{}, nodes: map[uint64]*node{rootID: {Node: testDir{}}}}
 	ctx := t.Context()
 	first, err := s.child(ctx, rootID, ".kbfs_error", &snapshotFile{value: "original"})
 	require.NoError(t, err)
@@ -376,7 +376,7 @@ func TestInvalidation(t *testing.T) {
 
 	// The same KBFS inode can move or be replaced without a rename request
 	// from FSKit. Both lookups and asynchronous notifications must agree.
-	s := server{nodes: make(map[uint64]*node), ids: make(map[entry]uint64)}
+	s := server{nodes: map[uint64]*node{rootID: {Node: testDir{}}}}
 	m.aliases = &s.aliases
 	lookup := func(name string, inode uint64) uint64 {
 		t.Helper()
@@ -384,7 +384,7 @@ func TestInvalidation(t *testing.T) {
 		require.NoError(t, err)
 		return a.ID
 	}
-	id := s.reserveID(entry{rootID, "old"})
+	id := s.reserveIDLocked(s.nodes[rootID], "old")
 	require.Equal(t, id, lookup("old", 42))
 	require.Equal(t, id, lookup("new", 42))
 	require.NotEqual(t, id, lookup("new", 0))
@@ -422,7 +422,7 @@ func (d *listingDir) Lookup(_ context.Context, req *fuse.LookupRequest, _ *fuse.
 
 func TestDirectoryListing(t *testing.T) {
 	d := &listingDir{}
-	s := server{fs: testFS{}, nodes: map[uint64]*node{rootID: {Node: d}}, ids: make(map[entry]uint64)}
+	s := server{fs: testFS{}, nodes: map[uint64]*node{rootID: {Node: d}}}
 	list := func(namesOnly bool) ([]attr, error) {
 		var out response
 		err := s.handle(t.Context(), request{Op: "readdir", ID: rootID, NamesOnly: namesOnly}, &out)
@@ -795,10 +795,11 @@ func TestRefreshAfterInvalidation(t *testing.T) {
 	s := server{
 		fs: testFS{},
 		nodes: map[uint64]*node{
-			4: {Node: testDir{}, parent: rootID, name: "dir"},
-			6: {Node: testFile{}, parent: 4, name: "log"},
+			rootID: {Node: testDir{}, names: map[string]uint64{"dir": 4}},
+			4:      {Node: testDir{}, parent: rootID, name: "dir", names: map[string]uint64{"log": 6}},
+			6:      {Node: testFile{}, parent: 4, name: "log"},
 		},
-		ids:     map[entry]uint64{{rootID, "dir"}: 4, {4, "log"}: 6},
+
 		refresh: func(path string) { paths = append(paths, path) },
 	}
 	refresh := func() error {
@@ -807,11 +808,11 @@ func TestRefreshAfterInvalidation(t *testing.T) {
 	require.NoError(t, refresh())
 	// Refresh the current path even if a parent was renamed. Don't stat
 	// a replacement file for a notification about the original inode.
-	delete(s.ids, entry{rootID, "dir"})
+	delete(s.nodes[rootID].names, "dir")
 	s.nodes[4].name = "new"
-	s.ids[entry{rootID, "new"}] = 4
+	s.nodes[rootID].names["new"] = 4
 	require.NoError(t, refresh())
-	s.ids[entry{4, "log"}] = 8
+	s.nodes[4].names["log"] = 8
 	require.ErrorIs(t, refresh(), syscall.ESTALE)
 	require.Equal(t, []string{"dir/log", "new/log"}, paths)
 }

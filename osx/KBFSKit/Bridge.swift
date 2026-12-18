@@ -16,6 +16,7 @@ struct Request: Encodable {
     var offset: Int64?
     var length: Int?
     var namesOnly: Bool?
+    var lookups: UInt64?
     var mode: UInt32?
     var deleteItem: Bool?
     var deleteChild: Bool?
@@ -34,7 +35,7 @@ struct Request: Encodable {
 
     var isMutation: Bool {
         switch op {
-        case "write", "setattr", "setxattr", "release", "sync": true
+        case "write", "setattr", "setxattr", "release", "forget", "sync": true
         default: changesNamespace
         }
     }

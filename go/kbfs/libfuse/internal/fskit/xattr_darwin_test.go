@@ -50,7 +50,6 @@ func TestBatchCreates(t *testing.T) {
 			s := server{
 				fs:    testFS{},
 				nodes: map[uint64]*node{rootID: {Node: dir}},
-				ids:   make(map[entry]uint64),
 			}
 			ctx := t.Context()
 			req := request{Op: op, ID: rootID, Name: "one", Mode: new(uint32), Target: "target"}
@@ -76,25 +75,24 @@ func TestRenameWithFailedSync(t *testing.T) {
 	s := server{
 		fs: testFS{},
 		nodes: map[uint64]*node{
-			rootID: {Node: dir},
+			rootID: {Node: dir, names: map[string]uint64{"old": 4, "new": 6}},
 			4:      {Node: &quarantinedFile{}, parent: rootID, name: "old"},
 			6:      {Node: testFile{}, parent: rootID, name: "new"},
 		},
-		ids: map[entry]uint64{{rootID, "old"}: 4, {rootID, "new"}: 6},
 	}
 	ctx := t.Context()
 	set := request{Op: "setxattr", ID: 4, Xattr: quarantine, Policy: "set", Data: []byte("marker")}
 	require.NoError(t, s.handle(ctx, set, &response{}))
 	move := request{Op: "rename", ID: rootID, Name: "old", NewParent: rootID, NewName: "new"}
 	require.ErrorIs(t, s.handle(ctx, move, &response{}), syscall.EACCES)
-	require.Equal(t, uint64(6), s.ids[entry{rootID, "new"}])
+	require.Equal(t, uint64(6), s.nodes[rootID].names["new"])
 	require.Empty(t, s.dirty)
 
 	dir.opErr = nil
 	require.NoError(t, s.handle(ctx, move, &response{}))
 	require.Zero(t, dir.syncs)
-	require.NotContains(t, s.ids, entry{rootID, "old"})
-	require.Equal(t, uint64(4), s.ids[entry{rootID, "new"}])
+	require.NotContains(t, s.nodes[rootID].names, "old")
+	require.Equal(t, uint64(4), s.nodes[rootID].names["new"])
 	require.Equal(t, "new", s.node(4).name)
 	var out response
 	require.NoError(t, s.handle(ctx, request{Op: "getxattr", ID: 4, Xattr: quarantine}, &out))
@@ -104,21 +102,20 @@ func TestRenameWithFailedSync(t *testing.T) {
 
 func TestRemoveWithFailedSync(t *testing.T) {
 	dir := &metadataDir{opErr: syscall.EACCES, syncErr: syscall.ENOSPC}
-	key := entry{rootID, "file"}
+	key := "file"
 	s := server{
 		fs: testFS{},
 		nodes: map[uint64]*node{
-			rootID: {Node: dir},
+			rootID: {Node: dir, names: map[string]uint64{key: 4}},
 			4:      {Node: &quarantinedFile{}, parent: rootID, name: "file"},
 		},
-		ids: map[entry]uint64{key: 4},
 	}
 	ctx := t.Context()
 	set := request{Op: "setxattr", ID: 4, Xattr: quarantine, Policy: "set", Data: []byte("marker")}
 	require.NoError(t, s.handle(ctx, set, &response{}))
 	remove := request{Op: "remove", ID: rootID, Name: "file"}
 	require.ErrorIs(t, s.handle(ctx, remove, &response{}), syscall.EACCES)
-	require.Equal(t, uint64(4), s.ids[key])
+	require.Equal(t, uint64(4), s.nodes[rootID].names[key])
 	require.Empty(t, s.dirty)
 	get := request{Op: "getxattr", ID: 4, Xattr: quarantine}
 	var out response
@@ -128,7 +125,7 @@ func TestRemoveWithFailedSync(t *testing.T) {
 	dir.opErr = nil
 	require.NoError(t, s.handle(ctx, remove, &response{}))
 	require.Zero(t, dir.syncs)
-	require.NotContains(t, s.ids, key)
+	require.NotContains(t, s.nodes[rootID].names, key)
 	require.NotNil(t, s.node(4), "existing open handles must still work")
 
 	// A replacement at the same path must not inherit the removed file's quarantine value.
@@ -145,19 +142,18 @@ func TestRemoveWithFailedSync(t *testing.T) {
 }
 
 func TestBatchRmdir(t *testing.T) {
-	key := entry{rootID, "dir"}
+	key := "dir"
 	dir := &metadataDir{}
 	s := server{
 		fs: testFS{},
 		nodes: map[uint64]*node{
-			rootID: {Node: dir},
+			rootID: {Node: dir, names: map[string]uint64{key: 4}},
 			4:      {Node: testDir{}, parent: rootID, name: "dir"},
 		},
-		ids: map[entry]uint64{key: 4},
 	}
 	remove := request{Op: "rmdir", ID: rootID, Name: "dir"}
 	require.NoError(t, s.handle(t.Context(), remove, &response{}))
-	require.NotContains(t, s.ids, key)
+	require.NotContains(t, s.nodes[rootID].names, key)
 	require.Zero(t, dir.syncs)
 	require.Contains(t, s.dirty, uint64(rootID))
 }

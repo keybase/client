@@ -100,7 +100,7 @@ func New(ctx context.Context, filesystem filesystem, target string,
 	}
 	s := server{
 		fs: filesystem, nodes: map[uint64]*node{rootID: {Node: root, parent: 1}},
-		ids: make(map[entry]uint64),
+
 		refresh: func(path string) {
 			// Stat re-enters this same request stream. Never wait for it here.
 			queueNotification(func() { m.refresh(path) })
@@ -188,7 +188,7 @@ func orderFor(r request) operation {
 	switch r.Op {
 	case "sync":
 		o.sync, o.write = true, true
-	case "write", "setattr", "release":
+	case "write", "setattr", "release", "forget":
 		o.write = true
 	case "create", "mkdir", "symlink", "rename", "remove", "rmdir":
 		o.namespace, o.write = true, true
