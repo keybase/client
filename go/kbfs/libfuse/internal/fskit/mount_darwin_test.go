@@ -133,6 +133,14 @@ func TestBridge(t *testing.T) {
 	}
 	require.Zero(t, call(`{"op":"setxattr","id":3,"xattr":"com.apple.quarantine","policy":"delete"}`, nil).Errno)
 	require.Equal(t, syscall.ENOATTR, call(get, nil).Errno)
+
+	// Swift combines both lookup replies into one forget on reclaim.
+	again := call(`{"op":"lookup","id":2,"name":"test"}`, nil).Attr
+	require.NotNil(t, again)
+	require.Equal(t, file.ID, again.ID)
+	require.Zero(t, call(`{"op":"forget","id":3,"lookups":2}`, nil).Errno)
+	require.Equal(t, syscall.ESTALE, call(`{"op":"getattr","id":3}`, nil).Errno)
+
 	require.NoError(t, requests.Close())
 	select {
 	case <-m.done:

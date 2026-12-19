@@ -12,6 +12,18 @@ KBFS sends changes from other clients and the local Keybase service over a third
 
 For an open file, the extension then asks KBFS to queue a single `stat` through the mount. This updates the kernel's file size and wakes readers waiting in `kqueue` when the file grows. The lookup runs on the notification queue because it can call back into the extension.
 
+## Node lifetime
+
+[Volume.swift](Volume.swift) reuses one `FSItem` per live file ID. A file can stay cached after the last close. When `tryReclaim` succeeds, Swift removes the item and sends Go one `forget` with the number of lookup and create replies it received for that item. The root stays live until unmount.
+
+Why send a count? Suppose Go has answered three lookups for the same file, but Swift has received only two replies. Reclaiming the old item drops two references. The third keeps the node alive for the reply still in flight.
+
+[The Go server](../../go/kbfs/libfuse/internal/fskit/server_darwin.go) also keeps a parent reference for each live child so it can reconstruct the path after FSKit reclaims the parent. Moving a child transfers that reference. A directory listing can reserve an ID for a name without keeping the child alive.
+
+When the last reference goes away, Go removes the node and its inode alias, calls the underlying `Forget` callback if present, and releases the parent reference. Pending writes keep their own sync callbacks.
+
+KBFS can return a cached node before the bridge has counted the new reference. To cover that gap, Go queues cleanup until all active lookups and creates finish. Continuous overlapping lookups can grow the queue until there is a pause.
+
 ## Paths on macOS
 
 FSKit mounts at `/Volumes/Keybase (<macOS username>)` by default. It does **not** provide the system-wide `/keybase` or `/Volumes/Keybase` paths. The old redirector uses kbfuse and selects a volume for each calling user. A single machine-wide symlink cannot preserve that behavior.
@@ -49,6 +61,12 @@ export KBFSKIT_APPEX="$build/Build/Products/Debug/KeybaseFS.appex"
 Pass the absolute path of the signed `KeybaseFS.appex` as `KBFSKIT_APPEX` to the [desktop packaging script](../../packaging/desktop/README.md) along with a newly built `kbfs`. The script preserves the extension's signature. On supported systems, the bundled `kbfs` selects FSKit automatically when the extension is present. Builds without the extension retain the existing mount behavior.
 
 ## Testing
+
+Run the [reference-count tests](../../go/kbfs/libfuse/internal/fskit/forget_darwin_test.go) and the pipe protocol test on macOS without signing or mounting.
+
+```sh
+(cd go && go test -race -run '^Test(Forget|Bridge$)' ./kbfs/libfuse/internal/fskit)
+```
 
 Register the extension in the signed test copy of Keybase with `pluginkit -a "$app/Contents/Extensions/KeybaseFS.appex"`, where `app` is the absolute path to that Keybase.app. Enable KeybaseFS in **System Settings → General → Login Items & Extensions → File System Extensions**. The installer and launchd configuration are unchanged. An explicit `-mount-type=none` still skips mounting.
 
@@ -94,4 +112,4 @@ To focus on folder lists, add `-run 'Alias|FolderListPermissions|DeleteAndReaddF
 
 ## Current limits
 
-Go keeps node identities for the mount lifetime. Hard links are unsupported. Test in a disposable folder.
+Hard links are unsupported. Test in a disposable folder.
