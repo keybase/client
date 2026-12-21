@@ -118,8 +118,10 @@ function toNavOptions(opts: GetOptionsRet): NativeStackNavigationOptions {
 // push so they may hide their bar freely. A pushed screen that wants no header must therefore keep
 // an EMPTY bar instead: see the RNS_EMPTY_BAR options on the tabs screen in router.tsx and the
 // iOS `{headerShown: true, title: ''}` login route in login/routes.tsx. Android has no such slide.
+// A phone's chat root is the only screen its tab stack ever holds (see chat/phone-chat-root-options).
+const mayHideBar = new Set(['chatRoot'])
 const assertHeaderShown = (name: string, opts: NativeStackNavigationOptions, isModal: boolean) => {
-  if (!isIOS || isModal || opts.headerShown !== false) return
+  if (!isIOS || isModal || opts.headerShown !== false || mayHideBar.has(name)) return
   throw new Error(
     `Route '${name}' sets headerShown:false on a pushed screen. Pushing from it to a headered ` +
       `screen judders on iOS (react-native-screens#3773). Render an empty bar instead: ` +

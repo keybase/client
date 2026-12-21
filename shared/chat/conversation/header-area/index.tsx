@@ -18,6 +18,7 @@ import * as TestIDs from '@/tests/e2e/shared/test-ids'
 import {showConversationInfoPanel, toggleConversationThreadSearch} from '../thread-navigation'
 import {useConversationMetaSelector, useConversationParticipantsSelector} from '../data-hooks'
 import {ensureConversationMetaLoaded} from '@/chat/inbox/metadata'
+import {backMenuTitle, useBackMenuTitle} from '@/router-v2/back-menu-title'
 import {muteConversation} from '../status-actions'
 import {getBigLayoutChannelRow, getSmallLayoutRow, useInboxLayoutState} from '@/chat/inbox/layout-state'
 
@@ -88,16 +89,9 @@ const HeaderBranchContainerInner = function HeaderBranchContainerInner(props: He
   )
   const participantNames = useConversationParticipantsSelector(conversationIDKey, p => p.name)
   const fallback = useLayoutFallbackNames(conversationIDKey)
+  const username = useCurrentUserState(s => s.username)
   const teamname = meta.teamname || fallback.bigTeamname || (fallback.smallIsTeam ? fallback.smallName : '')
-  if (teamname) {
-    return (
-      <ChannelHeader
-        conversationIDKey={conversationIDKey}
-        teamname={teamname}
-        channelname={meta.channelname || fallback.bigChannelname}
-      />
-    )
-  }
+  const channelname = meta.channelname || fallback.bigChannelname
   // the small-row name is the tlf name (comma-joined usernames, includes you), matching
   // participants.name semantics
   const participants = participantNames.length
@@ -108,6 +102,16 @@ const HeaderBranchContainerInner = function HeaderBranchContainerInner(props: He
           .map(username => username.trim())
           .filter(Boolean)
       : emptyArray
+  useBackMenuTitle(
+    teamname
+      ? channelname
+        ? `${teamname}#${channelname}`
+        : teamname
+      : participants.filter((p, _, all) => all.length === 1 || p !== username).join(', ')
+  )
+  if (teamname) {
+    return <ChannelHeader conversationIDKey={conversationIDKey} teamname={teamname} channelname={channelname} />
+  }
   const isPhoneOrEmail = participants.some(
     participant => participant.endsWith('@phone') || participant.endsWith('@email')
   )
@@ -179,6 +183,8 @@ export const headerNavigationOptions = (route: {params?: {conversationIDKey?: T.
     conversationIDKey === Chat.pendingWaitingConversationIDKey ||
     conversationIDKey === Chat.pendingErrorConversationIDKey
   return {
+    // the header names it once the push finishes (see HeaderBranchContainerInner)
+    ...backMenuTitle('Chat'),
     // iOS 26: the back button (badged or not) is decided synchronously here so the header is
     // complete in the screen's initial options — swapping bar items via setOptions while the
     // push animation runs restarts the UINavigationBar item transition (header freezes, then

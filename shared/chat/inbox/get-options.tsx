@@ -2,6 +2,7 @@ import * as Common from '@/router-v2/common'
 import * as Kb from '@/common-adapters'
 import {HeaderNewChatButton} from './new-chat-button'
 import AccountSwitchHeaderAvatar from '@/router-v2/account-switch-header-avatar'
+import {backMenuTitle} from '@/router-v2/back-menu-title'
 
 const buttonWidth = 132
 
@@ -50,6 +51,7 @@ const desktopOptions = {
 }
 
 export default {
+  ...backMenuTitle('Chats'),
   inactiveBehavior: 'none' as const,
   ...(isMobile ? mobileOptions : desktopOptions),
   headerTitle: () => (

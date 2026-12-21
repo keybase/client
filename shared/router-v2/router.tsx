@@ -13,7 +13,7 @@ import logger from '@/logger'
 import {Splash} from '../login/loading'
 import type {Theme} from '@react-navigation/native'
 import {HeaderLeftButton} from '@/common-adapters/header-buttons'
-import {NavigationContainer} from '@react-navigation/native'
+import {NavigationContainer, getFocusedRouteNameFromRoute} from '@react-navigation/native'
 import {createLinkingConfig, subscribeNavigationIntents} from './linking'
 import {handleAppLink} from '@/constants/deeplinks'
 import {modalRoutes, routes, loggedOutRoutes, tabRoots, routeMapToStaticScreens} from './routes'
@@ -623,12 +623,25 @@ if (isMobile) {
           // patch, which cancels this bar's safe-area contribution so tab screens' own
           // headers don't shift down by the bar height.
           loggedIn: {
+            // The back button's long-press menu lists this screen, under whatever was pushed
+            // above the tabs, by its title: the current tab's name. Only while something is pushed:
+            // with the tabs on top, a title in this bar (even a transparent one) sits over the tab's
+            // own header and takes its taps.
             options: isIOS
-              ? {
-                  headerBackTitle: 'RNS_EMPTY_BAR',
-                  headerShown: true,
-                  headerTransparent: true,
-                  title: '',
+              ? ({navigation, route}) => {
+                  const covered = navigation.getState().routes.length > 1
+                  const tab = covered
+                    ? (getFocusedRouteNameFromRoute(
+                        route as Parameters<typeof getFocusedRouteNameFromRoute>[0]
+                      ) as Tabs.Tab | undefined)
+                    : undefined
+                  return {
+                    headerBackTitle: 'RNS_EMPTY_BAR',
+                    headerShown: true,
+                    headerTitleStyle: {color: 'transparent'},
+                    headerTransparent: true,
+                    title: (tab && tabToLabel.get(tab)) ?? '',
+                  }
                 }
               : {headerShown: false},
             screen: AppTabsNative,

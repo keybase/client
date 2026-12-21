@@ -1,6 +1,7 @@
 import * as Kb from '@/common-adapters'
 import InboxAndConvoHeader from '@/chat/inbox-and-conversation-header'
 import {useSafeAreaFrame} from 'react-native-safe-area-context'
+import {backMenuTitle} from '@/router-v2/back-menu-title'
 
 function TabletHeader() {
   const {width} = useSafeAreaFrame()
@@ -17,6 +18,7 @@ function TabletHeader() {
 
 export default Kb.Styles.isTablet
   ? {
+      ...backMenuTitle('Chats'),
       headerBackgroundContainerStyle: {},
       // The split-view title owns the full header width and renders the account
       // switcher inside its left pane. Keep the native side slots collapsed so

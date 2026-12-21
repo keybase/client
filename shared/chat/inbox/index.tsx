@@ -282,10 +282,13 @@ const NativeNoChatsWrapper = ({children}: {children: React.ReactNode}) => {
 // The bottom-anchored bars (unread shortcut, big teams divider) position themselves
 // absolutely against this box. On iOS the tab screen draws edge-to-edge under the
 // native tab bar, so inset the bottom edge to clear it; Android already insets the
-// whole tab screen. box-none so the rest of the fill doesn't eat list touches.
-const NativeBottomBarsWrapper = ({children}: {children: React.ReactNode}) => {
+// whole tab screen. A split has no bottom tab bar (an unfolded iPhone Duo's is at the side,
+// iPadOS 18's at the top), so that inset would only leave a strip of rows showing below the
+// bars: they sit flush.
+// box-none so the rest of the fill doesn't eat list touches.
+const NativeBottomBarsWrapper = ({children, noTabBar}: {children: React.ReactNode; noTabBar: boolean}) => {
   const nativeStyles = useNativeStyles()
-  return isIOS ? (
+  return isIOS && !noTabBar ? (
     <ScreensSafeAreaView edges={{bottom: true}} pointerEvents="box-none" style={nativeStyles.bottomBars}>
       {children}
     </ScreensSafeAreaView>
@@ -601,8 +604,9 @@ function NativeInboxBody(p: ControlledInboxProps) {
             </NativeNoChatsWrapper>
           )}
           {showFloatingDivider || showUnreadBanner ? (
-            Kb.isBottomAccessoryHosted ? (
-              // Hosted in the tab bar accessory row: both bars sit side by side.
+            Kb.isBottomAccessoryHosted && !split ? (
+              // Hosted in the tab bar accessory row: both bars sit side by side. Not in a split, where
+              // the accessory spans the whole window and would cover the conversation's input.
               <Kb.BottomAccessory>
                 {showUnreadBanner && (
                   <UnreadShortcut inlineLayout={true} onClick={scrollToUnread} unreadCount={unreadCount} />
@@ -618,7 +622,7 @@ function NativeInboxBody(p: ControlledInboxProps) {
             ) : (
               // No accessory host: each bar pins itself to the bottom of the inbox, so
               // only one can show at a time.
-              <NativeBottomBarsWrapper>
+              <NativeBottomBarsWrapper noTabBar={split && !C.isTabletTabBarAtBottom}>
                 {showUnreadBanner && !showFloatingDivider && (
                   <UnreadShortcut onClick={scrollToUnread} unreadCount={unreadCount} />
                 )}

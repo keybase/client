@@ -17,6 +17,7 @@ import {TeamBuilderScreen} from '../team-building/page'
 import {useModalHeaderState} from '@/stores/modal-header'
 import teamsRootGetOptions from './get-options'
 import {defineRouteMap} from '@/constants/types/router'
+import {untitledHeader} from '@/router-v2/back-menu-title'
 import {createNewTeamFromWizard, type NewTeamWizard} from './new-team/wizard/state'
 import {invalidateLoadedTeams} from './use-teams-list'
 import {RPCError} from '@/util/errors'
@@ -244,11 +245,13 @@ const NewTeamInfoHeaderLeft = (p: HeaderBackButtonProps & {wizard: NewTeamWizard
 export const newRoutes = defineRouteMap({
   team: C.makeScreen(
     React.lazy(async () => import('./team')),
-    {getOptions: {headerShadowVisible: false, headerTitle: ''}}
+    // the screen names itself once the team loads
+    {getOptions: {...(isIOS ? untitledHeader('Team') : {headerTitle: ''}), headerShadowVisible: false}}
   ),
   teamChannel: makeChatScreen(
     React.lazy(async () => import('./channel')),
-    {getOptions: {headerShadowVisible: false, headerTitle: ''}}
+    // the screen names itself once the channel loads
+    {getOptions: {...(isIOS ? untitledHeader('Channel') : {headerTitle: ''}), headerShadowVisible: false}}
   ),
   teamExternalTeam: C.makeScreen(
     React.lazy(async () => import('./external-team')),
@@ -263,7 +266,12 @@ export const newRoutes = defineRouteMap({
   ),
   teamMember: C.makeScreen(
     React.lazy(async () => import('./team/member')),
-    {getOptions: {headerShadowVisible: false, headerTitle: ''}}
+    {
+      getOptions: ({route}) => ({
+        ...(isIOS ? untitledHeader(route.params.username) : {headerTitle: ''}),
+        headerShadowVisible: false,
+      }),
+    }
   ),
   teamsRoot: {
     ...C.makeScreen(React.lazy(async () => import('./container')), {

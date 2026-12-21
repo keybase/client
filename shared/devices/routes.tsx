@@ -5,6 +5,7 @@ import {newRoutes as provisionNewRoutes} from '../provision/routes-sub'
 import {cancelProvision} from '@/provision/flow'
 import {defineRouteMap} from '@/constants/types/router'
 import {HeaderTitle} from './common'
+import {untitledHeader} from '@/router-v2/back-menu-title'
 
 const HeaderRightActions = () => {
   const headerStyles = useHeaderStyles()
@@ -46,7 +47,9 @@ const AddDeviceCancelButton = () => (
 export const newRoutes = defineRouteMap({
   devicePage: C.makeScreen(
     React.lazy(async () => import('./device-page')),
-    {getOptions: {title: ''}}
+    {
+      getOptions: ({route}) => (isIOS ? untitledHeader(route.params.device.name) : {title: ''}),
+    }
   ),
   devicesRoot: {
     getOptions: isMobile
