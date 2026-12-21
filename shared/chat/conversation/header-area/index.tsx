@@ -17,12 +17,8 @@ import {navToProfile} from '@/constants/router'
 import * as TestIDs from '@/tests/e2e/shared/test-ids'
 import {showConversationInfoPanel, toggleConversationThreadSearch} from '../thread-navigation'
 import {useConversationMetaSelector, useConversationParticipantsSelector} from '../data-hooks'
-import {
-  ensureConversationMetaLoaded,
-  getInboxConversationMeta,
-  getInboxConversationParticipants,
-} from '@/chat/inbox/metadata'
-import {backMenuTitle} from '@/router-v2/back-menu-title'
+import {ensureConversationMetaLoaded} from '@/chat/inbox/metadata'
+import {backMenuTitle, useBackMenuTitle} from '@/router-v2/back-menu-title'
 import {muteConversation} from '../status-actions'
 import {getBigLayoutChannelRow, getSmallLayoutRow, useInboxLayoutState} from '@/chat/inbox/layout-state'
 
@@ -93,16 +89,9 @@ const HeaderBranchContainerInner = function HeaderBranchContainerInner(props: He
   )
   const participantNames = useConversationParticipantsSelector(conversationIDKey, p => p.name)
   const fallback = useLayoutFallbackNames(conversationIDKey)
+  const username = useCurrentUserState(s => s.username)
   const teamname = meta.teamname || fallback.bigTeamname || (fallback.smallIsTeam ? fallback.smallName : '')
-  if (teamname) {
-    return (
-      <ChannelHeader
-        conversationIDKey={conversationIDKey}
-        teamname={teamname}
-        channelname={meta.channelname || fallback.bigChannelname}
-      />
-    )
-  }
+  const channelname = meta.channelname || fallback.bigChannelname
   // the small-row name is the tlf name (comma-joined usernames, includes you), matching
   // participants.name semantics
   const participants = participantNames.length
@@ -113,6 +102,16 @@ const HeaderBranchContainerInner = function HeaderBranchContainerInner(props: He
           .map(username => username.trim())
           .filter(Boolean)
       : emptyArray
+  useBackMenuTitle(
+    teamname
+      ? channelname
+        ? `${teamname}#${channelname}`
+        : teamname
+      : participants.filter((p, _, all) => all.length === 1 || p !== username).join(', ')
+  )
+  if (teamname) {
+    return <ChannelHeader conversationIDKey={conversationIDKey} teamname={teamname} channelname={channelname} />
+  }
   const isPhoneOrEmail = participants.some(
     participant => participant.endsWith('@phone') || participant.endsWith('@email')
   )
@@ -173,19 +172,6 @@ const iosBackOptions = (badgeNumber: number) =>
       }
     : {headerBackVisible: true, unstable_headerLeftItems: undefined}
 
-// The conversation's name as the inbox shows it, read when the screen is configured: the inbox has
-// its meta by the time a conversation opens.
-const conversationName = (conversationIDKey: T.Chat.ConversationIDKey) => {
-  const meta = getInboxConversationMeta(conversationIDKey)
-  if (meta?.teamType === 'big') return `${meta.teamname}#${meta.channelname}`
-  if (meta?.teamType === 'small' && meta.teamname) return meta.teamname
-  const participants = getInboxConversationParticipants(conversationIDKey)
-  const names = participants
-    ? Chat.getRowParticipants(participants, useCurrentUserState.getState().username)
-    : []
-  return names.join(', ') || 'Chat'
-}
-
 export const headerNavigationOptions = (route: {params?: {conversationIDKey?: T.Chat.ConversationIDKey}}) => {
   if (!isMobile) return {}
   const conversationIDKey = route.params?.conversationIDKey ?? Chat.noConversationIDKey
@@ -197,7 +183,8 @@ export const headerNavigationOptions = (route: {params?: {conversationIDKey?: T.
     conversationIDKey === Chat.pendingWaitingConversationIDKey ||
     conversationIDKey === Chat.pendingErrorConversationIDKey
   return {
-    ...backMenuTitle(conversationName(conversationIDKey)),
+    // the header names it once the push finishes (see HeaderBranchContainerInner)
+    ...backMenuTitle('Chat'),
     // iOS 26: the back button (badged or not) is decided synchronously here so the header is
     // complete in the screen's initial options — swapping bar items via setOptions while the
     // push animation runs restarts the UINavigationBar item transition (header freezes, then

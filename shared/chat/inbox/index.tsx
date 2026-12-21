@@ -282,12 +282,13 @@ const NativeNoChatsWrapper = ({children}: {children: React.ReactNode}) => {
 // The bottom-anchored bars (unread shortcut, big teams divider) position themselves
 // absolutely against this box. On iOS the tab screen draws edge-to-edge under the
 // native tab bar, so inset the bottom edge to clear it; Android already insets the
-// whole tab screen. A split (iPad, an unfolded iPhone Duo) has no bottom tab bar, so
-// that inset would only leave a strip of rows showing below the bars: they sit flush.
+// whole tab screen. A split has no bottom tab bar (an unfolded iPhone Duo's is at the side,
+// iPadOS 18's at the top), so that inset would only leave a strip of rows showing below the
+// bars: they sit flush.
 // box-none so the rest of the fill doesn't eat list touches.
-const NativeBottomBarsWrapper = ({children, split}: {children: React.ReactNode; split: boolean}) => {
+const NativeBottomBarsWrapper = ({children, noTabBar}: {children: React.ReactNode; noTabBar: boolean}) => {
   const nativeStyles = useNativeStyles()
-  return isIOS && !split ? (
+  return isIOS && !noTabBar ? (
     <ScreensSafeAreaView edges={{bottom: true}} pointerEvents="box-none" style={nativeStyles.bottomBars}>
       {children}
     </ScreensSafeAreaView>
@@ -621,7 +622,7 @@ function NativeInboxBody(p: ControlledInboxProps) {
             ) : (
               // No accessory host: each bar pins itself to the bottom of the inbox, so
               // only one can show at a time.
-              <NativeBottomBarsWrapper split={split}>
+              <NativeBottomBarsWrapper noTabBar={split && !C.isTabletTabBarAtBottom}>
                 {showUnreadBanner && !showFloatingDivider && (
                   <UnreadShortcut onClick={scrollToUnread} unreadCount={unreadCount} />
                 )}

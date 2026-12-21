@@ -66,6 +66,8 @@ const _mobileOsVersionNumber: number = isMobile
     : (mobileOsVersion as number)
   : 0
 
+// iPadOS 18 moved the tab bar to the top of the window; earlier iPads keep it at the bottom
+export const isTabletTabBarAtBottom: boolean = isTablet && _mobileOsVersionNumber < 18
 export const isAndroidNewerThanM: boolean = isAndroid && _mobileOsVersionNumber > 22
 export const isAndroidNewerThanN: boolean = isAndroid && _mobileOsVersionNumber >= 26
 // Android decodes HEIC/HEIF from 9 (P) on

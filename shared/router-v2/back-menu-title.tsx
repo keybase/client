@@ -1,4 +1,5 @@
 import * as React from 'react'
+import * as Kb from '@/common-adapters'
 import {useNavigation, type ParamListBase} from '@react-navigation/native'
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack'
 
@@ -6,6 +7,11 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack'
 // route's name. A screen that draws its own header still needs a plain title for that list. iOS only:
 // desktop's header lays itself out by whether a title is set.
 export const backMenuTitle = (title: string) => (isIOS ? {title} : {})
+
+// For a screen whose header shows no title. A string headerTitle takes the place of title, which
+// would blank its menu entry too, so the header draws an empty title view instead.
+const EmptyHeaderTitle = () => <Kb.Box2 direction="horizontal" />
+export const untitledHeader = (title: string) => ({headerTitle: EmptyHeaderTitle, title})
 
 // For a screen that only knows its name once its data loads. The title is set after the push has
 // finished, because changing a bar's options mid-push restarts its transition. A screen that appears
