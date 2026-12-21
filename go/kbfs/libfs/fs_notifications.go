@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/eapache/channels"
+	"github.com/keybase/client/go/kbfs/kbfssync"
 	"github.com/keybase/client/go/logger"
 )
 
@@ -22,9 +23,9 @@ type FSNotifications struct {
 	// take no value and have no return value).
 	notifications channels.Channel
 
-	// notificationGroup can be used by tests to know when libfs is
-	// done processing asynchronous notifications.
-	notificationGroup sync.WaitGroup
+	// FSKit can enqueue a refresh after the last invalidation finishes,
+	// while a caller is still returning from Wait.
+	notificationGroup kbfssync.RepeatedWaitGroup
 
 	// protects access to the notifications channel member (though not
 	// sending/receiving)
@@ -50,6 +51,7 @@ func (f *FSNotifications) processNotifications(ctx context.Context) {
 				// Out() and shutdown any goroutines.
 				f.log.CWarningf(ctx,
 					"Throwing away notification after shutdown")
+				f.notificationGroup.Done()
 			}
 			return
 		case i := <-f.notifications.Out():
@@ -103,5 +105,5 @@ func (f *FSNotifications) LaunchProcessor(ctx context.Context) {
 
 // Wait waits until all current notifications are done.
 func (f *FSNotifications) Wait() {
-	f.notificationGroup.Wait()
+	_ = f.notificationGroup.Wait(context.Background())
 }

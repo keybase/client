@@ -388,6 +388,7 @@ export type DriverStatusDisabled = Readonly<{
   isEnabling: boolean
   // macOS only
   kextPermissionError: boolean
+  fsKit?: Exclude<RPCTypes.FSKitStatus, RPCTypes.FSKitStatus.mounted> | 'error'
 }>
 
 export type DriverStatusEnabled = Readonly<{

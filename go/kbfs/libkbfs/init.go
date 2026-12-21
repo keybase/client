@@ -1015,6 +1015,16 @@ func doInit(
 		go cleanOldTempStorageRoots(config)
 	}
 
+	// Subscriptions live in this process. A desktop client can miss the
+	// disconnect on a quick restart, so tell it to subscribe again once
+	// the journal has been opened and it can read pending uploads.
+	if config.Mode().ClientType() == keybase1.ClientType_KBFS {
+		config.Reporter().Notify(ctx, &keybase1.FSNotification{
+			NotificationType: keybase1.FSNotificationType_INITIALIZED,
+			StatusCode:       keybase1.FSStatusCode_FINISH,
+		})
+	}
+
 	initSucceeded = true
 	return config, nil
 }

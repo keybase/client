@@ -26,8 +26,10 @@ type Alias struct {
 var _ fs.Node = (*Alias)(nil)
 
 // Attr implements the fs.Node interface for Alias.
-func (*Alias) Attr(ctx context.Context, a *fuse.Attr) error {
-	a.Mode = os.ModeSymlink | 0o777
+func (a *Alias) Attr(ctx context.Context, attr *fuse.Attr) error {
+	attr.Mode = os.ModeSymlink | 0o777
+	// FSKit uses the target's byte length when following the alias.
+	attr.Size = uint64(len(a.realPath))
 	// Aliases can't be moved, so let bazil generate an inode.
 	return nil
 }

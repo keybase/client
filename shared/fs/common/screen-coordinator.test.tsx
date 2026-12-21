@@ -2,7 +2,8 @@
 /// <reference types="jest" />
 import * as Kb from '@/common-adapters'
 import * as T from '@/constants/types'
-import {cleanup, render, screen} from '@testing-library/react'
+import {act, cleanup, render, screen} from '@testing-library/react'
+import {notifyEngineActionListeners} from '@/engine/action-listener'
 import * as Tabs from '@/constants/tabs'
 import {useConfigState} from '@/stores/config'
 import {useCurrentUserState} from '@/stores/current-user'
@@ -49,7 +50,7 @@ const FolderScreen = () => {
 
 beforeEach(() => {
   entries = []
-  fake = installFakeEngine()
+  fake = installFakeEngine({onEngineIncoming: notifyEngineActionListeners})
   useConfigState.setState({loggedIn: true})
   useCurrentUserState.getState().dispatch.setBootstrap({
     deviceID: 'device-id',
@@ -71,6 +72,34 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   resetAllStores()
+})
+
+test('a KBFS restart renews the open folder subscription even during the unsubscribe grace period', async () => {
+  fake.answer(subscribePath, () => null)
+  render(
+    <FsDaemonProvider>
+      <FsDataProvider>
+        <FolderScreen />
+      </FsDataProvider>
+    </FsDaemonProvider>,
+    {wrapper: navigationWrapper({route: 'fsRoot', tab: Tabs.fsTab}).wrapper}
+  )
+  await flush(10)
+  const subscriptions = () => fake.calls.filter(c => c.method === subscribePath)
+  const before = subscriptions()
+  expect(before.length).toBeGreaterThan(0)
+  entries = [dirent('added-during-restart.pdf')]
+  await act(async () => {
+    await fake.push('keybase.1.NotifyFS.FSActivity', {
+      notification: {
+        notificationType: T.RPCGen.FSNotificationType.initialized,
+        statusCode: T.RPCGen.FSStatusCode.finish,
+      },
+    })
+  })
+  await flush(10)
+  expect(subscriptions()).toHaveLength(before.length * 2)
+  screen.getByText('added-during-restart.pdf')
 })
 
 // A change made before the service holds the folder's subscription sends no notification, so the

@@ -37,7 +37,7 @@ type StartOptions struct {
 	MountPoint        string
 }
 
-func startMounting(ctx context.Context,
+func startFuseMounting(ctx context.Context,
 	kbCtx libkbfs.Context, config libkbfs.Config, options StartOptions,
 	log logger.Logger, mi *libfs.MountInterrupter,
 ) error {

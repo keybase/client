@@ -16,8 +16,8 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -42,8 +42,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func makeFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (
-	*fstestutil.Mount, *FS, func(),
+type testMount struct {
+	Dir           string
+	Close         func()
+	hasInvalidate bool
+	watchGrowth   func(*testing.T, *os.File) func()
+}
+
+func makeFuseFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (
+	*testMount, *FS, func(),
 ) {
 	log := logger.NewTestLogger(t)
 	debugLog := log.CloneWithAddedDepth(1)
@@ -94,9 +101,7 @@ func makeFS(ctx context.Context, t testing.TB, config *libkbfs.ConfigLocal) (
 	ctx = context.WithValue(ctx, libfs.CtxAppIDKey, filesys)
 	ctx, cancelFn := context.WithCancel(ctx)
 	filesys.LaunchNotificationProcessor(ctx)
-	return mnt, filesys, func() {
-		cancelFn()
-	}
+	return &testMount{Dir: mnt.Dir, Close: mnt.Close, hasInvalidate: mnt.Conn.Protocol().HasInvalidate()}, filesys, cancelFn
 }
 
 type fileInfoCheck func(fi os.FileInfo) error
@@ -113,6 +118,22 @@ func mustBeDir(fi os.FileInfo) error {
 		return fmt.Errorf("not a directory: %v", fi)
 	}
 	return nil
+}
+
+// macOS may create an AppleDouble file for an ordinary write on FSKit.
+// Check its magic so unrelated files with a ._ prefix still fail the test.
+func isFSKitSidecar(dir, name string) bool {
+	if !strings.HasPrefix(name, "._") || runtime.GOOS != "darwin" || os.Getenv("KBFS_TEST_FSKIT") != "1" {
+		return false
+	}
+	f, err := os.Open(path.Join(dir, name))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	_, err = io.ReadFull(f, magic[:])
+	return err == nil && magic == [4]byte{0, 5, 0x16, 7}
 }
 
 func checkDirNoTestError(
@@ -135,6 +156,9 @@ func checkDirNoTestError(
 					return fmt.Errorf("check failed: %v: %v", fi.Name(), err)
 				}
 			}
+			continue
+		}
+		if isFSKitSidecar(dir, fi.Name()) {
 			continue
 		}
 		return fmt.Errorf("unexpected direntry: %q size=%v mode=%v",
@@ -262,6 +286,31 @@ func TestStatAlias(t *testing.T) {
 	require.NoError(t, err)
 	e, g = target, "jdoe"
 	require.Equal(t, e, g, "wrong alias symlink target: %q != %q", g, e)
+	require.Equal(t, int64(len(target)), fi.Size())
+}
+
+func TestSharedFolderAlias(t *testing.T) {
+	ctx := libcontext.BackgroundContextWithCancellationDelayer()
+	defer testCleanupDelayer(ctx, t)
+	config := libkbfs.MakeTestConfigOrBust(t, "bob", "alice")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
+	mnt, _, cancelFn := makeFS(ctx, t, config)
+	defer mnt.Close()
+	defer cancelFn()
+
+	// Alice's preferred spelling must resolve to Bob's view of the same folder.
+	alias := path.Join(mnt.Dir, PrivateName, "alice,bob")
+	target, err := os.Readlink(alias)
+	require.NoError(t, err)
+	require.Equal(t, "bob,alice", target)
+	filename := path.Join(alias, "file")
+	require.NoError(t, ioutil.WriteFile(filename, []byte("shared"), 0o600))
+	syncFilename(t, filename)
+	// Removing a synthetic alias must leave the actual shared folder alone.
+	require.NoError(t, os.Remove(alias))
+	data, err := ioutil.ReadFile(path.Join(mnt.Dir, PrivateName, target, "file"))
+	require.NoError(t, err)
+	require.Equal(t, "shared", string(data))
 }
 
 // Test that we can determine a normalized alias without any identify
@@ -481,16 +530,17 @@ func TestReaddirPublicFailedIdentifyViaOSCall(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
+	// Fail identifies before u2 creates the folder. Otherwise an edit history
+	// notification can populate u1's identify cache before the first ls.
+	config1.SetKeybaseService(kbserviceBrokenIdentify{
+		KeybaseService: config1.KeybaseService(),
+	})
+
 	// Create a shared folder via u2.
 	p := path.Join(mnt2.Dir, PrivateName, "u1,u2", "mydir")
 	if err := ioutil.Mkdir(p, 0o755); err != nil {
 		require.NoError(t, err)
 	}
-
-	// Make u1 get failures for every identify call.
-	config1.SetKeybaseService(kbserviceBrokenIdentify{
-		KeybaseService: config1.KeybaseService(),
-	})
 
 	// A private non-existing home folder, with write permissions, fails.
 	err := exec.Command("ls", path.Join(mnt1.Dir, PublicName, "u1")).Run() //nolint:gosec // G204: Test command with known args
@@ -538,13 +588,14 @@ func syncAll(t *testing.T, tlf string, ty tlf.Type, fs *FS) {
 }
 
 func syncAndClose(t *testing.T, f *os.File) {
+	t.Helper()
 	if f == nil {
 		return
 	}
-	err := f.Sync()
-	require.NoError(t, err)
-	err = f.Close()
-	require.NoError(t, err)
+	syncErr := syncMountedFile(f)
+	closeErr := f.Close()
+	require.NoError(t, syncErr)
+	require.NoError(t, closeErr)
 }
 
 func syncFilename(t *testing.T, name string) {
@@ -593,6 +644,10 @@ func testOneCreateThenRead(t *testing.T, p string) {
 	}
 	syncAndClose(t, f)
 	f = nil
+
+	// A second, exclusive create must leave the existing contents intact.
+	f, err = os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	require.ErrorIs(t, err, os.ErrExist)
 
 	buf, err := ioutil.ReadFile(p)
 	require.NoError(t, err,
@@ -1476,7 +1531,7 @@ func TestRemoveFileWhileOpenReadingAcrossMounts(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -1536,7 +1591,7 @@ func TestRenameOverFileWhileOpenReadingAcrossMounts(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -1996,7 +2051,7 @@ func TestFsync(t *testing.T) {
 		require.NoError(t, err,
 			"write error: %v", err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncMountedFile(f); err != nil {
 		require.NoError(t, err,
 			"fsync error: %v", err)
 	}
@@ -2330,7 +2385,7 @@ func TestInvalidateDataOnWrite(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2392,7 +2447,7 @@ func TestInvalidatePublicDataOnWrite(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2454,7 +2509,7 @@ func TestInvalidateDataOnTruncate(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2511,7 +2566,7 @@ func TestInvalidateDataOnLocalWrite(t *testing.T) {
 	defer mnt.Close()
 	defer cancelFn()
 
-	if !mnt.Conn.Protocol().HasInvalidate() {
+	if !mnt.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2537,6 +2592,12 @@ func TestInvalidateDataOnLocalWrite(t *testing.T) {
 		require.Equal(t, e, g, "wrong content: %q != %q", g, e)
 	}
 
+	// FSKit processes invalidations asynchronously in another process.
+	// Arm the watcher before the write so we can't miss the wakeup.
+	var waitForGrowth func()
+	if mnt.watchGrowth != nil {
+		waitForGrowth = mnt.watchGrowth(t, f)
+	}
 	const input2 = "second round of content"
 	{
 		ctx := libcontext.BackgroundContextWithCancellationDelayer()
@@ -2551,9 +2612,13 @@ func TestInvalidateDataOnLocalWrite(t *testing.T) {
 		}
 	}
 
-	// The Write above is a local change, and thus we can just do a
-	// local wait without syncing to the server.
+	// Flush the direct KBFS write only after checking the local read.
+	// Syncing the read-only FSKit descriptor won't flush this writer.
+	defer syncAll(t, "jdoe", tlf.Private, fs)
 	fs.NotificationGroupWait()
+	if waitForGrowth != nil {
+		waitForGrowth()
+	}
 
 	{
 		buf := make([]byte, 4096)
@@ -2579,7 +2644,7 @@ func TestInvalidateEntryOnDelete(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2701,7 +2766,7 @@ func TestInvalidateAcrossMounts(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2788,7 +2853,7 @@ func TestInvalidateAppendAcrossMounts(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2852,7 +2917,7 @@ func TestInvalidateRenameToUncachedDir(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -2933,6 +2998,9 @@ func TestStatusFile(t *testing.T) {
 	ops := config.KBFSOps()
 	status, _, err := ops.FolderStatus(ctx, jdoe.GetFolderBranch())
 	require.NoError(t, err)
+	// A batched mkdir and its AppleDouble file can still be dirty.
+	// FolderStatus returns those paths in map iteration order.
+	slices.Sort(status.DirtyPaths)
 
 	checkStatus := func(dir string) {
 		// Simply make sure the status in the file matches what we'd
@@ -2951,9 +3019,8 @@ func TestStatusFile(t *testing.T) {
 			status.LocalTimestamp, bufStatus.LocalTimestamp, time.Millisecond))
 		status.LocalTimestamp = bufStatus.LocalTimestamp
 
-		// It's safe to compare the path slices with DeepEqual since
-		// they will all be null for this test (nothing is dirtied).
-		require.True(t, reflect.DeepEqual(status, bufStatus))
+		slices.Sort(bufStatus.DirtyPaths)
+		require.Equal(t, status, bufStatus)
 	}
 	checkStatus(path.Join(mnt.Dir, PublicName, "jdoe"))
 	checkStatus(mydir)
@@ -2976,7 +3043,7 @@ func TestUnstageFile(t *testing.T) {
 	defer mnt2.Close()
 	defer cancelFn2()
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -3083,7 +3150,7 @@ func TestSimpleCRNoConflict(t *testing.T) {
 	defer cancelFn2()
 	defer libkbfs.CheckConfigAndShutdown(ctx, t, config2)
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -3113,6 +3180,21 @@ func TestSimpleCRNoConflict(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	// Create the common directory without conflicting metadata edits.
+	// On FSKit, macOS can write ._dir and set dir's mtime on both
+	// branches. Use KBFS directly for this one mkdir in that case.
+	sidecars := isFSKitSidecar(root1, "._D")
+	makeMergeDir := func(config *libkbfs.ConfigLocal, dir string) {
+		t.Helper()
+		if !sidecars {
+			require.NoError(t, ioutil.Mkdir(dir, 0o755))
+			return
+		}
+		root := libkbfs.GetRootNodeOrBust(ctx, t, config, "user1,user2", tlf.Private)
+		_, _, err := config.KBFSOps().CreateDir(ctx, root, root.ChildName(path.Base(dir)))
+		require.NoError(t, err)
+	}
+
 	// user1 writes a file and makes a few directories
 	const input1 = "input round one"
 	file1 := path.Join(mnt1.Dir, PrivateName, "user1,user2", "file1")
@@ -3121,9 +3203,7 @@ func TestSimpleCRNoConflict(t *testing.T) {
 	}
 	syncFilename(t, file1)
 	dir1 := path.Join(mnt1.Dir, PrivateName, "user1,user2", "dir")
-	if err := ioutil.Mkdir(dir1, 0o755); err != nil {
-		require.NoError(t, err)
-	}
+	makeMergeDir(config1, dir1)
 	subdir1 := path.Join(mnt1.Dir, PrivateName, "user1,user2", "dir", "subdir1")
 	if err := ioutil.Mkdir(subdir1, 0o755); err != nil {
 		require.NoError(t, err)
@@ -3138,9 +3218,7 @@ func TestSimpleCRNoConflict(t *testing.T) {
 	}
 	syncFilename(t, file2)
 	dir2 := path.Join(mnt2.Dir, PrivateName, "user1,user2", "dir")
-	if err := ioutil.Mkdir(dir2, 0o755); err != nil {
-		require.NoError(t, err)
-	}
+	makeMergeDir(config2, dir2)
 	subdir2 := path.Join(mnt2.Dir, PrivateName, "user1,user2", "dir", "subdir2")
 	if err := ioutil.Mkdir(subdir2, 0o755); err != nil {
 		require.NoError(t, err)
@@ -3251,7 +3329,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 	defer cancelFn2()
 	defer libkbfs.CheckConfigAndShutdown(ctx, t, config2)
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -3296,7 +3374,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input1), 0)
 		require.False(t, err != nil || n != len(input1),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3312,7 +3390,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input2), 0)
 		require.False(t, err != nil || n != len(input2),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3374,7 +3452,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input3), int64(len(input1)))
 		require.False(t, err != nil || n != len(input3),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3386,7 +3464,7 @@ func TestSimpleCRConflictOnOpenFiles(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input4), int64(len(input2)))
 		require.False(t, err != nil || n != len(input4),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3430,7 +3508,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 	defer cancelFn2()
 	defer libkbfs.CheckConfigAndShutdown(ctx, t, config2)
 
-	if !mnt2.Conn.Protocol().HasInvalidate() {
+	if !mnt2.hasInvalidate {
 		t.Skip("Old FUSE protocol")
 	}
 
@@ -3474,7 +3552,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input1), 0)
 		require.False(t, err != nil || n != len(input1),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3494,7 +3572,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input2), 0)
 		require.False(t, err != nil || n != len(input2),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3553,7 +3631,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f1.WriteAt([]byte(input3), int64(len(input1)))
 		require.False(t, err != nil || n != len(input3),
 			err)
-		if err := f1.Sync(); err != nil {
+		if err := syncMountedFile(f1); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3565,7 +3643,7 @@ func TestSimpleCRConflictOnOpenMergedFile(t *testing.T) {
 		n, err := f2.WriteAt([]byte(input4), int64(len(input2)))
 		require.False(t, err != nil || n != len(input4),
 			err)
-		if err := f2.Sync(); err != nil {
+		if err := syncMountedFile(f2); err != nil {
 			require.NoError(t, err)
 		}
 	}
@@ -3609,14 +3687,6 @@ func TestKbfsFileInfo(t *testing.T) {
 	defer cancelFn2()
 	defer libkbfs.CheckConfigAndShutdown(ctx, t, config2)
 
-	// Turn off the prefetcher to avoid races when reading the file info file.
-	ch := config2.BlockOps().TogglePrefetcher(false)
-	select {
-	case <-ch:
-	case <-ctx.Done():
-		require.FailNow(t, fmt.Sprint(ctx.Err()))
-	}
-
 	mydir1 := path.Join(mnt1.Dir, PrivateName, "user1,user2", "mydir")
 	if err := ioutil.Mkdir(mydir1, 0o755); err != nil {
 		require.NoError(t, err)
@@ -3627,6 +3697,16 @@ func TestKbfsFileInfo(t *testing.T) {
 	}
 	syncFilename(t, myfile1)
 	syncFolderToServer(t, "user1,user2", fs2)
+
+	// Sync needs the prefetcher to fetch the root block. Stop it only
+	// after that sync to avoid races while reading the file metadata.
+	ch := config2.BlockOps().TogglePrefetcher(false)
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		require.FailNow(t, fmt.Sprint(ctx.Err()))
+	}
+
 	fi2 := path.Join(mnt2.Dir, PrivateName, "user1,user2", "mydir", libfs.FileInfoPrefix+"myfile")
 	bs, err := ioutil.ReadFile(fi2)
 	require.NoError(t, err)
@@ -3664,7 +3744,7 @@ func TestDirSyncAll(t *testing.T) {
 	d, err := os.Open(mydir1) //nolint:gosec // G304: Test directory path
 	require.NoError(t, err)
 	defer func() { _ = d.Close() }()
-	err = d.Sync()
+	err = syncMountedFile(d)
 	require.NoError(t, err)
 
 	syncFolderToServer(t, "user1,user2", fs2)
@@ -3780,10 +3860,10 @@ func TestOpenFileCount(t *testing.T) {
 	ctx := libcontext.BackgroundContextWithCancellationDelayer()
 	defer testCleanupDelayer(ctx, t)
 	config := libkbfs.MakeTestConfigOrBust(t, "jdoe")
+	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
 	mnt, _, cancelFn := makeFS(ctx, t, config)
 	defer mnt.Close()
 	defer cancelFn()
-	defer libkbfs.CheckConfigAndShutdown(ctx, t, config)
 
 	p := path.Join(mnt.Dir, libfs.OpenFileCountFileName)
 	checkCount := func(expected int64) {
@@ -3813,10 +3893,13 @@ func TestOpenFileCount(t *testing.T) {
 	require.NoError(t, err)
 	checkCount(2)
 
-	err = ioutil.Mkdir(
-		path.Join(mnt.Dir, PrivateName, "jdoe", "d"), os.ModeDir)
-	require.NoError(t, err)
-	checkCount(4)
+	dir := path.Join(mnt.Dir, PrivateName, "jdoe")
+	require.NoError(t, ioutil.Mkdir(path.Join(dir, "d"), os.ModeDir))
+	if isFSKitSidecar(dir, "._d") {
+		checkCount(5)
+	} else {
+		checkCount(4)
+	}
 }
 
 func TestUpdateHistoryFile(t *testing.T) {

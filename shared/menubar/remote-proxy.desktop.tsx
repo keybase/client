@@ -19,10 +19,7 @@ import {useNotifState} from '@/stores/notifications'
 import type * as NotifConstants from '@/stores/notifications'
 import {useFsOverallSyncStatus, useFsUploadStatus, useKbfsDaemonStatus} from '@/fs/common/status'
 import {useNonFolderSyncingPaths} from '@/fs/common/use-non-folder-syncing-paths'
-import {
-  fuseStatusToDriverStatus,
-  refreshDriverStatusDesktop as refreshDriverStatusInPlatform,
-} from '@/util/fs-platform'
+import {refreshDriverStatusDesktop as refreshDriverStatusInPlatform} from '@/util/fs-platform'
 
 const {showTray} = KB2.functions
 
@@ -291,7 +288,7 @@ function useMenubarSfmiEnabled(
       try {
         const status = await refreshDriverStatusInPlatform()
         if (!canceled) {
-          setRawEnabled(fuseStatusToDriverStatus(status).type === T.FS.DriverStatusType.Enabled)
+          setRawEnabled(status.type === T.FS.DriverStatusType.Enabled)
         }
       } catch (error) {
         if (!canceled) {

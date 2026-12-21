@@ -25,6 +25,14 @@ the Go build cache instead of reusing them. See `kb_clean_caches` below.
 
 keybot also passes `KBFS_COMMIT` to `build_darwin.sh`; nothing reads it.
 
+Signed arm64 macOS builds use Xcode 27 to build [KeybaseFS](../osx/KBFSKit/README.md).
+Install the `macOS KSKit KeybaseFS` Developer ID profile on the build Mac in
+`~/Library/Developer/Xcode/UserData/Provisioning Profiles/<UUID>.provisionprofile`.
+It must cover `keybase.Electron.KeybaseFS`, the FSKit Module entitlement and
+the certificate selected by `KB_CODESIGN_IDENTITY`. Keep the profile outside Git.
+Set `KBFSKIT_APPEX` to the absolute path of a signed extension to use it instead.
+Intel and ad-hoc builds skip the automatic extension build.
+
 Chat notifications go through `slack/send.sh`, which posts to Keybase chat when
 `KEYBASE_CHAT_CONVID` is set (`KEYBASE_LOCATION` and `KEYBASE_HOME` pick the
 binary and home dir). Keep the `slack/` path: `prerelease/build_app.sh` checks

@@ -28,7 +28,7 @@ import {
 } from '@/util/fs-platform'
 import {requestPermissionsToWrite} from '@/util/platform-specific'
 import {clientID as fsClientID, makeUUID} from './client'
-import {useFsDaemonActions, useKbfsDaemonStatus} from './daemon'
+import {useFsDaemonActions, useFsSubscriptionGeneration, useKbfsDaemonStatus} from './daemon'
 
 const isPathItem = (path: T.FS.Path) => T.FS.getPathLevel(path) > 2 || FS.hasSpecialFileElement(path)
 
@@ -707,17 +707,22 @@ const useFsLoadOnMountAndFocus = ({
 }) => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
   const focused = useSafeIsFocused()
-  const lastLoadRef = React.useRef<{reloadKey?: unknown; time: number}>({time: 0})
+  const generation = useFsSubscriptionGeneration()
+  const lastLoadRef = React.useRef<{generation: number; reloadKey?: unknown; time: number}>({generation, time: 0})
   const loadOnMountAndFocus = React.useEffectEvent(() => {
     if (!connected || !enabled || !focused) {
       return
     }
     const now = Date.now()
     const lastLoad = lastLoadRef.current
-    if (Object.is(lastLoad.reloadKey, reloadKey) && now - lastLoad.time < 250) {
+    if (
+      lastLoad.generation === generation &&
+      Object.is(lastLoad.reloadKey, reloadKey) &&
+      now - lastLoad.time < 250
+    ) {
       return
     }
-    lastLoadRef.current = {reloadKey, time: now}
+    lastLoadRef.current = {generation, reloadKey, time: now}
     load()
   })
   const [stableLoadOnMountAndFocus] = React.useState(() => () => loadOnMountAndFocus())
@@ -725,7 +730,7 @@ const useFsLoadOnMountAndFocus = ({
     if (connected && enabled && focused) {
       loadOnMountAndFocus()
     }
-  }, [connected, enabled, focused, reloadKey])
+  }, [connected, enabled, focused, generation, reloadKey])
   C.Router2.useSafeFocusEffect(stableLoadOnMountAndFocus)
 }
 
@@ -778,7 +783,7 @@ const useFsSubscriptionEffect = ({
   errorPath,
   onSubscribed,
   subscribe,
-  subscriptionKey,
+  subscriptionKey: key,
 }: {
   enabled?: boolean
   errorPath?: T.FS.Path
@@ -789,6 +794,8 @@ const useFsSubscriptionEffect = ({
   subscriptionKey: string
 }) => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  // An old subscription can still be cached during its delayed unsubscribe.
+  const subscriptionKey = `${useFsSubscriptionGeneration()}:${key}`
   const routeData = React.useContext(FsDataContext)
   const username = useCurrentUserState(s => s.username)
   const subscriptionManager = routeData?.subscriptionManager
@@ -1457,13 +1464,36 @@ export const useFsWatchDownloadForMobile = isMobile
     }
   : () => false
 
-export const useFuseClosedSourceConsent = (disabled: boolean, invert = false) => {
+export const useFileManagerSetup = (driverStatus: T.FS.DriverStatus, invert = false) => {
   const theme = Kb.Styles.useTheme()
   const [agreed, setAgreed] = React.useState(false)
 
+  if (C.isFSKitMac && driverStatus.type === T.FS.DriverStatusType.Disabled) {
+    const instructions =
+      'In System Settings → General → Login Items & Extensions → File System Extensions, turn on KeybaseFS. Then return to Keybase.'
+    const setup = {
+      [T.RPCGen.FSKitStatus.disabled]: {body: `KeybaseFS is installed. ${instructions}`, buttonText: 'Open System Settings'},
+      [T.RPCGen.FSKitStatus.enabled]: {
+        body: 'KeybaseFS is enabled. Connect to access your Keybase files in Finder.',
+        buttonText: 'Connect to Finder',
+      },
+      error: {body: `Couldn’t connect to KeybaseFS. ${instructions}`, buttonText: 'Try again'},
+      [T.RPCGen.FSKitStatus.unavailable]: {
+        body: 'This copy of Keybase is missing KeybaseFS. Install the latest Apple silicon version of Keybase.',
+        buttonText: undefined,
+      },
+      [T.RPCGen.FSKitStatus.unregistered]: {body: instructions, buttonText: 'Install KeybaseFS'},
+    }[driverStatus.fsKit ?? T.RPCGen.FSKitStatus.unregistered]
+    return {
+      ...setup,
+      canContinue: !!setup.buttonText && !driverStatus.isEnabling,
+      component: undefined,
+    }
+  }
+
   const component = C.isDarwin ? (
     <Kb.Checkbox
-      disabled={disabled}
+      disabled={driverStatus.type === T.FS.DriverStatusType.Disabled && driverStatus.isEnabling}
       checked={agreed}
       onCheck={(v: boolean) => setAgreed(v)}
       checkboxStyle={invert ? {backgroundColor: theme.white} : undefined}
@@ -1481,6 +1511,8 @@ export const useFuseClosedSourceConsent = (disabled: boolean, invert = false) =>
   ) : undefined
 
   return {
+    body: "Get access to your files and folders just like you normally do with your local files. It's encrypted and secure.",
+    buttonText: 'Yes, enable',
     canContinue: !C.isDarwin || agreed,
     component,
   }

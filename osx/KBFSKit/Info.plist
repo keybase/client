@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>EXAppExtensionAttributes</key>
+    <dict>
+        <key>EXExtensionPointIdentifier</key>
+        <string>com.apple.fskit.fsmodule</string>
+        <key>FSShortName</key>
+        <string>kbfs</string>
+        <key>FSActivateOptionSyntax</key>
+        <dict>
+            <key>shortOptions</key>
+            <string>o:</string>
+        </dict>
+        <key>FSMediaTypes</key>
+        <dict/>
+        <key>FSPersonalities</key>
+        <dict>
+            <key>KBFS</key>
+            <dict>
+                <key>FSName</key>
+                <string>Keybase</string>
+                <key>FSfileObjectsAreCaseSensitive</key>
+                <true/>
+            </dict>
+        </dict>
+        <key>FSSupportsBlockResources</key>
+        <false/>
+        <key>FSSupportsGenericURLResources</key>
+        <false/>
+        <key>FSSupportsPathURLs</key>
+        <true/>
+        <key>FSRequiresSecurityScopedPathURLResources</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

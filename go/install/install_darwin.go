@@ -20,6 +20,7 @@ import (
 
 	"github.com/blang/semver/v4"
 	"github.com/keybase/client/go/install/libnativeinstaller"
+	"github.com/keybase/client/go/kbfs/sysutils"
 	"github.com/keybase/client/go/launchd"
 	"github.com/keybase/client/go/libkb"
 	"github.com/keybase/client/go/logger"
@@ -384,34 +385,40 @@ func ServiceStatus(context Context, label ServiceLabel, wait time.Duration, log 
 	}
 }
 
-// InstallAuto installs everything it can without asking for privileges or
-// extensions. If the user has already installed Fuse, we install everything.
-func InstallAuto(context Context, binPath string, sourcePath string, timeout time.Duration, log Log) keybase1.InstallResult {
-	var components []string
-	status := KeybaseFuseStatus("", log)
-	if status.InstallStatus == keybase1.InstallStatus_INSTALLED {
-		components = []string{
-			ComponentNameCLI.String(),
-			ComponentNameUpdater.String(),
-			ComponentNameService.String(),
-			ComponentNameKBFS.String(),
+func autoInstallComponents(kbfsBinPath string, fuseInstalled func() bool) []string {
+	components := []string{
+		ComponentNameCLI.String(),
+		ComponentNameUpdater.String(),
+		ComponentNameService.String(),
+		ComponentNameKBFS.String(),
+	}
+	// A previous macOS installation may have left kbfuse installed. With
+	// FSKit, KBFS handles the mount directory after checking enablement.
+	if !sysutils.HasBundledFSKit(kbfsBinPath) && fuseInstalled() {
+		components = append(components,
 			ComponentNameHelper.String(),
 			ComponentNameFuse.String(),
 			ComponentNameMountDir.String(),
 			ComponentNameRedirector.String(),
 			ComponentNameKBFS.String(),
-		}
-	} else {
-		components = []string{
-			ComponentNameCLI.String(),
-			ComponentNameUpdater.String(),
-			ComponentNameService.String(),
-			ComponentNameKBFS.String(),
-		}
+		)
 	}
+	return components
+}
 
-	log.Info("InstallAuto: fuseInstallStatus=%v timeout=%s components=%v binPath=%q",
-		status.InstallStatus, timeout, components, binPath)
+// InstallAuto installs the core services and maintains existing legacy FUSE installations.
+func InstallAuto(context Context, binPath string, sourcePath string, timeout time.Duration, log Log) keybase1.InstallResult {
+	kbfsBinPath, err := KBFSBinPath(context.GetRunMode(), binPath)
+	if err != nil {
+		return newInstallResult([]keybase1.ComponentResult{componentResult(ComponentNameKBFS.String(), err)})
+	}
+	components := autoInstallComponents(kbfsBinPath, func() bool {
+		status := KeybaseFuseStatus("", log)
+		log.Debug("InstallAuto: fuseInstallStatus=%v", status.InstallStatus)
+		return status.InstallStatus == keybase1.InstallStatus_INSTALLED
+	})
+
+	log.Info("InstallAuto: timeout=%s components=%v binPath=%q", timeout, components, binPath)
 
 	// A force unmount is needed to change from one mountpoint to another
 	// if the mount is in use after an upgrade, and install-auto is
@@ -747,6 +754,16 @@ func InstallService(context Context, binPath string, force bool, timeout time.Du
 	return nil
 }
 
+// A clean eject removes the default directory under /Volumes. Bundled KBFS
+// recreates it during FSKit startup, unless launchd passes -mount-type=none.
+func canRecreateFSKitMountDir(context Context, kbfsBinPath, mountDir string, statErr error) bool {
+	if !errors.Is(statErr, os.ErrNotExist) || !sysutils.HasBundledFSKit(kbfsBinPath) {
+		return false
+	}
+	c, ok := context.(interface{ GetEnv() *libkb.Env })
+	return ok && mountDir == c.GetEnv().GetMountDirDefault()
+}
+
 // InstallKBFS installs the KBFS launchd service
 func InstallKBFS(context Context, binPath string, force bool, skipMountIfNotAvailable bool, timeout time.Duration, log Log) (err error) {
 	defer func() {
@@ -771,12 +788,19 @@ func InstallKBFS(context Context, binPath string, force bool, skipMountIfNotAvai
 		return err
 	}
 
+	// A dead FSKit volume may fail stat. Let KBFS recover it instead of
+	// starting permanently with -mount-type=none.
+	source, err := mounter.FSKitMountSource(mountDir)
+	if err != nil {
+		return err
+	}
 	skipMount := false
-	if _, err = os.Stat(mountDir); err != nil {
-		if skipMountIfNotAvailable {
-			skipMount = true
-		} else {
-			return err
+	if source == "" {
+		if _, err = os.Stat(mountDir); err != nil {
+			if !skipMountIfNotAvailable {
+				return err
+			}
+			skipMount = !canRecreateFSKitMountDir(context, kbfsBinPath, mountDir, err)
 		}
 	}
 
@@ -937,22 +961,32 @@ func UninstallKBFSOnStop(context Context, log Log) error {
 
 func unmount(mountDir string, forceUnmount bool, log Log) error {
 	log.Debug("Checking if mounted: %s", mountDir)
-	if _, serr := os.Stat(mountDir); os.IsNotExist(serr) {
-		return nil
-	}
-
-	mounted, err := mounter.IsMounted(mountDir, log)
+	source, err := mounter.FSKitMountSource(mountDir)
 	if err != nil {
 		return err
 	}
-	log.Debug("Mounted: %s", strconv.FormatBool(mounted))
-	if mounted {
-		err = mounter.Unmount(mountDir, forceUnmount, log)
+	if source != "" {
+		if err := mounter.UnmountFSKit(mountDir, source, forceUnmount); err != nil {
+			return err
+		}
+	} else {
+		mounted, err := mounter.IsMounted(mountDir, log)
+		if os.IsNotExist(err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
+		if mounted {
+			if err := mounter.Unmount(mountDir, forceUnmount, log); err != nil {
+				return err
+			}
+		}
 	}
 	empty, err := libkb.IsDirEmpty(mountDir)
+	if os.IsNotExist(err) {
+		return nil // macOS removed the mount point on eject.
+	}
 	if err != nil {
 		return err
 	}

@@ -2,11 +2,11 @@ import * as C from '@/constants'
 import * as Constants from '@/constants/fs'
 import * as React from 'react'
 import * as T from '@/constants/types'
+import logger from '@/logger'
 import {
   afterDriverDisableDesktop as afterDriverDisableInPlatform,
   afterDriverDisablingDesktop as afterDriverDisablingInPlatform,
   afterDriverEnabledDesktop as afterDriverEnabledInPlatform,
-  fuseStatusToDriverStatus,
   openPathInSystemFileManagerDesktop as openPathInSystemFileManagerInPlatform,
   refreshDriverStatusDesktop as refreshDriverStatusInPlatform,
   refreshMountDirsDesktop as refreshMountDirsInPlatform,
@@ -14,7 +14,7 @@ import {
 } from '@/util/fs-platform'
 import {clientID as fsClientID} from './client'
 import {useFsErrorActionOrThrow} from './error-state'
-import {useKbfsDaemonStatus} from './daemon'
+import {useFsSubscriptionGeneration, useKbfsDaemonStatus} from './daemon'
 import {useEngineActionListener} from '@/engine/action-listener'
 import {useShellState} from '@/stores/shell'
 
@@ -49,7 +49,7 @@ const notifySfmiReload = () => {
 
 const makeInitialSfmiStateWithPermissionError = (initialKextPermissionError: boolean): SfmiState => {
   const initialState = makeInitialSfmiState()
-  return initialKextPermissionError
+  return initialKextPermissionError && !C.isFSKitMac
     ? {
         ...initialState,
         driverStatus: {
@@ -60,16 +60,23 @@ const makeInitialSfmiStateWithPermissionError = (initialKextPermissionError: boo
     : initialState
 }
 
+const isConnecting = (status: T.FS.DriverStatus) =>
+  status.type === T.FS.DriverStatusType.Disabled && status.isEnabling
+
+// React Compiler can't optimize optional chaining inside the provider's try block.
+const isAborted = (signal?: AbortSignal) => signal?.aborted === true
+
 const refreshDriverStatusImpl = async (
   previousDriverStatus: T.FS.DriverStatus,
   setDriverStatus: (driverStatus: T.FS.DriverStatus) => void,
-  refreshMountDirs: (driverStatus: T.FS.DriverStatus) => Promise<{directMountDir: string}>,
-  errorToActionOrThrow: (error: unknown, path?: T.FS.Path) => void
+  refreshMountDirs: (driverStatus: T.FS.DriverStatus, signal?: AbortSignal) => Promise<{directMountDir: string}>,
+  errorToActionOrThrow: (error: unknown, path?: T.FS.Path) => void,
+  initial: boolean,
+  signal?: AbortSignal
 ) => {
   try {
-    const previousType = previousDriverStatus.type
-    const status = await refreshDriverStatusInPlatform()
-    const refreshedDriverStatus = fuseStatusToDriverStatus(status)
+    const refreshedDriverStatus = await refreshDriverStatusInPlatform(initial ? 'initialStatus' : 'status')
+    if (signal?.aborted) return
     const driverStatus =
       previousDriverStatus.type === T.FS.DriverStatusType.Disabled &&
       previousDriverStatus.kextPermissionError &&
@@ -80,8 +87,13 @@ const refreshDriverStatusImpl = async (
           }
         : refreshedDriverStatus
     setDriverStatus(driverStatus)
-    const {directMountDir} = await refreshMountDirs(driverStatus)
-    if (status?.kextStarted && previousType === T.FS.DriverStatusType.Disabled) {
+    const {directMountDir} = await refreshMountDirs(driverStatus, signal)
+    if (signal?.aborted) return
+    if (
+      driverStatus.type === T.FS.DriverStatusType.Enabled &&
+      previousDriverStatus.type === T.FS.DriverStatusType.Disabled &&
+      (!C.isFSKitMac || previousDriverStatus.isEnabling)
+    ) {
       const path = T.FS.stringToPath('/keybase')
       try {
         await openPathInSystemFileManagerInPlatform(path, driverStatus, directMountDir)
@@ -97,11 +109,16 @@ const refreshDriverStatusImpl = async (
 const driverEnableImpl = async (
   isRetry: boolean,
   driverKextPermissionError: () => void,
+  onFSKitSettings: () => void,
   refreshDriverStatus: () => Promise<void>,
   errorToActionOrThrow: (error: unknown) => void
 ) => {
   try {
     const result = await afterDriverEnabledInPlatform(isRetry)
+    if (result === 'fsKitSettings') {
+      onFSKitSettings()
+      return
+    }
     if (result === 'kextPermissionError' || result === 'kextPermissionErrorRetry') {
       driverKextPermissionError()
       if (result === 'kextPermissionError') {
@@ -110,7 +127,7 @@ const driverEnableImpl = async (
       return
     }
     await refreshDriverStatus()
-    notifySfmiReload()
+    if (!C.isFSKitMac) notifySfmiReload()
   } catch (error) {
     errorToActionOrThrow(error)
   }
@@ -124,20 +141,26 @@ export const SystemFileManagerIntegrationProvider = ({
   initialKextPermissionError?: boolean
 }) => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const generation = useFsSubscriptionGeneration()
+  const fsKitGeneration = C.isFSKitMac ? generation : 0
   const defaultErrorToActionOrThrow = useFsErrorActionOrThrow()
   const appFocused = useShellState(s => s.appFocused)
   const [sfmiState, setSfmiState] = React.useState(() =>
     makeInitialSfmiStateWithPermissionError(initialKextPermissionError)
   )
   const appFocusedRef = React.useRef(appFocused)
+  const waitingForFSKit = React.useRef(false)
+  const fsKitCheck = React.useRef<AbortController | undefined>(undefined)
   const sfmiStateRef = React.useRef(sfmiState)
-  const [prevConnected, setPrevConnected] = React.useState(connected)
+  const [connection, setConnection] = React.useState({connected, fsKitGeneration})
   const [prevKextError, setPrevKextError] = React.useState(initialKextPermissionError)
 
-  if (connected !== prevConnected) {
-    setPrevConnected(connected)
+  if (connected !== connection.connected || fsKitGeneration !== connection.fsKitGeneration) {
+    setConnection({connected, fsKitGeneration})
     if (!connected) {
       setSfmiState(makeInitialSfmiStateWithPermissionError(initialKextPermissionError))
+    } else if (C.isFSKitMac && !isConnecting(sfmiState.driverStatus)) {
+      setSfmiState({...sfmiState, driverStatus: Constants.defaultDriverStatus})
     }
   }
   if (!connected && initialKextPermissionError !== prevKextError) {
@@ -181,7 +204,7 @@ export const SystemFileManagerIntegrationProvider = ({
     )
   }
 
-  const refreshMountDirsDesktop = React.useEffectEvent(async (driverStatus: T.FS.DriverStatus) => {
+  const refreshMountDirsDesktop = React.useEffectEvent(async (driverStatus: T.FS.DriverStatus, signal?: AbortSignal) => {
     if (driverStatus.type !== T.FS.DriverStatusType.Enabled) {
       return {
         directMountDir: sfmiStateRef.current.directMountDir,
@@ -190,10 +213,10 @@ export const SystemFileManagerIntegrationProvider = ({
     }
     try {
       const {directMountDir, preferredMountDirs} = await refreshMountDirsInPlatform()
-      setMountDirs(directMountDir, preferredMountDirs)
+      if (!isAborted(signal)) setMountDirs(directMountDir, preferredMountDirs)
       return {directMountDir, preferredMountDirs}
     } catch (error) {
-      defaultErrorToActionOrThrow(error)
+      if (!isAborted(signal)) defaultErrorToActionOrThrow(error)
       return {
         directMountDir: sfmiStateRef.current.directMountDir,
         preferredMountDirs: sfmiStateRef.current.preferredMountDirs,
@@ -201,20 +224,29 @@ export const SystemFileManagerIntegrationProvider = ({
     }
   })
 
-  const refreshDriverStatus = React.useEffectEvent(async () => {
+  const refreshDriverStatus = React.useEffectEvent(async (initial = false) => {
+    const {driverStatus} = sfmiStateRef.current
+    if (C.isFSKitMac) {
+      // Setup restarts KBFS itself and checks the new mount on completion.
+      if (initial && isConnecting(driverStatus)) return
+      fsKitCheck.current?.abort()
+      fsKitCheck.current = new AbortController()
+    }
     await refreshDriverStatusImpl(
-      sfmiStateRef.current.driverStatus,
+      driverStatus,
       setDriverStatus,
       refreshMountDirsDesktop,
-      defaultErrorToActionOrThrow
+      defaultErrorToActionOrThrow,
+      initial,
+      fsKitCheck.current?.signal
     )
   })
 
   const refreshDriverStatusDesktop = React.useEffectEvent(() => {
-    const f = async () => {
-      await refreshDriverStatus()
-    }
-    C.ignorePromise(f())
+    // A focus check must not re-enable the button during setup.
+    const {driverStatus} = sfmiStateRef.current
+    if (C.isFSKitMac && (driverStatus.type === T.FS.DriverStatusType.Unknown || isConnecting(driverStatus))) return
+    C.ignorePromise(refreshDriverStatus())
   })
 
   const reloadSfmi = React.useEffectEvent(() => {
@@ -235,7 +267,7 @@ export const SystemFileManagerIntegrationProvider = ({
             draft.sfmiBannerDismissed = dismissed
           })
         )
-        notifySfmiReload()
+        if (!C.isFSKitMac) notifySfmiReload()
       } catch (error) {
         defaultErrorToActionOrThrow(error)
       }
@@ -272,7 +304,7 @@ export const SystemFileManagerIntegrationProvider = ({
 
   const driverDisable = React.useEffectEvent(() => {
     const f = async () => {
-      setSfmiBannerDismissed(false)
+      if (!C.isFSKitMac) setSfmiBannerDismissed(false)
       const result = await afterDriverDisableInPlatform(sfmiStateRef.current.driverStatus)
       if (result === 'disabling') {
         driverDisabling()
@@ -285,6 +317,9 @@ export const SystemFileManagerIntegrationProvider = ({
   })
 
   const driverEnable = React.useEffectEvent((isRetry?: boolean) => {
+    const {driverStatus, sfmiBannerDismissed} = sfmiStateRef.current
+    if (C.isFSKitMac && isConnecting(driverStatus)) return
+    fsKitCheck.current?.abort()
     const f = async () => {
       setSfmiState(s =>
         C.produce(s, draft => {
@@ -293,17 +328,42 @@ export const SystemFileManagerIntegrationProvider = ({
           }
         })
       )
-      setSfmiBannerDismissed(false)
-      await driverEnableImpl(!!isRetry, driverKextPermissionError, refreshDriverStatus, defaultErrorToActionOrThrow)
+      if (!C.isFSKitMac || sfmiBannerDismissed) setSfmiBannerDismissed(false)
+      await driverEnableImpl(
+        !!isRetry,
+        driverKextPermissionError,
+        () => {
+          waitingForFSKit.current = true
+          setDriverStatus({...Constants.emptyDriverStatusDisabled, fsKit: T.RPCGen.FSKitStatus.disabled})
+        },
+        refreshDriverStatus,
+        error => {
+          if (!C.isFSKitMac) return defaultErrorToActionOrThrow(error)
+          logger.warn('Failed to set up KeybaseFS', error)
+          setSfmiState(s =>
+            C.produce(s, draft => {
+              if (draft.driverStatus.type === T.FS.DriverStatusType.Disabled) {
+                draft.driverStatus.isEnabling = false
+                draft.driverStatus.fsKit = 'error'
+              }
+            })
+          )
+        }
+      )
     }
     C.ignorePromise(f())
   })
 
   React.useEffect(() => {
-    if (!connected) return
+    if (!connected) {
+      waitingForFSKit.current = false
+      return
+    }
     loadSettings()
-    refreshDriverStatusDesktop()
-  }, [connected])
+    C.ignorePromise(refreshDriverStatus(C.isFSKitMac))
+  }, [connected, fsKitGeneration])
+
+  React.useEffect(() => () => fsKitCheck.current?.abort(), [connected])
 
   React.useEffect(() => {
     const wasFocused = appFocusedRef.current
@@ -312,13 +372,23 @@ export const SystemFileManagerIntegrationProvider = ({
       return
     }
     const {driverStatus} = sfmiStateRef.current
+    if (C.isFSKitMac) {
+      if (!connected) return
+      if (waitingForFSKit.current) {
+        waitingForFSKit.current = false
+        driverEnable(true)
+      } else {
+        refreshDriverStatusDesktop()
+      }
+      return
+    }
     if (
       driverStatus.type === T.FS.DriverStatusType.Disabled &&
       driverStatus.kextPermissionError
     ) {
       driverEnable(true)
     }
-  }, [appFocused])
+  }, [appFocused, connected])
 
   React.useEffect(() => {
     const listener = () => {

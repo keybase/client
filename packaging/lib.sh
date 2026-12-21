@@ -109,9 +109,9 @@ kb_sign_binary() {
 # app itself; Apple deprecates `codesign --deep` for signing. Code is found by
 # looking for Mach-O files, so Electron upgrades that add or drop helpers and
 # dylibs need no edits.
-#   - Resources/KeybaseInstaller.app, Resources/KeybaseUpdater.app and
-#     SharedSupport are left alone: their code arrives already signed (by
-#     Keybase, or by kb_sign_binary) with its own entitlements. Any other
+#   - Resources/KeybaseInstaller.app, Resources/KeybaseUpdater.app,
+#     SharedSupport and the optional KeybaseFS extension arrive signed
+#     with their own entitlements. Any other
 #     Mach-O, including under Resources (e.g. a native .node module), is signed.
 #   - Executables and helper apps get <entitlements>, except executables inside
 #     a framework's Resources (Squirrel's ShipIt), which only need the runtime.
@@ -150,6 +150,7 @@ kb_sign_app_inside_out() {
     entries+=("$(printf '%s' "$path" | tr -cd '/' | wc -c | tr -d ' ')	$kind	$path")
   done < <(find "$app/Contents" \
     \( -path "$app/Contents/MacOS" -o -path "$app/Contents/SharedSupport" \
+       -o -path "$app/Contents/Extensions/KeybaseFS.appex" \
        -o -path "$app/Contents/Resources/KeybaseInstaller.app" \
        -o -path "$app/Contents/Resources/KeybaseUpdater.app" \) -prune \
     -o -type d \( -name '*.app' -o -name '*.framework' -o -name '*.xpc' \) -print0 \
@@ -267,6 +268,18 @@ kb_yarn_modules() {
   rm -f "$stamp_file"
   (cd "$shared_dir" && yarn modules) || return 1
   echo "$stamp" > "$stamp_file"
+}
+
+# Only KeybaseFS.appex requires macOS 27. Keep the arm64 Go programs at
+# the installer's deployment target even when built with the macOS 27 SDK.
+kb_go_deployment_target() {
+  if [ "${PLATFORM:-}" = "darwin-arm64" ]; then
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.5}"
+    # Include the target in Go's cache key for both cgo and the final link.
+    local flag="-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+    export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} $flag"
+    export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} $flag"
+  fi
 }
 
 # kb_guard_go_cache

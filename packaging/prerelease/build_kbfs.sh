@@ -6,6 +6,7 @@ dir=$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )
 cd "$dir"
 # shellcheck source=packaging/lib.sh
 source "$dir/../lib.sh"
+kb_go_deployment_target
 
 build_dir=${BUILD_DIR:-/tmp/keybase}
 

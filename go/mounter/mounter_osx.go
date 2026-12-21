@@ -6,13 +6,68 @@
 package mounter
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-// IsMounted returns true if directory is mounted (by kbfuse)
+// FSKitMountSource looks up the exact KBFS mount without sending a request
+// to a possibly disconnected filesystem. The source identifies the mount's
+// private bridge directory and changes each time KBFS starts.
+func FSKitMountSource(dir string) (string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	// /tmp and /var are symlinks on macOS. Never resolve the mount itself.
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(dir)); err == nil {
+		dir = filepath.Join(parent, filepath.Base(dir))
+	}
+	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	if err != nil {
+		return "", err
+	}
+	mounts := make([]unix.Statfs_t, n+8)
+	n, err = unix.Getfsstat(mounts, unix.MNT_NOWAIT)
+	if err != nil {
+		return "", err
+	}
+	for i := range mounts[:n] {
+		m := &mounts[i]
+		if unix.ByteSliceToString(m.Fstypename[:]) == "kbfs" && unix.ByteSliceToString(m.Mntonname[:]) == dir {
+			return unix.ByteSliceToString(m.Mntfromname[:]), nil
+		}
+	}
+	return "", nil
+}
+
+// UnmountFSKit only operates on the expected volume, even when forcing a
+// busy mount. diskutil unmountDisk would target the entire backing disk.
+func UnmountFSKit(dir, source string, force bool) error {
+	for _, flags := range []int{0, unix.MNT_FORCE} {
+		current, err := FSKitMountSource(dir)
+		if err != nil || current == "" {
+			return err
+		}
+		if current != source {
+			return syscall.ESTALE
+		}
+		err = unix.Unmount(dir, flags)
+		if err == nil || !force || flags == unix.MNT_FORCE {
+			return err
+		}
+	}
+	return nil
+}
+
+// IsMounted returns true for Keybase's FSKit and kbfuse mounts.
 func IsMounted(dir string, log Log) (bool, error) {
+	if source, err := FSKitMountSource(dir); source != "" || err != nil {
+		return source != "", err
+	}
 	mountInfo, err := getMountInfo(dir)
 	if err != nil {
 		return false, err
