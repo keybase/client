@@ -176,7 +176,8 @@ const Header = () => {
     <Kb.Box2 alignSelf="center" alignItems="center" direction="horizontal" style={styles.left}>
       {isMobile ? (
         <>
-          <AccountSwitchHeaderAvatar />
+          {/* iPad shows it in the tab header above */}
+          {!Kb.Styles.isTablet && <AccountSwitchHeaderAvatar />}
           <Kb.BoxGrow2>{headerPortalContent}</Kb.BoxGrow2>
         </>
       ) : (

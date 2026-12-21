@@ -1,7 +1,6 @@
 import * as C from '@/constants'
 import {useIsChatSplit} from '@/constants/chat/layout'
 import * as React from 'react'
-import {useNavigation} from '@react-navigation/native'
 import * as Kb from '@/common-adapters'
 import SettingsItem from './sub-nav/settings-item'
 import {useSettingsContactsState} from '@/stores/settings-contacts'
@@ -227,11 +226,6 @@ const SettingsSplit = React.lazy(async () => import('./root-desktop-tablet'))
 
 function SettingsRoot() {
   const split = useIsChatSplit()
-  const navigation = useNavigation()
-  // the split hides the tab's bar for its own column bars; the list alone uses the tab's bar
-  React.useLayoutEffect(() => {
-    if (!split) navigation.setOptions({headerShown: true})
-  }, [navigation, split])
   return split ? <SettingsSplit /> : <SettingsNav />
 }
 

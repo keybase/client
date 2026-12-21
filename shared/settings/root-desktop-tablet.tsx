@@ -7,9 +7,7 @@ import {routeMapToStaticScreens, routes, tabRoots} from '@/router-v2/routes'
 import {createNativeStackNavigator, type NativeStackNavigationOptions} from '@react-navigation/native-stack'
 import {makeLayout} from '@/router-v2/screen-layout'
 import LeftNav from './sub-nav/left-nav'
-import {useNavigationBuilder, TabRouter, createNavigatorFactory, useNavigation} from '@react-navigation/core'
-import {NavigationContainer, NavigationIndependentTree, useTheme} from '@react-navigation/native'
-import AccountSwitchHeaderAvatar from '@/router-v2/account-switch-header-avatar'
+import {useNavigationBuilder, TabRouter, createNavigatorFactory} from '@react-navigation/core'
 import {settingsDesktopTabRoutes} from './routes'
 import {settingsAccountTab} from '@/constants/settings'
 
@@ -49,13 +47,6 @@ function LeftTabNavigator({
   const contactsLabel = useSettingsContactsState(s =>
     !C.isPhone ? undefined : s.importEnabled ? 'Phone contacts' : 'Import phone contacts'
   )
-  // On mobile each column draws its own native bar (see LeftColumn), so the tab's bar would be a
-  // second one above them. Nothing is pushed on the tab's stack above this screen: settings screens
-  // push inside their pane, everything else opens above the tabs.
-  const parentNavigation = useNavigation()
-  React.useLayoutEffect(() => {
-    if (isMobile) parentNavigation.setOptions({headerShown: false})
-  }, [parentNavigation])
   const leftNav = (
     <LeftNav onClick={onSelectTab} selected={selectedTab} navigate={navigate} contactsLabel={contactsLabel} />
   )
@@ -63,13 +54,7 @@ function LeftTabNavigator({
   return render(
     <Kb.Box2 direction="horizontal" fullHeight={true} fullWidth={true} style={styles.box}>
       <Kb.Box2 direction="vertical" fullHeight={true} style={{width: navWidth}}>
-        {LeftColumn ? (
-          <LeftNavContext value={leftNav}>
-            <LeftColumn />
-          </LeftNavContext>
-        ) : (
-          leftNav
-        )}
+        {leftNav}
       </Kb.Box2>
       <Kb.BoxGrow>
         {state.routes.map((route, i) => {
@@ -105,8 +90,8 @@ const createLeftTabNavigator = createNavigatorFactory(LeftTabNavigator) as unkno
 
 // On mobile each page is its own stack holding every route, as an iPad tab's stack does, so a screen
 // a page opens (a device, a git repo, an encrypt screen) pushes inside the pane instead of over the
-// whole tab. Every page shows its bar, level with the list's: a push from a bar-less page to a
-// headered one judders on iOS (react-native-screens#3773).
+// whole tab. Every page shows its bar: a push from a bar-less page to a headered
+// one judders on iOS (react-native-screens#3773).
 const paneScreens = isMobile
   ? routeMapToStaticScreens(
       Object.fromEntries(
@@ -118,41 +103,6 @@ const paneScreens = isMobile
     )
   : undefined
 
-// The list's column on mobile: a stack of one screen, so its bar is a native bar like the pages'.
-// The tab's bar is hidden while this shows, so this one carries the tab's title and account switcher.
-const LeftNavContext = React.createContext<React.ReactNode>(null)
-const LeftNavScreen = () => <>{React.useContext(LeftNavContext)}</>
-const leftColumnOptions: NativeStackNavigationOptions = {
-  ...Common.defaultNavigationOptions,
-  title: C.isPhone ? 'More' : 'Settings',
-  ...(isIOS
-    ? {
-        unstable_headerLeftItems: () => [
-          {element: <AccountSwitchHeaderAvatar />, hidesSharedBackground: true, type: 'custom' as const},
-        ],
-      }
-    : {headerLeft: () => <AccountSwitchHeaderAvatar />}),
-}
-const LeftStack = isMobile
-  ? createNativeStackNavigator({
-      initialRouteName: 'settingsLeftNav',
-      screens: {settingsLeftNav: {options: leftColumnOptions, screen: LeftNavScreen}},
-    }).getComponent()
-  : undefined
-// A screen holds one navigator, and this column sits beside the pages' navigator, so it gets a tree of
-// its own. The list never navigates in it: its rows call the settings navigator.
-function LeftColumnTree() {
-  const theme = useTheme()
-  if (!LeftStack) return null
-  return (
-    <NavigationIndependentTree>
-      <NavigationContainer theme={theme}>
-        <LeftStack />
-      </NavigationContainer>
-    </NavigationIndependentTree>
-  )
-}
-const LeftColumn = LeftStack ? LeftColumnTree : undefined
 const pageScreens = paneScreens
   ? Object.fromEntries(
       Object.keys(settingsDesktopTabRoutes).map(name => [
