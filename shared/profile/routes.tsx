@@ -5,6 +5,7 @@ import * as T from '@/constants/types'
 import {HeaderLeftButton, type HeaderBackButtonProps} from '@/common-adapters/header-buttons'
 import {ModalTitle} from '@/teams/common'
 import {defineRouteMap} from '@/constants/types/router'
+import {backMenuTitle} from '@/router-v2/back-menu-title'
 import {getNextRouteAfterAvatar} from '@/teams/new-team/wizard/state'
 import {useLoadedTeam} from '@/teams/team/use-loaded-team'
 
@@ -87,7 +88,8 @@ export const newRoutes = defineRouteMap({
   profile: C.makeScreen(
     React.lazy(async () => import('./user')),
     {
-      getOptions: {
+      getOptions: ({route}) => ({
+        ...backMenuTitle(route.params.username),
         headerShown: true,
         headerStyle: {backgroundColor: 'transparent'},
         headerTitle: () => (
@@ -96,7 +98,7 @@ export const newRoutes = defineRouteMap({
           </React.Suspense>
         ),
         headerTransparent: true,
-      },
+      }),
     }
   ),
 })

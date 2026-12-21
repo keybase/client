@@ -46,7 +46,10 @@ const AddDeviceCancelButton = () => (
 export const newRoutes = defineRouteMap({
   devicePage: C.makeScreen(
     React.lazy(async () => import('./device-page')),
-    {getOptions: {title: ''}}
+    {
+      getOptions: ({route}) =>
+        isIOS ? {headerTitle: '', title: route.params.device.name} : {title: ''},
+    }
   ),
   devicesRoot: {
     getOptions: isMobile

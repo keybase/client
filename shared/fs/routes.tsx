@@ -112,6 +112,7 @@ const fsFolderGetOptions = (ownProps?: {route: {params?: FsScreenParams}}) => {
     return {
       headerBackVisible: true,
       headerTitle: () => <IosHeaderTitle path={path} seed={browseSeed(path, params)} />,
+      title: path === FS.defaultPath ? 'Files' : T.FS.getPathName(path),
     }
   }
   return isMobile
@@ -134,6 +135,7 @@ export const newRoutes = defineRouteMap({
         return {
           headerBackVisible: true,
           headerTitle: () => <IosHeaderTitle path={path} seed={filePreviewSeed(path, params)} />,
+          title: T.FS.getPathName(path),
           // Full-screen attachment preview is allowed to rotate.
           orientation: 'all' as const,
           // media runs edge to edge, under a landscape notch too

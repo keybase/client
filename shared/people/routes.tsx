@@ -5,10 +5,12 @@ import peopleTeamBuilder from '../team-building/page'
 import ProfileSearch from '../profile/search'
 import {settingsLogOutTab} from '@/constants/settings'
 import {defineRouteMap} from '@/constants/types/router'
+import {backMenuTitle} from '@/router-v2/back-menu-title'
 
 export const newRoutes = defineRouteMap({
   peopleRoot: {
     getOptions: {
+      ...backMenuTitle('People'),
       headerTitle: () => <ProfileSearch />,
     },
     screen: React.lazy(async () => import('./container')),

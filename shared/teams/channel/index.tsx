@@ -26,6 +26,7 @@ import {LoadedTeamProvider, useLoadedTeam} from '../team/use-loaded-team'
 import {unboxRows, useInboxMetadataState} from '@/chat/inbox/metadata'
 import {useRefreshParticipantsOnTeamMembershipChange} from '@/chat/inbox/refresh-participants'
 import {registerExternalResetter} from '@/util/zustand'
+import {useBackMenuTitle} from '@/router-v2/back-menu-title'
 
 export type OwnProps = {
   teamID: T.Teams.TeamID
@@ -154,6 +155,7 @@ const ChannelBody = (props: OwnProps) => {
 
   const {channelMetas, channelParticipants: channelParticipantsByConv} = useAllChannelMetas(teamID)
   const meta = channelMetas.get(conversationIDKey) ?? Chat.makeConversationMeta()
+  useBackMenuTitle(meta.channelname ? `#${meta.channelname}` : '')
   const {loading: loadingTeam, teamDetails, yourOperations} = useLoadedTeam(teamID)
   const teamMembers = teamDetails.members
   // Participants arrive async via ChatParticipantsInfo in useInboxMetadataState.

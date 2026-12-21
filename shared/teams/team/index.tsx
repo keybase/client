@@ -12,6 +12,7 @@ import TeamTabs from './tabs'
 import NewTeamHeader from './new-header'
 import Settings from './settings-tab'
 import {LoadedTeamProvider, useLoadedTeam} from './use-loaded-team'
+import {useBackMenuTitle} from '@/router-v2/back-menu-title'
 import {
   useMembersSections,
   useBotSections,
@@ -135,6 +136,7 @@ const TeamBody = (props: Props) => {
   }, [navigation])
 
   const {loading: loadingTeam, teamDetails, teamMeta, yourOperations} = useLoadedTeam(teamID)
+  useBackMenuTitle(teamMeta.teamname)
 
   // useSafeFocusEffect re-runs (and so runs its cleanup) whenever the callback
   // identity changes, so an inline callback here would fire the gregor dismiss
