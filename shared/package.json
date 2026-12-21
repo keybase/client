@@ -203,20 +203,17 @@
     "react-refresh": "0.19.0",
     "storybook": "11.0.7",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0",
+    "typescript-eslint": "8.77.0",
     "typescript-native": "npm:typescript@7.1.2",
-    "vite": "8.4.4",
+    "vite": "8.4.5",
     "webdriverio": "10.2.0"
   },
   "resolutions": {
     "**/@types/react": "19.3.4",
     "**/glob": "14.0.9",
-    "**/@electron/asar/minimatch": "11.0.13",
-    "**/@expo/fingerprint/minimatch": "11.0.13",
-    "**/@typescript-eslint/typescript-estree/minimatch": "11.0.13",
-    "**/mocha/minimatch": "11.0.13",
-    "**/readdir-glob/minimatch": "11.0.13",
-    "**/test-exclude/minimatch": "11.0.13",
+    "**/@electron/asar/minimatch": "11.0.21",
+    "**/@expo/fingerprint/minimatch": "11.0.21",
+    "**/test-exclude/minimatch": "11.0.21",
     "**/css-what": "8.1.0"
   },
   "typecoverage": {
