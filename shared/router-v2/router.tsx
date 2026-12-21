@@ -624,13 +624,17 @@ if (isMobile) {
           // headers don't shift down by the bar height.
           loggedIn: {
             // The back button's long-press menu lists this screen, under whatever was pushed
-            // above the tabs, by its title: the current tab's name. It is drawn transparent so it
-            // doesn't show through behind the tab's own header.
+            // above the tabs, by its title: the current tab's name. Only while something is pushed:
+            // with the tabs on top, a title in this bar (even a transparent one) sits over the tab's
+            // own header and takes its taps.
             options: isIOS
-              ? ({route}) => {
-                  const tab = getFocusedRouteNameFromRoute(route as Parameters<typeof getFocusedRouteNameFromRoute>[0]) as
-                    | Tabs.Tab
-                    | undefined
+              ? ({navigation, route}) => {
+                  const covered = navigation.getState().routes.length > 1
+                  const tab = covered
+                    ? (getFocusedRouteNameFromRoute(
+                        route as Parameters<typeof getFocusedRouteNameFromRoute>[0]
+                      ) as Tabs.Tab | undefined)
+                    : undefined
                   return {
                     headerBackTitle: 'RNS_EMPTY_BAR',
                     headerShown: true,
