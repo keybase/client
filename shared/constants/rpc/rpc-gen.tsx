@@ -32,11 +32,11 @@ export type MessageTypes = {
     outParam: void,
   },
   'keybase.1.NotifyEmailAddress.emailAddressVerified': {
-    inParam: {readonly emailAddress: EmailAddress},
+    inParam: {readonly emailAddress: EmailAddress,readonly uid: UID},
     outParam: void,
   },
   'keybase.1.NotifyEmailAddress.emailsChanged': {
-    inParam: {readonly list?: ReadonlyArray<Email> | null,readonly category: string,readonly email: EmailAddress},
+    inParam: {readonly list?: ReadonlyArray<Email> | null,readonly category: string,readonly email: EmailAddress,readonly uid: UID},
     outParam: void,
   },
   'keybase.1.NotifyFS.FSActivity': {
@@ -64,7 +64,7 @@ export type MessageTypes = {
     outParam: void,
   },
   'keybase.1.NotifyPhoneNumber.phoneNumbersChanged': {
-    inParam: {readonly list?: ReadonlyArray<UserPhoneNumber> | null,readonly category: string,readonly phoneNumber: PhoneNumber},
+    inParam: {readonly list?: ReadonlyArray<UserPhoneNumber> | null,readonly category: string,readonly phoneNumber: PhoneNumber,readonly uid: UID},
     outParam: void,
   },
   'keybase.1.NotifyService.HTTPSrvInfoUpdate': {

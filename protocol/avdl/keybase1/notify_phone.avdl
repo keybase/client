@@ -2,5 +2,6 @@
 protocol NotifyPhoneNumber {
   import idl "common.avdl";
 
-  void phoneNumbersChanged(array<UserPhoneNumber> list, string category, PhoneNumber phoneNumber) oneway;
+  // uid is the account the list belongs to.
+  void phoneNumbersChanged(array<UserPhoneNumber> list, string category, PhoneNumber phoneNumber, UID uid) oneway;
 }

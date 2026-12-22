@@ -24,6 +24,10 @@
         {
           "name": "phoneNumber",
           "type": "PhoneNumber"
+        },
+        {
+          "name": "uid",
+          "type": "UID"
         }
       ],
       "response": null,

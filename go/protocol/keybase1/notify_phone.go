@@ -14,6 +14,7 @@ type PhoneNumbersChangedArg struct {
 	List        []UserPhoneNumber `codec:"list" json:"list"`
 	Category    string            `codec:"category" json:"category"`
 	PhoneNumber PhoneNumber       `codec:"phoneNumber" json:"phoneNumber"`
+	Uid         UID               `codec:"uid" json:"uid"`
 }
 
 type NotifyPhoneNumberInterface interface {
