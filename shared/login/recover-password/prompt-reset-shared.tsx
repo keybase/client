@@ -23,7 +23,8 @@ const PromptReset = (props: Props) => {
   const {resetPassword, skipPassword, username} = props
 
   const onContinue = () => {
-    // dont do this in preflight
+    // dont do this in preflight; on the reset-password screen, leaving answers Go's prompt
+    // (useCancelRecoverPasswordOnLeave)
     if (C.androidIsTestDevice) {
       nav.safeNavigateUp()
       return

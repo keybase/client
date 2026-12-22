@@ -11,7 +11,7 @@ import {useConfigState} from '@/stores/config'
 import {useDaemonState} from '@/stores/daemon'
 import useRequestAutoInvite from '@/signup/use-request-auto-invite'
 import {useRoute} from '@react-navigation/native'
-import {cancelRecoverPassword, startRecoverPassword} from './recover-password/flow'
+import {cancelRecoverPassword, restartRecoverPassword, startRecoverPassword} from './recover-password/flow'
 
 // The login route is a state multiplexer (loading / relogin / join). Only the relogin mode wants a
 // header title + "Create account" action, so the desktop header reads the same state to decide.
@@ -56,7 +56,7 @@ const RecoverRestartLeft = () => {
   return (
     <Kb.HeaderLeftButton
       autoDetectCanGoBack={true}
-      onPress={() => startRecoverPassword({replaceRoute: true, username})}
+      onPress={() => restartRecoverPassword(username)}
     />
   )
 }
@@ -125,6 +125,8 @@ export const newRoutes = defineRouteMap({
   },
   recoverPasswordDeviceSelector: {
     getOptions: {
+      // a native swipe cannot be turned into the flow's answer (useCancelRecoverPasswordOnLeave)
+      gestureEnabled: false,
       ...(isIOS ? recoverBackItems(cancelRecoverPassword) : {headerLeft: () => <RecoverCancelLeft />}),
       title: 'Recover password',
     },
@@ -143,9 +145,7 @@ export const newRoutes = defineRouteMap({
     getOptions: (p: {route: {params: {username: string}}}) => ({
       ...recoverPasswordGetOptions,
       ...(isIOS
-        ? recoverBackItems(() =>
-            startRecoverPassword({replaceRoute: true, username: p.route.params.username})
-          )
+        ? recoverBackItems(() => restartRecoverPassword(p.route.params.username))
         : {headerLeft: () => <RecoverRestartLeft />}),
     }),
     screen: React.lazy(async () => import('./recover-password/explain-device')),
@@ -153,9 +153,18 @@ export const newRoutes = defineRouteMap({
   recoverPasswordPaperKey: {
     getOptions: {
       ...recoverPasswordGetOptions,
+      // a native swipe cannot be turned into the flow's answer (useCancelRecoverPasswordOnLeave)
+      gestureEnabled: false,
       ...(isIOS ? recoverBackItems(cancelRecoverPassword) : {headerLeft: () => <RecoverCancelLeft />}),
     },
     screen: React.lazy(async () => import('./recover-password/paper-key')),
+  },
+  // Go asks these once the paper key has logged it in, holding back only the login notification
+  // until the new password is set. Taking the PGP warning away declines it; taking set-password away
+  // cancels it, an input-canceled error (use-cancel-on-leave).
+  recoverPasswordPgpWarning: {
+    getOptions: {...recoverPasswordGetOptions, gestureEnabled: false},
+    screen: React.lazy(async () => import('./recover-password/pgp-warning')),
   },
   recoverPasswordPromptResetAccount: {
     getOptions: (p: {route: {params: {skipPassword: boolean; username: string}}}) => ({
@@ -173,13 +182,16 @@ export const newRoutes = defineRouteMap({
   recoverPasswordPromptResetPassword: {
     getOptions: (p: {route: {params: {username: string}}}) => ({
       ...recoverPasswordGetOptions,
+      gestureEnabled: false,
       ...(isIOS
-        ? recoverBackItems(() =>
-            startRecoverPassword({replaceRoute: true, username: p.route.params.username})
-          )
+        ? recoverBackItems(() => restartRecoverPassword(p.route.params.username))
         : {headerLeft: () => <RecoverRestartLeft />}),
     }),
     screen: React.lazy(async () => import('./recover-password/prompt-reset-password')),
+  },
+  recoverPasswordSetPassword: {
+    getOptions: {...recoverPasswordGetOptions, gestureEnabled: false, title: 'Set password'},
+    screen: React.lazy(async () => import('./recover-password/password')),
   },
   resetConfirm: {
     getOptions: {gestureEnabled: false, title: 'Account reset'},
@@ -207,15 +219,5 @@ export const newModalRoutes = defineRouteMap({
   recoverPasswordErrorModal: {
     getOptions: {gestureEnabled: false, title: 'Error'},
     screen: React.lazy(async () => import('./recover-password/error-modal')),
-  },
-  // Shown over the logged-in app: Go asks after the paper key has logged the user in. The modal's
-  // Cancel is the decline.
-  recoverPasswordPgpWarning: {
-    getOptions: {gestureEnabled: false, title: 'Recover password'},
-    screen: React.lazy(async () => import('./recover-password/pgp-warning')),
-  },
-  recoverPasswordSetPassword: {
-    getOptions: {gestureEnabled: false, title: 'Set password'},
-    screen: React.lazy(async () => import('./recover-password/password')),
   },
 })
