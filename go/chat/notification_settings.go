@@ -7,6 +7,7 @@ import (
 	"github.com/keybase/client/go/chat/globals"
 	"github.com/keybase/client/go/chat/utils"
 	"github.com/keybase/client/go/protocol/chat1"
+	"github.com/keybase/client/go/protocol/gregor1"
 )
 
 func getGlobalAppNotificationSettings(ctx context.Context, g *globals.Context, ri func() chat1.RemoteInterface) (
@@ -35,9 +36,17 @@ func getGlobalAppNotificationSettings(ctx context.Context, g *globals.Context, r
 	return settings, nil
 }
 
+// setGlobalAppNotificationSettings checks before each write that uid is still
+// logged in, unless uid is nil.
 func setGlobalAppNotificationSettings(ctx context.Context, g *globals.Context, ri func() chat1.RemoteInterface,
-	strSettings map[string]bool,
+	uid gregor1.UID, strSettings map[string]bool,
 ) error {
+	check := func() error {
+		if uid == nil {
+			return nil
+		}
+		return assertStillLoggedInAs(ctx, g, uid)
+	}
 	var settings chat1.GlobalAppNotificationSettings
 	settings.Settings = make(map[chat1.GlobalAppNotificationSetting]bool)
 	for k, v := range strSettings {
@@ -51,11 +60,17 @@ func setGlobalAppNotificationSettings(ctx context.Context, g *globals.Context, r
 			chat1.GlobalAppNotificationSettingRevMap[gkey], v)
 		switch gkey {
 		case chat1.GlobalAppNotificationSetting_PLAINTEXTDESKTOP:
+			if err := check(); err != nil {
+				return err
+			}
 			err = utils.SetGregorBool(ctx, g, utils.DisablePlaintextDesktopGregorKey, !v)
 			if err != nil {
 				return err
 			}
 		case chat1.GlobalAppNotificationSetting_CONVERTHEIC:
+			if err := check(); err != nil {
+				return err
+			}
 			err = utils.SetGregorBool(ctx, g, utils.ConvertHEICGregorKey, v)
 			if err != nil {
 				return err
@@ -66,6 +81,9 @@ func setGlobalAppNotificationSettings(ctx context.Context, g *globals.Context, r
 	}
 	if len(settings.Settings) == 0 {
 		return nil
+	}
+	if err := check(); err != nil {
+		return err
 	}
 	return ri().SetGlobalAppNotificationSettings(ctx, settings)
 }
