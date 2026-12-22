@@ -92,14 +92,18 @@ type JournalManagerStatus struct {
 	// The byte counters below are signed because
 	// os.FileInfo.Size() is signed. The file counter is signed
 	// for consistency.
-	StoredBytes       int64
-	StoredFiles       int64
-	UnflushedBytes    int64
-	UnflushedPaths    []string
-	EndEstimate       *time.Time
-	DiskLimiterStatus any
-	Conflicts         []ConflictJournalRecord `json:",omitempty"`
-	ClearedConflicts  []ConflictJournalRecord `json:",omitempty"`
+	StoredBytes    int64
+	StoredFiles    int64
+	UnflushedBytes int64
+	UnflushedPaths []string
+	// UnflushedFilePaths are the UnflushedPaths known to be
+	// files. Left out of the JSON so `.kbfs_status` keeps its plain
+	// path list.
+	UnflushedFilePaths []string `json:"-"`
+	EndEstimate        *time.Time
+	DiskLimiterStatus  any
+	Conflicts          []ConflictJournalRecord `json:",omitempty"`
+	ClearedConflicts   []ConflictJournalRecord `json:",omitempty"`
 }
 
 // branchChangeListener describes a caller that will get updates via
@@ -1365,6 +1369,8 @@ func (j *JournalManager) MoveAway(ctx context.Context, tlfID tlf.ID) error {
 	j.config.SubscriptionManagerPublisher().PublishChange(
 		keybase1.SubscriptionTopic_FAVORITES)
 	j.config.SubscriptionManagerPublisher().PublishChange(
+		keybase1.SubscriptionTopic_JOURNAL_STATUS)
+	j.config.SubscriptionManagerPublisher().PublishChange(
 		keybase1.SubscriptionTopic_FILES_TAB_BADGE)
 	return j.config.KeybaseService().NotifyFavoritesChanged(ctx)
 }
@@ -1415,6 +1421,8 @@ func (j *JournalManager) deleteJournal(
 	tlfJournal.shutdown(ctx)
 	delete(j.tlfJournals, tlfID)
 	journalDir = tlfJournal.dir
+	j.config.SubscriptionManagerPublisher().PublishChange(
+		keybase1.SubscriptionTopic_JOURNAL_STATUS)
 	return nil
 }
 

@@ -432,6 +432,13 @@ func TestJournalManagerRestart(t *testing.T) {
 	err = jManager.EnableExistingJournals(
 		ctx, session.UID, session.VerifyingKey, TLFJournalBackgroundWorkPaused)
 	require.NoError(t, err)
+	tj, ok := jManager.getTLFJournal(tlfID, nil)
+	require.True(t, ok)
+	tj.journalLock.RLock()
+	statusArmed := tj.statusTimer != nil
+	tj.journalLock.RUnlock()
+	require.True(t, statusArmed,
+		"bytes left from the last run republish the journal status")
 	config.SetBlockCache(jManager.blockCache())
 	config.SetBlockServer(jManager.blockServer())
 	config.SetMDOps(jManager.mdOps())
