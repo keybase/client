@@ -545,19 +545,6 @@ func (u *userPlusDevice) waitForTeamChangedGregor(teamID keybase1.TeamID, toSeqn
 	require.Fail(u.tc.T, fmt.Sprintf("timed out waiting for team rotate %s", teamID))
 }
 
-func (u *userPlusDevice) waitForMetadataUpdateGregor(reason string) {
-	// process 10 team rotations or 10s worth of time
-	for range 10 {
-		select {
-		case <-u.notifications.metadataUpdateCh:
-			u.tc.T.Logf("metadata update received for reason %q", reason)
-			return
-		case <-time.After(1 * time.Second * libkb.CITimeMultiplier(u.tc.G)):
-		}
-	}
-	require.Fail(u.tc.T, fmt.Sprintf("timed out waiting for metadata update for reason %q", reason))
-}
-
 func (u *userPlusDevice) waitForBadgeStateWithReset(numReset int) keybase1.BadgeState {
 	// Process any number of badge state updates, but bail out after
 	// 10 seconds.
@@ -1065,8 +1052,6 @@ type teamNotifyHandler struct {
 	newTeambotKeyCh              chan keybase1.NewTeambotKeyArg
 	teambotKeyNeededCh           chan keybase1.TeambotKeyNeededArg
 	newlyAddedToTeam             chan keybase1.TeamID
-	teamRoleMapCh                chan keybase1.UserTeamVersion
-	metadataUpdateCh             chan struct{}
 	teamTreeMembershipsPartialCh chan keybase1.TeamTreeMembership
 	teamTreeMembershipsDoneCh    chan keybase1.TeamTreeMembershipsDoneResult
 }
@@ -1082,8 +1067,6 @@ func newTeamNotifyHandler() *teamNotifyHandler {
 		newTeambotKeyCh:              make(chan keybase1.NewTeambotKeyArg, 10),
 		teambotKeyNeededCh:           make(chan keybase1.TeambotKeyNeededArg, 10),
 		newlyAddedToTeam:             make(chan keybase1.TeamID, 10),
-		teamRoleMapCh:                make(chan keybase1.UserTeamVersion, 100),
-		metadataUpdateCh:             make(chan struct{}, 10),
 		teamTreeMembershipsPartialCh: make(chan keybase1.TeamTreeMembership, 10),
 		teamTreeMembershipsDoneCh:    make(chan keybase1.TeamTreeMembershipsDoneResult, 10),
 	}
@@ -1094,25 +1077,8 @@ func (n *teamNotifyHandler) TeamChangedByID(ctx context.Context, arg keybase1.Te
 	return nil
 }
 
-func (n *teamNotifyHandler) TeamChangedByName(ctx context.Context, arg keybase1.TeamChangedByNameArg) error {
-	return nil
-}
-
-func (n *teamNotifyHandler) TeamDeleted(ctx context.Context, teamID keybase1.TeamID) error {
-	return nil
-}
-
-func (n *teamNotifyHandler) TeamExit(ctx context.Context, teamID keybase1.TeamID) error {
-	return nil
-}
-
 func (n *teamNotifyHandler) NewlyAddedToTeam(ctx context.Context, teamID keybase1.TeamID) error {
 	n.newlyAddedToTeam <- teamID
-	return nil
-}
-
-func (n *teamNotifyHandler) TeamMetadataUpdate(ctx context.Context) error {
-	n.metadataUpdateCh <- struct{}{}
 	return nil
 }
 
@@ -1155,8 +1121,9 @@ func (n *teamNotifyHandler) AvatarUpdated(ctx context.Context, arg keybase1.Avat
 	return nil
 }
 
-func (n *teamNotifyHandler) TeamRoleMapChanged(ctx context.Context, version keybase1.UserTeamVersion) error {
-	n.teamRoleMapCh <- version
+// TeamChanged is not sent here: this handler's connection is only on the team
+// channel. Tests of teamChanged listen in process (teamChangedRecorder).
+func (n *teamNotifyHandler) TeamChanged(context.Context, keybase1.TeamChangedArg) error {
 	return nil
 }
 
@@ -1954,106 +1921,107 @@ func TestForceRepollState(t *testing.T) {
 	require.True(t, found)
 }
 
-func TestTeamMetadataUpdateNotifications(t *testing.T) {
+func TestTeamChangedNotifications(t *testing.T) {
 	tt := newTeamTester(t)
 	defer tt.cleanup()
 
 	tt.addUser("alf")
 	tt.addUser("bra")
 	tt.addUser("cha")
+	bra := recordTeamChanged(tt.users[1])
+	cha := recordTeamChanged(tt.users[2])
 
 	parentID, parentName := tt.users[0].createTeam2()
-	_, err := teams.CreateSubteam(context.TODO(), tt.users[0].tc.G, "bb", parentName, keybase1.TeamRole_NONE /* addSelfAs */)
+	subteamID, err := teams.CreateSubteam(context.TODO(), tt.users[0].tc.G, "bb", parentName, keybase1.TeamRole_NONE /* addSelfAs */)
 	require.NoError(t, err)
 	subteamName, err := parentName.Append("bb")
 	require.NoError(t, err)
-	subteamID, err := teams.CreateSubteam(context.TODO(), tt.users[0].tc.G, "cc", subteamName, keybase1.TeamRole_NONE /* addSelfAs */)
+	subsubteamID, err := teams.CreateSubteam(context.TODO(), tt.users[0].tc.G, "cc", subteamName, keybase1.TeamRole_NONE /* addSelfAs */)
 	require.NoError(t, err)
 	subsubteamName, err := subteamName.Append("cc")
 	require.NoError(t, err)
 
-	t.Logf("Start testing metadata updates")
+	t.Logf("Start testing team change notices")
 
 	tt.users[0].addTeamMember(subsubteamName.String(), tt.users[2].username, keybase1.TeamRole_ADMIN)
-	tt.users[2].waitForMetadataUpdateGregor("added to team")
+	cha.waitForTeam(t, "added to team", *subsubteamID, membershipKind)
 
 	tt.users[0].addTeamMember(parentName.String(), tt.users[1].username, keybase1.TeamRole_ADMIN)
-	tt.users[1].waitForMetadataUpdateGregor("added to team")
+	bra.waitForTeam(t, "added to team", parentID, membershipKind)
 
 	subsubteamRename, err := subteamName.Append("cc2")
 	require.NoError(t, err)
 	err = teams.RenameSubteam(context.TODO(), tt.users[0].tc.G, subsubteamName, subsubteamRename)
 	require.NoError(t, err)
-	tt.users[1].waitForMetadataUpdateGregor("team user was an implicit admin of changed name")
-	tt.users[2].waitForMetadataUpdateGregor("team user was an implicit admin of changed name")
+	bra.waitForTeam(t, "team user was an implicit admin of changed name", *subsubteamID, renamedKind)
+	cha.waitForTeam(t, "team user was an admin of changed name", *subsubteamID, renamedKind)
 
 	subteamRename, err := parentName.Append("bb2")
 	require.NoError(t, err)
 	err = teams.RenameSubteam(context.TODO(), tt.users[0].tc.G, subteamName, subteamRename)
 	require.NoError(t, err)
 	// Suboptimality - but it's fine since renames are rare.
-	tt.users[1].waitForMetadataUpdateGregor("team user was an implicit admin of changed name (subteam)")
-	tt.users[1].waitForMetadataUpdateGregor("team user was an implicit admin of changed name (subsubteam)")
-	tt.users[2].waitForMetadataUpdateGregor("parent team of subteam you're in changed name")
+	bra.waitForTeam(t, "team user was an implicit admin of changed name (subteam)", *subteamID, renamedKind)
+	bra.waitFor(t, "team user was an implicit admin of changed name (subsubteam)", renamedKind)
+	cha.waitFor(t, "parent team of subteam you're in changed name", renamedKind)
 
 	tt.users[0].changeTeamMember(parentName.String(), tt.users[1].username, keybase1.TeamRole_OWNER)
-	tt.users[1].waitForMetadataUpdateGregor("now an owner")
+	bra.waitForTeam(t, "now an owner", parentID, membershipKind)
 
-	tt.users[0].teamSetSettings(*subteamID, keybase1.TeamSettings{Open: true, JoinAs: keybase1.TeamRole_READER})
-	tt.users[1].waitForMetadataUpdateGregor("settings change of subteam")
+	tt.users[0].teamSetSettings(*subsubteamID, keybase1.TeamSettings{Open: true, JoinAs: keybase1.TeamRole_READER})
+	bra.waitForTeam(t, "settings change of subsubteam", *subsubteamID, settingsKind)
 
 	_, err = subteamRename.Append("cc2")
 	require.NoError(t, err)
-	tt.users[0].teamSetSettings(*subteamID, keybase1.TeamSettings{Open: true, JoinAs: keybase1.TeamRole_WRITER})
-	tt.users[1].waitForMetadataUpdateGregor("settings change of subsubteam")
-	tt.users[0].teamSetSettings(*subteamID, keybase1.TeamSettings{Open: true, JoinAs: keybase1.TeamRole_READER})
-	tt.users[1].waitForMetadataUpdateGregor("settings change of subsubteam")
+	tt.users[0].teamSetSettings(*subsubteamID, keybase1.TeamSettings{Open: true, JoinAs: keybase1.TeamRole_WRITER})
+	bra.waitForTeam(t, "settings change of subsubteam", *subsubteamID, settingsKind)
+	tt.users[0].teamSetSettings(*subsubteamID, keybase1.TeamSettings{Open: true, JoinAs: keybase1.TeamRole_READER})
+	bra.waitForTeam(t, "settings change of subsubteam", *subsubteamID, settingsKind)
 
 	val := true
 	err = tt.users[0].teamsClient.SetTeamShowcase(context.Background(), keybase1.SetTeamShowcaseArg{
-		TeamID:      *subteamID,
+		TeamID:      *subsubteamID,
 		IsShowcased: &val,
 	})
 	require.NoError(tt.users[0].tc.T, err)
-	tt.users[1].waitForMetadataUpdateGregor("change showcase")
+	bra.waitForTeam(t, "change showcase", *subsubteamID, settingsKind)
 
 	desc := "desc"
 	err = tt.users[0].teamsClient.SetTeamShowcase(context.Background(), keybase1.SetTeamShowcaseArg{
-		TeamID:      *subteamID,
+		TeamID:      *subsubteamID,
 		IsShowcased: &val,
 		Description: &desc,
 	})
 	require.NoError(tt.users[0].tc.T, err)
-	tt.users[1].waitForMetadataUpdateGregor("change showcase")
+	bra.waitForTeam(t, "change showcase", *subsubteamID, settingsKind)
 
 	err = tt.users[0].teamsClient.SetTeamShowcase(context.Background(), keybase1.SetTeamShowcaseArg{
-		TeamID:            *subteamID,
+		TeamID:            *subsubteamID,
 		IsShowcased:       &val,
 		Description:       &desc,
 		AnyMemberShowcase: &val,
 	})
 	require.NoError(tt.users[0].tc.T, err)
-	tt.users[1].waitForMetadataUpdateGregor("change showcase")
+	bra.waitForTeam(t, "change showcase", *subsubteamID, settingsKind)
 
 	newTeamID, newteamName := tt.users[1].createTeam2()
 	require.NoError(t, err)
-	tt.users[1].waitForMetadataUpdateGregor("new team")
+	// the first load of the new team counts its members
+	bra.waitForTeam(t, "new team", "", memberCountKind)
 	tt.users[1].addTeamMember(newteamName.String(), tt.users[0].username, keybase1.TeamRole_OWNER)
-	tt.users[1].waitForMetadataUpdateGregor("added someone to team")
+	bra.waitForTeam(t, "added someone to team", newTeamID, membershipKind)
 
 	tui := &teamsUI{}
 	err = teams.Delete(context.Background(), tt.users[0].tc.G, tui, newTeamID)
 	require.NoError(tt.users[0].tc.T, err)
-	tt.users[1].waitForMetadataUpdateGregor("team deleted")
+	bra.waitForTeam(t, "team deleted", newTeamID, deletedKind)
 
 	err = tt.users[1].teamsClient.SetTeamMemberShowcase(context.Background(), keybase1.SetTeamMemberShowcaseArg{
 		TeamID:      parentID,
 		IsShowcased: true,
 	})
 	require.NoError(tt.users[1].tc.T, err)
-	tt.users[1].waitForMetadataUpdateGregor("change member showcase")
-
-	tt.users[1].waitForMetadataUpdateGregor("change member count from TeamMemberCountCache")
+	bra.waitForTeam(t, "change member showcase", "", memberShowcaseKind)
 }
 
 func TestTeamLoadParentAfterRotateRace(t *testing.T) {
@@ -2100,16 +2068,19 @@ func TestTeamHiddenGenerationRotateRace(t *testing.T) {
 	alice := tt.users[0]
 	bob := tt.users[1]
 	charlie := tt.users[2]
+	bobChanges := recordTeamChanged(bob)
+	charlieChanges := recordTeamChanged(charlie)
 
 	team := alice.createTeam()
 	parentName, err := keybase1.TeamNameFromString(team)
 	require.NoError(t, err)
+	parentID := parentName.ToPrivateTeamID()
 	_, err = teams.CreateSubteam(context.TODO(), alice.tc.G, "bb",
 		parentName, keybase1.TeamRole_NONE /* addSelfAs */)
 	require.NoError(t, err)
 	subteamName, err := parentName.Append("bb")
 	require.NoError(t, err)
-	_, err = teams.CreateSubteam(context.TODO(), alice.tc.G, "cc",
+	subsubteamID, err := teams.CreateSubteam(context.TODO(), alice.tc.G, "cc",
 		subteamName, keybase1.TeamRole_NONE /* addSelfAs */)
 	require.NoError(t, err)
 	subsubteamName, err := subteamName.Append("cc")
@@ -2118,14 +2089,14 @@ func TestTeamHiddenGenerationRotateRace(t *testing.T) {
 	t.Logf("Start testing")
 
 	alice.addTeamMember(subsubteamName.String(), charlie.username, keybase1.TeamRole_ADMIN)
-	charlie.waitForMetadataUpdateGregor("added to team")
+	charlieChanges.waitForTeam(t, "added to team", *subsubteamID, membershipKind)
 
 	alice.addTeamMember(parentName.String(), bob.username, keybase1.TeamRole_ADMIN)
-	bob.waitForMetadataUpdateGregor("added to team")
+	bobChanges.waitForTeam(t, "added to team", parentID, membershipKind)
 
 	alice.removeTeamMember(parentName.String(), bob.username)
-	bob.waitForMetadataUpdateGregor("removed from team")
+	bobChanges.waitForTeam(t, "removed from team", parentID, exitedKind)
 
 	alice.addTeamMember(parentName.String(), bob.username, keybase1.TeamRole_ADMIN)
-	bob.waitForMetadataUpdateGregor("added back")
+	bobChanges.waitForTeam(t, "added back", parentID, membershipKind)
 }

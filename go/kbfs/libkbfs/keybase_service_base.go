@@ -1548,42 +1548,15 @@ func (k *KeybaseServiceBase) TeamChangedByID(ctx context.Context,
 	return nil
 }
 
-// TeamChangedByName implements keybase1.NotifyTeamInterface for
-// KeybaseServiceBase.
-func (k *KeybaseServiceBase) TeamChangedByName(ctx context.Context,
-	arg keybase1.TeamChangedByNameArg,
-) error {
-	// ignore
-	return nil
-}
-
-// TeamDeleted implements keybase1.NotifyTeamInterface for
-// KeybaseServiceBase.
-func (k *KeybaseServiceBase) TeamDeleted(ctx context.Context,
-	teamID keybase1.TeamID,
-) error {
-	return nil
-}
-
-// TeamExit implements keybase1.NotifyTeamInterface for KeybaseServiceBase.
-func (k *KeybaseDaemonRPC) TeamExit(context.Context, keybase1.TeamID) error {
-	return nil
-}
-
-// TeamRoleMapChanged implements keybase1.NotifyTeamInterface for KeybaseServiceBase.
-func (k *KeybaseDaemonRPC) TeamRoleMapChanged(context.Context, keybase1.UserTeamVersion) error {
+// TeamChanged implements keybase1.NotifyTeamInterface for KeybaseServiceBase.
+// KBFS does not subscribe to the teamChanged channel.
+func (k *KeybaseDaemonRPC) TeamChanged(context.Context, keybase1.TeamChangedArg) error {
 	return nil
 }
 
 // NewlyAddedToTeam implements keybase1.NotifyTeamInterface for
 // KeybaseServiceBase.
 func (k *KeybaseDaemonRPC) NewlyAddedToTeam(context.Context, keybase1.TeamID) error {
-	return nil
-}
-
-// TeamMetadataUpdate implements keybase1.NotifyTeamInterface for
-// KeybaseServiceBase.
-func (k *KeybaseDaemonRPC) TeamMetadataUpdate(context.Context) error {
 	return nil
 }
 

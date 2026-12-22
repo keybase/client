@@ -77,11 +77,10 @@ type NotifyListener interface {
 	BadgeState(badgeState keybase1.BadgeState)
 	ReachabilityChanged(r keybase1.Reachability)
 	TeamChangedByID(teamID keybase1.TeamID, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet, latestHiddenSeqno keybase1.Seqno, source keybase1.TeamChangedSource)
-	TeamChangedByName(teamName string, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet, latestHiddenSeqno keybase1.Seqno, source keybase1.TeamChangedSource)
-	TeamDeleted(teamID keybase1.TeamID)
-	TeamRoleMapChanged(version keybase1.UserTeamVersion)
+	// Only in-process listeners (tests) implement TeamChanged; clients get it over their connection.
+	// It runs on the caller, which can be the chat outbox or the role map under its lock: it must not block.
+	TeamChanged(teamID keybase1.TeamID, kinds keybase1.TeamChangedKinds)
 	UserBlocked(b keybase1.UserBlockedBody)
-	TeamExit(teamID keybase1.TeamID)
 	NewlyAddedToTeam(teamID keybase1.TeamID)
 	NewTeamEK(teamID keybase1.TeamID, generation keybase1.EkGeneration)
 	NewTeambotEK(teamID keybase1.TeamID, generation keybase1.EkGeneration)
@@ -90,7 +89,6 @@ type NotifyListener interface {
 	TeambotKeyNeeded(teamID keybase1.TeamID, botUID keybase1.UID, generation keybase1.TeambotKeyGeneration)
 	AvatarUpdated(name string, formats []keybase1.AvatarFormat)
 	DeviceCloneCountChanged(newClones int)
-	TeamMetadataUpdate()
 	CanUserPerformChanged(teamName string)
 	PhoneNumbersChanged(list []keybase1.UserPhoneNumber, category string, phoneNumber keybase1.PhoneNumber)
 	EmailAddressVerified(emailAddress keybase1.EmailAddress)
@@ -221,14 +219,8 @@ func (n *NoopNotifyListener) ReachabilityChanged(r keybase1.Reachability) {}
 func (n *NoopNotifyListener) TeamChangedByID(teamID keybase1.TeamID, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet, latestHiddenSeqno keybase1.Seqno, source keybase1.TeamChangedSource) {
 }
 
-func (n *NoopNotifyListener) TeamChangedByName(teamName string, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet, latestHiddenSeqno keybase1.Seqno, source keybase1.TeamChangedSource) {
+func (n *NoopNotifyListener) TeamChanged(teamID keybase1.TeamID, kinds keybase1.TeamChangedKinds) {
 }
-
-func (n *NoopNotifyListener) TeamDeleted(teamID keybase1.TeamID) {}
-
-func (n *NoopNotifyListener) TeamExit(teamID keybase1.TeamID) {}
-
-func (n *NoopNotifyListener) TeamRoleMapChanged(version keybase1.UserTeamVersion) {}
 
 func (n *NoopNotifyListener) NewTeamEK(teamID keybase1.TeamID, generation keybase1.EkGeneration) {}
 
@@ -248,7 +240,6 @@ func (n *NoopNotifyListener) NewlyAddedToTeam(teamID keybase1.TeamID)           
 func (n *NoopNotifyListener) AvatarUpdated(name string, formats []keybase1.AvatarFormat) {}
 func (n *NoopNotifyListener) DeviceCloneCountChanged(newClones int)                      {}
 
-func (n *NoopNotifyListener) TeamMetadataUpdate()                   {}
 func (n *NoopNotifyListener) CanUserPerformChanged(teamName string) {}
 func (n *NoopNotifyListener) PhoneNumbersChanged(list []keybase1.UserPhoneNumber, category string, phoneNumber keybase1.PhoneNumber) {
 }
@@ -2080,15 +2071,6 @@ func (n *NotifyRouter) HandleReachability(r keybase1.Reachability) {
 	n.G().Log.Debug("- Sent reachability")
 }
 
-// teamID and teamName are not necessarily the same team
-func (n *NotifyRouter) HandleTeamChangedByBothKeys(ctx context.Context,
-	teamID keybase1.TeamID, teamName string, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet,
-	latestHiddenSeqno keybase1.Seqno, latestOffchainSeqno keybase1.Seqno, source keybase1.TeamChangedSource,
-) {
-	n.HandleTeamChangedByID(ctx, teamID, latestSeqno, implicitTeam, changes, latestHiddenSeqno, latestOffchainSeqno, source)
-	n.HandleTeamChangedByName(ctx, teamName, latestSeqno, implicitTeam, changes, latestHiddenSeqno, latestOffchainSeqno, source)
-}
-
 func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 	teamID keybase1.TeamID, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet,
 	latestHiddenSeqno keybase1.Seqno, latestOffchainSeqno keybase1.Seqno, source keybase1.TeamChangedSource,
@@ -2107,11 +2089,18 @@ func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 		Source:              source,
 	}
 
+	// Before teamChangedByID, which waits on every connection that gets it.
+	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{
+		Membership: changes.MembershipChanged,
+		Renamed:    changes.Renamed,
+		Settings:   changes.Misc,
+	})
+
 	var wg sync.WaitGroup
 	n.G().Log.CDebugf(ctx, "+ Sending TeamChangedByID notification (team:%v, seqno:%v, implicit:%v)",
 		teamID, latestSeqno, implicitTeam)
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
-		if n.getNotificationChannels(id).Team {
+		if ch := n.getNotificationChannels(id); ch.Team && !ch.TeamChanged {
 			n.enqueueWG(&wg, id, func() {
 				_ = (keybase1.NotifyTeamClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
@@ -2128,72 +2117,35 @@ func (n *NotifyRouter) HandleTeamChangedByID(ctx context.Context,
 	n.G().Log.CDebugf(ctx, "- Sent TeamChangedByID notification")
 }
 
-func (n *NotifyRouter) HandleTeamChangedByName(ctx context.Context,
-	teamName string, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet,
-	latestHiddenSeqno keybase1.Seqno, latestOffchainSeqno keybase1.Seqno, source keybase1.TeamChangedSource,
+// HandleTeamChanged sends teamChanged, unless no kind is set. An empty teamID
+// goes with the kinds that are not about one team (roleMap, memberShowcase,
+// memberCount).
+func (n *NotifyRouter) HandleTeamChanged(ctx context.Context, teamID keybase1.TeamID,
+	kinds keybase1.TeamChangedKinds,
 ) {
-	if n == nil {
+	if n == nil || kinds == (keybase1.TeamChangedKinds{}) {
 		return
 	}
 
-	arg := keybase1.TeamChangedByNameArg{
-		TeamName:            teamName,
-		LatestSeqno:         latestSeqno,
-		ImplicitTeam:        implicitTeam,
-		Changes:             changes,
-		LatestHiddenSeqno:   latestHiddenSeqno,
-		LatestOffchainSeqno: latestOffchainSeqno,
-		Source:              source,
-	}
-
-	var wg sync.WaitGroup
-	n.G().Log.CDebugf(ctx, "+ Sending TeamChangedByName notification (team:%v, seqno:%v, implicit:%v)",
-		teamName, latestSeqno, implicitTeam)
+	arg := keybase1.TeamChangedArg{TeamID: teamID, Kinds: kinds}
+	n.G().Log.CDebugf(ctx, "+ Sending TeamChanged notification (team:%v, kinds:%+v)", teamID, kinds)
+	// Queued without waiting: each connection's queue keeps them in order, and the role map sends
+	// one per changed team, which would otherwise wait on every client.
 	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
-		if n.getNotificationChannels(id).Team {
-			n.enqueueWG(&wg, id, func() {
+		if n.getNotificationChannels(id).TeamChanged {
+			n.enqueue(id, func() {
 				_ = (keybase1.NotifyTeamClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeamChangedByName(context.Background(), arg)
+				}).TeamChanged(context.Background(), arg)
 			})
 		}
 		return true
 	})
-	wg.Wait()
 
 	n.runListeners(func(listener NotifyListener) {
-		listener.TeamChangedByName(teamName, latestSeqno, implicitTeam, changes, latestHiddenSeqno, source)
+		listener.TeamChanged(teamID, kinds)
 	})
 	n.G().Log.CDebugf(ctx, "- Sent TeamChanged notification")
-}
-
-// TeamMetadataUpdateUnverified is called when a notification is received that
-// affects the teams tab root page.
-func (n *NotifyRouter) HandleTeamMetadataUpdate(ctx context.Context) {
-	if n == nil {
-		return
-	}
-
-	n.G().Log.Debug("+ Sending TeamMetadataUpdate notification")
-	// For all connections we currently have open...
-	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
-		// If the connection wants the `Team` notifications
-		if n.getNotificationChannels(id).Team {
-			// In the background do...
-			n.enqueue(id, func() {
-				// A send of a `TeamListUnverifiedChanged` RPC
-				_ = (keybase1.NotifyTeamClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeamMetadataUpdate(context.Background())
-			})
-		}
-		return true
-	})
-
-	n.runListeners(func(listener NotifyListener) {
-		listener.TeamMetadataUpdate()
-	})
-	n.G().Log.Debug("- Sent TeamMetadata notification")
 }
 
 // HandleCanUserPerformChanged is called when a notification is received from gregor that
@@ -2224,81 +2176,6 @@ func (n *NotifyRouter) HandleCanUserPerformChanged(ctx context.Context, teamName
 		listener.CanUserPerformChanged(teamName)
 	})
 	n.G().Log.Debug("- Sent CanUserPerformChanged notification (team:%v)", teamName)
-}
-
-func (n *NotifyRouter) HandleTeamDeleted(ctx context.Context, teamID keybase1.TeamID) {
-	if n == nil {
-		return
-	}
-
-	var wg sync.WaitGroup
-	n.G().Log.CDebugf(ctx, "+ Sending TeamDeleted notification")
-	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
-		if n.getNotificationChannels(id).Team {
-			n.enqueueWG(&wg, id, func() {
-				_ = (keybase1.NotifyTeamClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeamDeleted(context.Background(), teamID)
-			})
-		}
-		return true
-	})
-	wg.Wait()
-
-	n.runListeners(func(listener NotifyListener) {
-		listener.TeamDeleted(teamID)
-	})
-	n.G().Log.CDebugf(ctx, "- Sent TeamDeleted notification")
-}
-
-func (n *NotifyRouter) HandleTeamExit(ctx context.Context, teamID keybase1.TeamID) {
-	if n == nil {
-		return
-	}
-
-	var wg sync.WaitGroup
-	n.G().Log.CDebugf(ctx, "+ Sending TeamExit notification")
-	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
-		if n.getNotificationChannels(id).Team {
-			n.enqueueWG(&wg, id, func() {
-				_ = (keybase1.NotifyTeamClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeamExit(context.Background(), teamID)
-			})
-		}
-		return true
-	})
-	wg.Wait()
-
-	n.runListeners(func(listener NotifyListener) {
-		listener.TeamExit(teamID)
-	})
-	n.G().Log.CDebugf(ctx, "- Sent TeamExit notification")
-}
-
-func (n *NotifyRouter) HandleTeamRoleMapChanged(ctx context.Context, version keybase1.UserTeamVersion) {
-	if n == nil {
-		return
-	}
-
-	var wg sync.WaitGroup
-	n.G().Log.CDebugf(ctx, "+ Sending TeamRoleMapChanged notification")
-	n.cm.ApplyAll(func(id ConnectionID, xp rpc.Transporter) bool {
-		if n.getNotificationChannels(id).Team {
-			n.enqueueWG(&wg, id, func() {
-				_ = (keybase1.NotifyTeamClient{
-					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).TeamRoleMapChanged(context.Background(), version)
-			})
-		}
-		return true
-	})
-	wg.Wait()
-
-	n.runListeners(func(listener NotifyListener) {
-		listener.TeamRoleMapChanged(version)
-	})
-	n.G().Log.CDebugf(ctx, "- Sent TeamRoleMapChanged notification (version %d)", version)
 }
 
 func (n *NotifyRouter) HandleUserBlocked(ctx context.Context, b keybase1.UserBlockedBody) {
@@ -2347,9 +2224,6 @@ func (n *NotifyRouter) HandleTeamAbandoned(ctx context.Context, teamID keybase1.
 	})
 	wg.Wait()
 
-	n.runListeners(func(listener NotifyListener) {
-		listener.TeamExit(teamID)
-	})
 	n.G().Log.CDebugf(ctx, "- Sent TeamAbandoned notification")
 }
 

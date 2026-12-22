@@ -43,6 +43,9 @@ protocol notifyCtl {
     boolean allowChatNotifySkips;
     boolean chatarchive;
     boolean devicehistory;
+    // NotifyTeam.teamChanged. A connection that sets it does not get
+    // teamChangedByID.
+    boolean teamChanged;
   }
 
   void setNotifications(NotificationChannels channels);

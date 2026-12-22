@@ -1023,10 +1023,6 @@ func (l *TeamLoader) load2InnerLockedRetry(ctx context.Context, arg load2ArgT) (
 		notifyCtx := context.WithoutCancel(mctx.Ctx())
 		go l.G().NotifyRouter.HandleTeamChangedByID(notifyCtx, chain.GetID(), chain.GetLatestSeqno(),
 			chain.IsImplicit(), changeSet, chain.GetLatestHiddenSeqno(), keybase1.Seqno(0), keybase1.TeamChangedSource_LOCAL_RENAME)
-		go l.G().NotifyRouter.HandleTeamChangedByName(notifyCtx, cachedName.String(), chain.GetLatestSeqno(),
-			chain.IsImplicit(), changeSet, chain.GetLatestHiddenSeqno(), keybase1.Seqno(0), keybase1.TeamChangedSource_LOCAL_RENAME)
-		go l.G().NotifyRouter.HandleTeamChangedByName(notifyCtx, newName.String(), chain.GetLatestSeqno(),
-			chain.IsImplicit(), changeSet, chain.GetLatestHiddenSeqno(), keybase1.Seqno(0), keybase1.TeamChangedSource_LOCAL_RENAME)
 	}
 
 	// Check request constraints

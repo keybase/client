@@ -907,3 +907,20 @@ func (t *tlfIDToTeamIDMap) LookupTLFID(mctx libkb.MetaContext, teamID keybase1.T
 }
 
 var tlfIDToTeamID = newTlfIDToTeamIDMap()
+
+// notifyTeamChannelsChanged sends teamChanged (channels) after this device
+// creates, deletes, renames or re-describes a team channel: the team sigchain
+// does not change, so nothing else tells the team's listeners.
+func notifyTeamChannelsChanged(ctx context.Context, g *globals.Context,
+	membersType chat1.ConversationMembersType, topicType chat1.TopicType, tlfID chat1.TLFID,
+) {
+	if membersType != chat1.ConversationMembersType_TEAM || topicType != chat1.TopicType_CHAT {
+		return
+	}
+	teamID, err := keybase1.TeamIDFromString(tlfID.String())
+	if err != nil {
+		g.GetLog().CDebugf(ctx, "notifyTeamChannelsChanged: bad team ID %s: %v", tlfID, err)
+		return
+	}
+	g.NotifyRouter.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{Channels: true})
+}
