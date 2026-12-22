@@ -7,7 +7,13 @@ import {useEngineActionListener} from '@/engine/action-listener'
 import {useNotifState} from '@/stores/notifications'
 import isEqual from 'lodash/isEqual'
 import {clientID as fsClientID, subscribeToStatus} from './client'
-import {FsDaemonProvider, useFsDaemonActions, useFsSubscriptionGeneration, useKbfsDaemonStatus} from './daemon'
+import {
+  FsDaemonProvider,
+  useFsConnectionGeneration,
+  useFsDaemonActions,
+  useFsSubscriptionGeneration,
+  useKbfsDaemonStatus,
+} from './daemon'
 import {useFsErrorActionOrThrow} from './error-state'
 import {rpcPathToPath} from './rpc-state'
 
@@ -20,6 +26,7 @@ type FsStatusState = {
 
 const makeEmptyUploads = (): T.FS.Uploads => ({
   endEstimate: undefined,
+  syncingFilePaths: [],
   syncingPaths: new Set(),
   totalSyncingBytes: 0,
   writingToJournal: new Map(),
@@ -36,14 +43,6 @@ const emptyFsStatusState = makeInitialFsStatusState()
 
 const FsOverallSyncStatusContext = React.createContext<T.FS.OverallSyncStatus | undefined>(undefined)
 const FsUploadStatusContext = React.createContext<T.FS.Uploads | undefined>(undefined)
-
-export const getJournalWaitDuration = (endEstimate: number | undefined, lower: number, upper: number): number => {
-  if (!endEstimate) {
-    return upper
-  }
-  const diff = endEstimate - Date.now()
-  return diff < lower ? lower : diff > upper ? upper : diff
-}
 
 const loadUploadStatusImpl = async (
   generation: number,
@@ -88,32 +87,47 @@ const loadUploadStatusImpl = async (
   }
 }
 
-const pollJournalStatusImpl = async (
-  generation: number,
-  isCurrentGeneration: (generation: number) => boolean,
-  journalUpdate: (
-    syncingPaths: ReadonlyArray<T.FS.Path>,
-    totalSyncingBytes: number,
-    endEstimate?: number
-  ) => void,
+type JournalUpdate = (
+  syncingPaths: ReadonlyArray<T.FS.Path>,
+  syncingFilePaths: ReadonlyArray<T.FS.Path>,
+  totalSyncingBytes: number,
+  endEstimate?: number
+) => void
+
+type JournalStatusRequest = {dirty: boolean; generation: number}
+
+const runJournalStatusRequest = async (
+  request: JournalStatusRequest,
+  isCurrentGeneration: () => boolean,
+  journalUpdate: JournalUpdate,
+  onError: () => void,
   onDone: () => void
 ) => {
   try {
-    while (isCurrentGeneration(generation)) {
-      const {syncingPaths, totalSyncingBytes, endEstimate} =
-        await T.RPCGen.SimpleFSSimpleFSSyncStatusRpcPromise({
-          filter: T.RPCGen.ListFilter.filterSystemHidden,
-        })
-      if (!isCurrentGeneration(generation)) {
-        return
+    while (request.dirty && isCurrentGeneration()) {
+      request.dirty = false
+      try {
+        const {syncingPaths, syncingFilePaths, totalSyncingBytes, endEstimate} =
+          await T.RPCGen.SimpleFSSimpleFSSyncStatusRpcPromise({
+            filter: T.RPCGen.ListFilter.filterSystemHidden,
+          })
+        if (!isCurrentGeneration()) {
+          return
+        }
+        journalUpdate(
+          (syncingPaths || []).map(T.FS.stringToPath),
+          (syncingFilePaths ?? []).map(T.FS.stringToPath),
+          totalSyncingBytes,
+          endEstimate ?? undefined
+        )
+        useNotifState.getState().dispatch.badgeApp('kbfsUploading', totalSyncingBytes > 0 || !!syncingPaths?.length)
+      } catch {
+        if (!isCurrentGeneration()) {
+          return
+        }
+        useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
+        onError()
       }
-      journalUpdate((syncingPaths || []).map(T.FS.stringToPath), totalSyncingBytes, endEstimate ?? undefined)
-
-      if (totalSyncingBytes <= 0 && !syncingPaths?.length) {
-        break
-      }
-      useNotifState.getState().dispatch.badgeApp('kbfsUploading', true)
-      await C.timeoutPromise(getJournalWaitDuration(endEstimate || undefined, 100, 4000))
     }
   } finally {
     onDone()
@@ -122,6 +136,7 @@ const pollJournalStatusImpl = async (
 
 const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
+  const connectionGeneration = useFsConnectionGeneration()
   const {checkKbfsDaemonRpcStatus} = useFsDaemonActions()
   const errorToActionOrThrow = useFsErrorActionOrThrow()
   const subscriptionErrorToActionOrThrow = React.useEffectEvent((error: unknown) => {
@@ -132,14 +147,13 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   const fsStatusStateRef = React.useRef(fsStatusState)
   const currentGeneration = useFsSubscriptionGeneration()
   const generationRef = React.useRef(currentGeneration)
-  const pollJournalStatusPollingRef = React.useRef(false)
+  const journalStatusRequestRef = React.useRef<JournalStatusRequest | undefined>(undefined)
 
   React.useEffect(() => {
     generationRef.current = currentGeneration
     connectedRef.current = connected
     return () => {
       connectedRef.current = false
-      pollJournalStatusPollingRef.current = false
       useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
     }
   }, [connected, currentGeneration])
@@ -189,13 +203,21 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   })
 
   const journalUpdate = React.useEffectEvent(
-    (syncingPaths: ReadonlyArray<T.FS.Path>, totalSyncingBytes: number, endEstimate?: number) => {
+    (
+      syncingPaths: ReadonlyArray<T.FS.Path>,
+      syncingFilePaths: ReadonlyArray<T.FS.Path>,
+      totalSyncingBytes: number,
+      endEstimate?: number
+    ) => {
       setFsStatusState(s => {
         const currentState = getStatusStateForCurrentGeneration(s)
         return C.produce(currentState, draft => {
           const sp = new Set(syncingPaths)
           if (!isEqual(sp, currentState.uploads.syncingPaths)) {
             draft.uploads.syncingPaths = T.castDraft(sp)
+          }
+          if (!isEqual(syncingFilePaths, currentState.uploads.syncingFilePaths)) {
+            draft.uploads.syncingFilePaths = T.castDraft(syncingFilePaths)
           }
           draft.uploads.totalSyncingBytes = totalSyncingBytes
           draft.uploads.endEstimate = endEstimate
@@ -204,20 +226,30 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
     }
   )
 
-  const pollJournalStatus = React.useEffectEvent(() => {
-    if (pollJournalStatusPollingRef.current || !connectedRef.current) {
+  // One read at a time: a notice during a read marks it dirty, and a dirty read runs once more
+  // when it finishes, so a slow service never has more than one read in flight and no notice is lost.
+  const loadJournalStatus = React.useEffectEvent(() => {
+    const generation = generationRef.current
+    const inFlight = journalStatusRequestRef.current
+    if (inFlight?.generation === generation) {
+      inFlight.dirty = true
       return
     }
-    pollJournalStatusPollingRef.current = true
-    const generation = generationRef.current
-
+    const request = {dirty: true, generation}
+    journalStatusRequestRef.current = request
+    const isCurrent = () => isCurrentGeneration(generation)
     C.ignorePromise(
-      pollJournalStatusImpl(generation, isCurrentGeneration, journalUpdate, () => {
-        if (!isCurrentGeneration(generation)) return
-        pollJournalStatusPollingRef.current = false
-        useNotifState.getState().dispatch.badgeApp('kbfsUploading', false)
-        checkKbfsDaemonRpcStatus()
-      })
+      runJournalStatusRequest(
+        request,
+        isCurrent,
+        journalUpdate,
+        checkKbfsDaemonRpcStatus,
+        () => {
+          if (journalStatusRequestRef.current === request) {
+            journalStatusRequestRef.current = undefined
+          }
+        }
+      )
     )
   })
 
@@ -272,19 +304,19 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
   })
 
   React.useEffect(() => {
-    if (!connected) {
+    if (!connected || connectionGeneration === undefined) {
       return
     }
     const {settings, uploadStatus, journalStatus} = T.RPCGen.SubscriptionTopic
     const stopSettings = subscribeToStatus(settings, loadSettings, subscriptionErrorToActionOrThrow)
     const stopUploads = subscribeToStatus(uploadStatus, loadUploadStatus, subscriptionErrorToActionOrThrow)
-    const stopJournal = subscribeToStatus(journalStatus, pollJournalStatus, subscriptionErrorToActionOrThrow)
+    const stopJournal = subscribeToStatus(journalStatus, loadJournalStatus, subscriptionErrorToActionOrThrow)
     return () => {
       stopSettings()
       stopUploads()
       stopJournal()
     }
-  }, [connected, currentGeneration])
+  }, [connected, connectionGeneration, currentGeneration])
 
   useEngineActionListener(
     'keybase.1.NotifyFS.FSOverallSyncStatusChanged',
@@ -303,7 +335,7 @@ const FsStatusDataProvider = ({children}: {children: React.ReactNode}) => {
       }
       switch (topic) {
         case T.RPCGen.SubscriptionTopic.journalStatus:
-          pollJournalStatus()
+          loadJournalStatus()
           break
         case T.RPCGen.SubscriptionTopic.uploadStatus:
           loadUploadStatus()

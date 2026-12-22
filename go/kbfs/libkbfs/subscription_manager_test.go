@@ -117,13 +117,13 @@ func TestSubscriptionManagerSubscribePath(t *testing.T) {
 
 	sid1, sid2 := SubscriptionID("sid1"), SubscriptionID("sid2")
 
-	t.Logf("Subscribe to CHILDREN at TLF root using sid1, and create a file. We should get a notification.")
+	t.Logf("Subscribe to CHILDREN at TLF root using sid1, and create a file. We should get a notification for the create, and may get another for the file's sync.")
 	err = sm.SubscribePath(ctx, sid1, "/keybase/private/jdoe",
 		keybase1.PathSubscriptionTopic_CHILDREN, nil)
 	require.NoError(t, err)
 	notifier.EXPECT().OnPathChange(testSubscriptionManagerClientID,
 		[]SubscriptionID{sid1}, "/keybase/private/jdoe",
-		[]keybase1.PathSubscriptionTopic{keybase1.PathSubscriptionTopic_CHILDREN})
+		[]keybase1.PathSubscriptionTopic{keybase1.PathSubscriptionTopic_CHILDREN}).MinTimes(1)
 	fileNode, _, err := config.KBFSOps().CreateFile(ctx, rootNode, rootNode.ChildName("file"), false, NoExcl)
 	require.NoError(t, err)
 	err = config.KBFSOps().SyncAll(ctx, rootNode.GetFolderBranch())
@@ -431,10 +431,6 @@ func testStopDuringSubscribeLookup(
 	require.Zero(t, sids)
 	require.Zero(t, count)
 	require.False(t, smRegisteredOn(fbo, sm))
-
-	err = sm.SubscribePath(ctx, "sid1", "/keybase/private/jdoe",
-		keybase1.PathSubscriptionTopic_CHILDREN, nil)
-	require.NoError(t, err)
 }
 
 func TestSubscriptionManagerUnsubscribeDuringSubscribeLookup(t *testing.T) {
@@ -768,4 +764,205 @@ func TestSubscriptionManagerPollRegisterFailureRollsBack(t *testing.T) {
 	sm.subscribeLock.Unlock()
 	require.Zero(t, n)
 	require.False(t, smRegisteredOn(fbo, sm))
+}
+
+func makeSubscriptionTestTLF(t *testing.T, config Config) (
+	ctx context.Context, rootNode Node, fileNode Node,
+) {
+	ctx, err := libcontext.NewContextWithCancellationDelayer(
+		libcontext.NewContextReplayable(
+			t.Context(), func(c context.Context) context.Context {
+				return c
+			}))
+	require.NoError(t, err)
+	tlfHandle, err := GetHandleFromFolderNameAndType(
+		ctx, config.KBPKI(), config.MDOps(), config, "jdoe", tlf.Private)
+	require.NoError(t, err)
+	rootNode, _, err = config.KBFSOps().GetOrCreateRootNode(
+		ctx, tlfHandle, data.MasterBranch)
+	require.NoError(t, err)
+	dirNode, _, err := config.KBFSOps().CreateDir(
+		ctx, rootNode, rootNode.ChildName("dir"))
+	require.NoError(t, err)
+	fileNode, _, err = config.KBFSOps().CreateFile(
+		ctx, dirNode, dirNode.ChildName("file"), false, NoExcl)
+	require.NoError(t, err)
+	err = config.KBFSOps().SyncAll(ctx, rootNode.GetFolderBranch())
+	require.NoError(t, err)
+	return ctx, rootNode, fileNode
+}
+
+// A write to a file changes the file's stat, and its parent's listing and own
+// entry, but nothing a CHILDREN subscription to the file covers.
+func TestSubscriptionManagerReportsOnlyChangedTopics(t *testing.T) {
+	config, sm, notifier, finish := initSubscriptionManagerTest(t)
+	defer finish()
+	ctx, rootNode, fileNode := makeSubscriptionTestTLF(t, config)
+
+	notified := make(chan struct{}, 10)
+	// The mock notifier fails the test on any other OnPathChange.
+	notifier.EXPECT().OnPathChange(testSubscriptionManagerClientID,
+		sliceMatcherNoOrder{[]SubscriptionID{"sid1", "sid2"}},
+		"/keybase/private/jdoe/dir",
+		sliceMatcherNoOrder{[]keybase1.PathSubscriptionTopic{
+			keybase1.PathSubscriptionTopic_STAT,
+			keybase1.PathSubscriptionTopic_CHILDREN,
+		}}).Do(func(SubscriptionManagerClientID, []SubscriptionID, string,
+		[]keybase1.PathSubscriptionTopic,
+	) {
+		notified <- struct{}{}
+	}).MinTimes(1)
+	err := sm.SubscribePath(ctx, "sid1", "/keybase/private/jdoe/dir",
+		keybase1.PathSubscriptionTopic_STAT, nil)
+	require.NoError(t, err)
+	err = sm.SubscribePath(ctx, "sid2", "/keybase/private/jdoe/dir",
+		keybase1.PathSubscriptionTopic_CHILDREN, nil)
+	require.NoError(t, err)
+	err = sm.SubscribePath(ctx, "sid3", "/keybase/private/jdoe/dir/file",
+		keybase1.PathSubscriptionTopic_CHILDREN, nil)
+	require.NoError(t, err)
+
+	err = config.KBFSOps().Write(ctx, fileNode, []byte("hello"), 0)
+	require.NoError(t, err)
+	err = config.KBFSOps().SyncAll(ctx, rootNode.GetFolderBranch())
+	require.NoError(t, err)
+	recvWithin(t, notified, "parent notification")
+	sm.Unsubscribe(ctx, "sid1")
+	sm.Unsubscribe(ctx, "sid2")
+	sm.Unsubscribe(ctx, "sid3")
+}
+
+// The TLF root is the parent of a top-level file.
+func TestSubscriptionManagerTopLevelFileEditNotifiesRoot(t *testing.T) {
+	config, sm, notifier, finish := initSubscriptionManagerTest(t)
+	defer finish()
+	ctx, rootNode, _ := makeSubscriptionTestTLF(t, config)
+	fileNode, _, err := config.KBFSOps().CreateFile(
+		ctx, rootNode, rootNode.ChildName("top"), false, NoExcl)
+	require.NoError(t, err)
+	err = config.KBFSOps().SyncAll(ctx, rootNode.GetFolderBranch())
+	require.NoError(t, err)
+
+	notified := make(chan struct{}, 10)
+	notifier.EXPECT().OnPathChange(testSubscriptionManagerClientID,
+		[]SubscriptionID{"sid1"}, "/keybase/private/jdoe",
+		[]keybase1.PathSubscriptionTopic{
+			keybase1.PathSubscriptionTopic_CHILDREN,
+		}).Do(func(SubscriptionManagerClientID, []SubscriptionID, string,
+		[]keybase1.PathSubscriptionTopic,
+	) {
+		notified <- struct{}{}
+	}).MinTimes(1)
+	err = sm.SubscribePath(ctx, "sid1", "/keybase/private/jdoe",
+		keybase1.PathSubscriptionTopic_CHILDREN, nil)
+	require.NoError(t, err)
+
+	err = config.KBFSOps().Write(ctx, fileNode, []byte("hello"), 0)
+	require.NoError(t, err)
+	err = config.KBFSOps().SyncAll(ctx, rootNode.GetFolderBranch())
+	require.NoError(t, err)
+	recvWithin(t, notified, "root notification")
+	sm.Unsubscribe(ctx, "sid1")
+}
+
+// A raised rate limit replaces the debouncer, dropping any notification the
+// old one was holding back; the topics it was for must still go out.
+func TestSubscriptionManagerRaisedLimitKeepsPendingTopics(t *testing.T) {
+	config, sm, notifier, finish := initSubscriptionManagerTest(t)
+	defer finish()
+	ctx, _, fileNode := makeSubscriptionTestTLF(t, config)
+	const filePath = "/keybase/private/jdoe/dir/file"
+
+	first := make(chan struct{}, 10)
+	notifier.EXPECT().OnPathChange(testSubscriptionManagerClientID,
+		[]SubscriptionID{"sid1"}, filePath,
+		[]keybase1.PathSubscriptionTopic{
+			keybase1.PathSubscriptionTopic_STAT,
+		}).Do(func(SubscriptionManagerClientID, []SubscriptionID, string,
+		[]keybase1.PathSubscriptionTopic,
+	) {
+		first <- struct{}{}
+	}).Times(1)
+	interval := time.Minute
+	err := sm.SubscribePath(ctx, "sid1", filePath,
+		keybase1.PathSubscriptionTopic_STAT, &interval)
+	require.NoError(t, err)
+	observer := sm.(Observer)
+	observer.LocalChange(ctx, fileNode, WriteRange{})
+	recvWithin(t, first, "first notification")
+
+	// Held back by the one-a-minute limit.
+	observer.LocalChange(ctx, fileNode, WriteRange{})
+
+	second := make(chan struct{}, 10)
+	notifier.EXPECT().OnPathChange(testSubscriptionManagerClientID,
+		sliceMatcherNoOrder{[]SubscriptionID{"sid1", "sid2"}}, filePath,
+		[]keybase1.PathSubscriptionTopic{
+			keybase1.PathSubscriptionTopic_STAT,
+		}).Do(func(SubscriptionManagerClientID, []SubscriptionID, string,
+		[]keybase1.PathSubscriptionTopic,
+	) {
+		second <- struct{}{}
+	}).Times(1)
+	err = sm.SubscribePath(ctx, "sid2", filePath,
+		keybase1.PathSubscriptionTopic_STAT, nil)
+	require.NoError(t, err)
+	recvWithin(t, second, "held-back notification")
+	sm.Unsubscribe(ctx, "sid1")
+	sm.Unsubscribe(ctx, "sid2")
+}
+
+// The same holds for a non-path topic.
+func TestSubscriptionManagerRaisedLimitKeepsHeldNonPathChange(t *testing.T) {
+	config, sm, notifier, finish := initSubscriptionManagerTest(t)
+	defer finish()
+	ctx := t.Context()
+	topic := keybase1.SubscriptionTopic_JOURNAL_STATUS
+	publisher := config.SubscriptionManagerPublisher()
+
+	notified := make(chan struct{}, 10)
+	record := func(
+		SubscriptionManagerClientID, []SubscriptionID, keybase1.SubscriptionTopic,
+	) {
+		notified <- struct{}{}
+	}
+	notifier.EXPECT().OnNonPathChange(testSubscriptionManagerClientID,
+		[]SubscriptionID{"sid1"}, topic).Do(record).Times(1)
+	interval := time.Minute
+	err := sm.SubscribeNonPath(ctx, "sid1", topic, &interval)
+	require.NoError(t, err)
+	publisher.PublishChange(topic)
+	recvWithin(t, notified, "first notification")
+
+	// Held back by the one-a-minute limit.
+	publisher.PublishChange(topic)
+
+	notifier.EXPECT().OnNonPathChange(testSubscriptionManagerClientID,
+		sliceMatcherNoOrder{[]SubscriptionID{"sid1", "sid2"}}, topic).
+		Do(record).Times(1)
+	err = sm.SubscribeNonPath(ctx, "sid2", topic, nil)
+	require.NoError(t, err)
+	recvWithin(t, notified, "held-back notification")
+}
+
+func TestSubscriptionManagerRefusesSubscribeAfterShutdown(t *testing.T) {
+	config, smi, _, finish := initSubscriptionManagerTest(t)
+	defer finish()
+	sm := smi.(*subscriptionManager)
+	ctx, _, _ := makeSubscriptionTestTLF(t, config)
+
+	sm.Shutdown(ctx)
+	// One path with a folderBranch, and one that would poll for it.
+	for _, path := range []string{
+		"/keybase/private/jdoe", "/keybase/public/jdoe",
+	} {
+		err := sm.SubscribePath(ctx, "sid1", path,
+			keybase1.PathSubscriptionTopic_CHILDREN, nil)
+		require.Error(t, err, path)
+	}
+	err := sm.SubscribeNonPath(
+		ctx, "sid1", keybase1.SubscriptionTopic_JOURNAL_STATUS, nil)
+	require.Error(t, err)
+	require.Zero(t, smPathSubscriptionCount(sm))
+	require.Empty(t, sm.folderBranchPollerCancelers)
 }

@@ -2108,6 +2108,132 @@ func testTLFJournalSingleOpPersistentFlushErr(
 		"waitForCompleteFlush spun: %d flush attempts in %s", attempts, window)
 }
 
+// recordingPublisher records the subscription topics a tlfJournal publishes.
+// onPublish, when set, runs inside PublishChange, which tlfJournal calls
+// with journalLock held.
+type recordingPublisher struct {
+	lock      sync.Mutex
+	topics    []keybase1.SubscriptionTopic
+	onPublish func(keybase1.SubscriptionTopic)
+}
+
+func (p *recordingPublisher) PublishChange(topic keybase1.SubscriptionTopic) {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	p.topics = append(p.topics, topic)
+	if p.onPublish != nil {
+		p.onPublish(topic)
+	}
+}
+
+func (p *recordingPublisher) count(topic keybase1.SubscriptionTopic) int {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	n := 0
+	for _, t := range p.topics {
+		if t == topic {
+			n++
+		}
+	}
+	return n
+}
+
+func testTLFJournalPublishesJournalStatusOnMDPut(
+	t *testing.T, ver kbfsmd.MetadataVer,
+) {
+	tempdir, config, ctx, cancel, tlfJournal, delegate := setupTLFJournalTest(t, ver, TLFJournalBackgroundWorkPaused)
+	defer teardownTLFJournalTest(
+		ctx, tempdir, config, cancel, tlfJournal, delegate)
+
+	publisher := &recordingPublisher{}
+	config.subscriptionManagerPublisher = publisher
+
+	// The unflushed paths come from the MD journal, so a status
+	// reader must hear about a new revision.
+	putOneMD(ctx, config, tlfJournal)
+	require.Equal(t, 1,
+		publisher.count(keybase1.SubscriptionTopic_JOURNAL_STATUS))
+}
+
+func testTLFJournalPublishesJournalStatusOnMDFlush(
+	t *testing.T, ver kbfsmd.MetadataVer,
+) {
+	tempdir, config, ctx, cancel, tlfJournal, delegate := setupTLFJournalTest(t, ver, TLFJournalBackgroundWorkPaused)
+	defer teardownTLFJournalTest(
+		ctx, tempdir, config, cancel, tlfJournal, delegate)
+
+	md := config.makeMD(kbfsmd.Revision(10), kbfsmd.FakeID(1))
+	_, err := tlfJournal.putMD(ctx, md, tlfJournal.key, nil)
+	require.NoError(t, err)
+
+	var mdserver shimMDServer
+	config.mdserver = &mdserver
+	publisher := &recordingPublisher{}
+	var mdLengthsAtPublish []uint64
+	publisher.onPublish = func(topic keybase1.SubscriptionTopic) {
+		if topic == keybase1.SubscriptionTopic_JOURNAL_STATUS {
+			mdLengthsAtPublish = append(
+				mdLengthsAtPublish, tlfJournal.mdJournal.length())
+		}
+	}
+	config.subscriptionManagerPublisher = publisher
+
+	err = tlfJournal.flush(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), tlfJournal.mdJournal.length())
+
+	// The last status published must show the flushed MD journal, or
+	// a reader that refetches on notification keeps showing the
+	// revision as unflushed.
+	require.NotEmpty(t, mdLengthsAtPublish)
+	require.Equal(t, uint64(0),
+		mdLengthsAtPublish[len(mdLengthsAtPublish)-1])
+}
+
+// Journal status is republished while the journal holds unflushed bytes,
+// whatever the journal is doing (paused here), and not otherwise.
+func testTLFJournalRepublishesStatusWhileUnflushed(
+	t *testing.T, ver kbfsmd.MetadataVer,
+) {
+	tempdir, config, ctx, cancel, tlfJournal, delegate := setupTLFJournalTest(t, ver, TLFJournalBackgroundWorkPaused)
+	defer teardownTLFJournalTest(
+		ctx, tempdir, config, cancel, tlfJournal, delegate)
+
+	publisher := &recordingPublisher{}
+	config.subscriptionManagerPublisher = publisher
+	tlfJournal.statusInterval = 20 * time.Millisecond
+	count := func() int {
+		return publisher.count(keybase1.SubscriptionTopic_JOURNAL_STATUS)
+	}
+	armed := func() bool {
+		tlfJournal.journalLock.RLock()
+		defer tlfJournal.journalLock.RUnlock()
+		return tlfJournal.statusTimer != nil
+	}
+	requireQuiet := func(when string) {
+		n := count()
+		time.Sleep(100 * time.Millisecond)
+		require.Equal(t, n, count(), "published %s", when)
+	}
+	require.False(t, armed(), "armed with nothing unflushed")
+
+	putBlock(ctx, t, config, tlfJournal, []byte{1, 2, 3, 4})
+	n := count()
+	require.Eventually(t, func() bool { return count() >= n+3 },
+		5*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, tlfJournal.flush(ctx))
+	require.Eventually(t, func() bool { return !armed() },
+		5*time.Second, 10*time.Millisecond)
+	requireQuiet("after the flush")
+
+	putBlock(ctx, t, config, tlfJournal, []byte{5, 6, 7, 8})
+	require.True(t, armed())
+	tlfJournal.shutdown(ctx)
+	require.False(t, armed(), "armed after shutdown")
+	requireQuiet("after shutdown")
+}
+
 func TestTLFJournal(t *testing.T) {
 	tests := []func(*testing.T, kbfsmd.MetadataVer){
 		testTLFJournalBasic,
@@ -2142,6 +2268,9 @@ func TestTLFJournal(t *testing.T) {
 		testTLFJournalFirstRevNoSquash,
 		testTLFJournalSingleOp,
 		testTLFJournalSingleOpPersistentFlushErr,
+		testTLFJournalPublishesJournalStatusOnMDPut,
+		testTLFJournalPublishesJournalStatusOnMDFlush,
+		testTLFJournalRepublishesStatusWhileUnflushed,
 	}
 	runTestsOverMetadataVers(t, "testTLFJournal", tests)
 }

@@ -126,14 +126,16 @@ type TLFJournalStatus struct {
 	// The byte counters below are signed because
 	// os.FileInfo.Size() is signed. The file counter is signed
 	// for consistency.
-	StoredBytes     int64
-	StoredFiles     int64
-	UnflushedBytes  int64
-	UnflushedPaths  []string
-	EndEstimate     *time.Time
-	QuotaUsedBytes  int64
-	QuotaLimitBytes int64
-	LastFlushErr    string `json:",omitempty"`
+	StoredBytes    int64
+	StoredFiles    int64
+	UnflushedBytes int64
+	UnflushedPaths []string
+	// UnflushedFilePaths: see JournalManagerStatus.
+	UnflushedFilePaths []string `json:"-"`
+	EndEstimate        *time.Time
+	QuotaUsedBytes     int64
+	QuotaLimitBytes    int64
+	LastFlushErr       string `json:",omitempty"`
 }
 
 // TLFJournalBackgroundWorkStatus indicates whether a journal should
@@ -229,6 +231,10 @@ type flushContext struct {
 func defaultFlushContext() flushContext {
 	return flushContext{priorityForPut: keybase1.MDPriorityNormal}
 }
+
+// journalStatusInterval is how often a journal with unflushed bytes
+// republishes JOURNAL_STATUS.
+const journalStatusInterval = 4 * time.Second
 
 // A tlfJournal contains all the journals for a (TLF, user, device)
 // tuple and controls the synchronization between the objects that are
@@ -332,6 +338,9 @@ type tlfJournal struct {
 	currBytesFlushing   int64
 	currFlushStarted    time.Time
 	needInfoFile        bool
+	// Nil unless a republish is scheduled; see armStatusTimerLocked.
+	statusTimer    *time.Timer
+	statusInterval time.Duration
 
 	bwDelegate tlfJournalBWDelegate
 }
@@ -487,6 +496,7 @@ func makeTLFJournal(
 		unflushedPaths:       &unflushedPathCache{},
 		flushingBlocks:       make(map[kbfsblock.ID]bool),
 		bytesPerSecEstimate:  ewma.NewMovingAverage(),
+		statusInterval:       journalStatusInterval,
 		bwDelegate:           bwDelegate,
 	}
 
@@ -527,6 +537,10 @@ func makeTLFJournal(
 	availableBytes, availableFiles := j.diskLimiter.onJournalEnable(
 		ctx, storedBytes, unflushedBytes, storedFiles, j.chargedTo)
 
+	j.journalLock.Lock()
+	j.armStatusTimerLocked()
+	j.journalLock.Unlock()
+
 	retry := backoff.NewExponentialBackOff()
 	retry.MaxElapsedTime = 0
 	go j.doBackgroundWorkLoop(bws, retry)
@@ -538,6 +552,27 @@ func makeTLFJournal(
 		"Enabled journal for %s (stored bytes=%d/files=%d, available bytes=%d/files=%d) with path %s",
 		tlfID, storedBytes, storedFiles, availableBytes, availableFiles, dir)
 	return j, nil
+}
+
+// armStatusTimerLocked schedules a republish of JOURNAL_STATUS if there are
+// unflushed bytes and none is scheduled yet: the status's end estimate moves
+// with the clock while those bytes wait, even when nothing else publishes.
+func (j *tlfJournal) armStatusTimerLocked() {
+	if j.statusTimer == nil && j.blockJournal.getUnflushedBytes() > 0 {
+		j.statusTimer = time.AfterFunc(j.statusInterval, j.republishStatus)
+	}
+}
+
+func (j *tlfJournal) republishStatus() {
+	j.journalLock.Lock()
+	defer j.journalLock.Unlock()
+	j.statusTimer = nil
+	if j.checkEnabledLocked() != nil || j.blockJournal.getUnflushedBytes() == 0 {
+		return
+	}
+	j.config.SubscriptionManagerPublisher().PublishChange(
+		keybase1.SubscriptionTopic_JOURNAL_STATUS)
+	j.armStatusTimerLocked()
 }
 
 func (j *tlfJournal) signalWork() {
@@ -1544,6 +1579,8 @@ func (j *tlfJournal) doOnMDFlushAndRemoveFlushedMDEntry(ctx context.Context,
 		j.needInfoFile = true
 	}
 
+	j.config.SubscriptionManagerPublisher().PublishChange(
+		keybase1.SubscriptionTopic_JOURNAL_STATUS)
 	return nil
 }
 
@@ -1939,13 +1976,18 @@ func (j *tlfJournal) getJournalStatusWithPaths(ctx context.Context,
 			"trying again to get the status")
 	}
 
-	pathsSeen := make(map[string]bool)
+	// A path is a file if any revision shows it is one; another
+	// revision may only touch its mtime, which can't tell.
+	pathIsFile := make(map[string]bool)
 	for _, revPaths := range unflushedPaths {
-		for path := range revPaths {
-			if !pathsSeen[path] {
-				jStatus.UnflushedPaths = append(jStatus.UnflushedPaths, path)
-				pathsSeen[path] = true
-			}
+		for path, isFile := range revPaths {
+			pathIsFile[path] = pathIsFile[path] || isFile
+		}
+	}
+	for path, isFile := range pathIsFile {
+		jStatus.UnflushedPaths = append(jStatus.UnflushedPaths, path)
+		if isFile {
+			jStatus.UnflushedFilePaths = append(jStatus.UnflushedFilePaths, path)
 		}
 	}
 
@@ -1995,6 +2037,11 @@ func (j *tlfJournal) shutdown(ctx context.Context) {
 	storedFiles := j.blockJournal.getStoredFiles()
 	j.diskLimiter.onJournalDisable(
 		ctx, storedBytes, unflushedBytes, storedFiles, j.chargedTo)
+
+	if j.statusTimer != nil {
+		j.statusTimer.Stop()
+		j.statusTimer = nil
+	}
 
 	// Make further accesses error out.
 	j.blockJournal = nil
@@ -2247,6 +2294,7 @@ func (j *tlfJournal) putBlockData(
 		// SyncingOps: TODO,
 	})
 
+	j.armStatusTimerLocked()
 	j.signalWork()
 
 	return nil
@@ -2482,6 +2530,8 @@ func (j *tlfJournal) doPutMD(
 		return ImmutableRootMetadata{}, false, err
 	}
 	j.log.CDebugf(ctx, "Put update rev=%d id=%s", rmd.Revision(), mdID)
+	j.config.SubscriptionManagerPublisher().PublishChange(
+		keybase1.SubscriptionTopic_JOURNAL_STATUS)
 
 	j.signalWork()
 
@@ -2589,6 +2639,8 @@ func (j *tlfJournal) clearMDs(ctx context.Context, bid kbfsmd.BranchID) error {
 	if err != nil {
 		return err
 	}
+	j.config.SubscriptionManagerPublisher().PublishChange(
+		keybase1.SubscriptionTopic_JOURNAL_STATUS)
 
 	j.resume(journalPauseConflict)
 	return nil
@@ -2664,6 +2716,8 @@ func (j *tlfJournal) doResolveBranch(
 		return ImmutableRootMetadata{}, false, err
 	}
 	j.log.CDebugf(ctx, "Put resolution rev=%d id=%s", rmd.Revision(), mdID)
+	j.config.SubscriptionManagerPublisher().PublishChange(
+		keybase1.SubscriptionTopic_JOURNAL_STATUS)
 
 	j.resume(journalPauseConflict)
 	j.signalWork()

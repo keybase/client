@@ -1258,19 +1258,19 @@ func (k *SimpleFS) SimpleFSListRecursive(
 // to get more entries.
 func (k *SimpleFS) SimpleFSReadList(_ context.Context, opid keybase1.OpID) (keybase1.SimpleFSListResult, error) {
 	k.lock.Lock()
+	defer k.lock.Unlock()
 	res := k.handles[opid]
-	var x any
-	if res != nil {
-		x = res.async
-		res.async = nil
+	if res == nil {
+		return keybase1.SimpleFSListResult{}, errNoResult
 	}
-	k.lock.Unlock()
-
-	lr, ok := x.(keybase1.SimpleFSListResult)
+	lr, ok := res.async.(keybase1.SimpleFSListResult)
+	res.async = nil
 	if !ok {
 		return keybase1.SimpleFSListResult{}, errNoResult
 	}
-
+	// A list handle holds nothing but its result, and not every caller
+	// closes the op, so free it once the result is read.
+	delete(k.handles, opid)
 	return lr, nil
 }
 
@@ -2538,16 +2538,19 @@ func (k *SimpleFS) SimpleFSSyncStatus(ctx context.Context, filter keybase1.ListF
 		return keybase1.FSSyncStatus{}, nil
 	}
 
-	var syncingPaths []string
-	if filter == keybase1.ListFilter_NO_FILTER {
-		syncingPaths = status.UnflushedPaths
-	} else {
-		for _, p := range status.UnflushedPaths {
-
-			if isFiltered(filter, stdpath.Base(p)) {
-				continue
-			}
+	keep := func(p string) bool {
+		return filter == keybase1.ListFilter_NO_FILTER ||
+			!isFiltered(filter, stdpath.Base(p))
+	}
+	var syncingPaths, syncingFilePaths []string
+	for _, p := range status.UnflushedPaths {
+		if keep(p) {
 			syncingPaths = append(syncingPaths, p)
+		}
+	}
+	for _, p := range status.UnflushedFilePaths {
+		if keep(p) {
+			syncingFilePaths = append(syncingFilePaths, p)
 		}
 	}
 
@@ -2556,6 +2559,7 @@ func (k *SimpleFS) SimpleFSSyncStatus(ctx context.Context, filter keybase1.ListF
 	return keybase1.FSSyncStatus{
 		TotalSyncingBytes: status.UnflushedBytes,
 		SyncingPaths:      syncingPaths,
+		SyncingFilePaths:  syncingFilePaths,
 		EndEstimate:       keybase1.ToTimePtr(status.EndEstimate),
 	}, nil
 }
