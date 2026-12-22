@@ -21,6 +21,23 @@ const Header = () => (
   </>
 )
 
+// outside the component: the react compiler bails out on try/finally
+const deleteChannels = async (
+  teamID: T.Teams.TeamID,
+  channelIDs: ReadonlyArray<T.Chat.ConversationIDKey>,
+  deleteChannel: (conversationIDKey: T.Chat.ConversationIDKey) => Promise<void>
+) => {
+  try {
+    for (const channelID of channelIDs) {
+      await deleteChannel(channelID)
+    }
+  } finally {
+    // the service sends no teamChangedByID for a channel delete; a failure part
+    // way through still deleted the channels before it
+    invalidateTeamChannels(teamID)
+  }
+}
+
 const DeleteChannel = (props: Props) => {
   const teamID = props.teamID
   const routePropChannel = props.conversationIDKey
@@ -75,10 +92,7 @@ const DeleteChannel = (props: Props) => {
   )
   const onDelete = React.useCallback(() => {
     const f = async () => {
-      for (const channelID of channelIDs) {
-        await deleteChannel(channelID)
-      }
-      invalidateTeamChannels(teamID)
+      await deleteChannels(teamID, channelIDs, deleteChannel)
       setRouteParamsIfPresent(navigation, 'team', {selectedChannels: undefined})
       C.Router2.clearModals()
     }
