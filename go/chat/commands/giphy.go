@@ -161,7 +161,7 @@ func (s *Giphy) Preview(ctx context.Context, uid gregor1.UID, convID chat1.Conve
 	}
 	err = s.getChatUI().ChatGiphySearchResults(ctx, convID, chat1.GiphySearchResults{
 		Results:    results,
-		GalleryUrl: s.G().AttachmentURLSrv.GetGiphyGalleryURL(ctx, convID, tlfName, results),
+		GalleryUrl: s.G().AttachmentURLSrv.GetGiphyGalleryURL(ctx, results),
 	})
 	if err != nil {
 		s.Debug(ctx, "Preview: error on search results: %+v", err)

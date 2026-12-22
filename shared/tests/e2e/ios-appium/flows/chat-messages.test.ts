@@ -32,7 +32,7 @@ import {setPasteboard} from '../gate/device'
 import {currentCallSeq, waitForUiCall} from '../gate/recorder'
 import {requireSecondNotBlocked} from '../gate/blocks'
 import {manualEdge, step} from '../gate/step'
-import {appPinnedMessageID, appSkinTone, cancelAppOutbox, clearComposer, closeInfoPanel, closeMessageMenu, composerText, dragUntilOnScreen, editCancel, elementInRow, expectPersists, explodingModeSeconds, giphyGalleryShown, hideKeyboard, infoPanelShown, messageIDAt, openConversation, openHeaderMenuItem, openMessageMenu, ordinalsWithText, outboxIDsWithText, pasteIntoComposer, pinnedBanner, pressInlineText, readThread, resetComposer, restoreAppSkinTone, sendMessage, shownSkinTone, signedInAs, storedAttachment, storedMessageState, typeInComposer, typeInSearchFilter, visibleConversation, waitForComposerText, waitForRow} from '../helpers/chat'
+import {appPinnedMessageID, appSkinTone, cancelAppOutbox, clearComposer, closeInfoPanel, closeMessageMenu, composerText, dragUntilOnScreen, editCancel, elementInRow, expectPersists, explodingModeSeconds, giphyGalleryShown, hideKeyboard, infoPanelShown, messageIDAt, openConversation, openHeaderMenuItem, openMessageMenu, ordinalsWithText, outboxIDsWithText, pasteIntoComposer, pinnedBanner, pressInlineText, readThread, replyPreview, resetComposer, restoreAppSkinTone, sendMessage, shownSkinTone, signedInAs, storedAttachment, storedMessageState, typeInComposer, typeInSearchFilter, visibleConversation, waitForComposerText, waitForRow} from '../helpers/chat'
 import {check, chooseMenuItem} from '../helpers/menus'
 import {expectCli, expectHost, pinnedOnHost, secondSender, textBodies, throwawayChannels} from '../helpers/chat-host'
 import {el, els} from '../helpers/elements'
@@ -622,16 +622,24 @@ describe('chat messages', function () {
     await step(`After a relaunch the app shows tone ${want}`, {card: true})
   })
 
-  // The phone's picker is a web view of the service's gallery page, and a tap on a GIF there asks the
-  // service itself to post it (so the app sends no trackGiphySelect; desktop's picker does). The
-  // WKWebView exposes no image of the page to XCUITest (seen live), so the pick is a person's
-  // (ledger ruling). It runs in a throwaway channel, which a GIF picked there by hand would post to.
-  it('Share a GIF opens the GIF picker for the search typed, where a person picks one', async function () {
-    // worst case (s): channel 240, open 100, the button 1, the item 10 and its tap 1, composer 5, type
-    // 15, composer 5, the gallery 30, step 2, the edge 2, clear 21, the gallery gone 15 = 447
-    this.timeout(460_000)
-    const {convID} = await channels.make('giphy', {withSecond: false})
+  // The phone's picker is a web view of the service's gallery page, which posts the tapped GIF to the
+  // app to send. The WKWebView exposes no image of the page to XCUITest (seen live), so the tap goes by
+  // the web view's own rect: the page lays the GIFs out in one row from its left edge. It runs in a
+  // throwaway channel, since a GIF's body is its url and cannot carry the run's stamp.
+  it('Share a GIF opens the GIF picker for the search typed, and a GIF tapped there sends as the pending reply', async function () {
+    // worst case (s): channel 240, open 100, sent 25, id 10, keyboard 5, menu 35, the reply bar 5, the
+    // button 1, the item 10 and its tap 1, composer 5, type 15, composer 5, the gallery 30, step 2, the
+    // web view 5, its rect and tap 2, the pick's call 10, the gallery gone 15, the bar gone 5, the cli
+    // 80, step 2 = 608
+    this.timeout(630_000)
+    const {convID, topicName} = await channels.make('giphy', {withSecond: false})
     await openConversation(convID)
+    const target = e2eMarker('messages-giphy-reply')
+    const targetID = await messageIDAt(await sendMessage(target))
+    await hideKeyboard()
+    await openMessageMenu(target)
+    await chooseMenuItem('Reply')
+    await replyPreview().waitForExist({timeout: 5_000})
     await el(T.CHAT_MORE_BUTTON).click()
     // the row reads "<glyph>, Share a GIF, /giphy": its icon, the title, then its subtitle
     const gifItem = browser.$('-ios predicate string:type == "XCUIElementTypeOther" AND label ENDSWITH ", Share a GIF, /giphy" AND visible == 1')
@@ -641,9 +649,23 @@ describe('chat messages', function () {
     await el(T.CHAT_INPUT).addValue('cat')
     await waitForComposerText('/giphy cat')
     await waitFor('the GIF picker', async () => ((await giphyGalleryShown()) ? true : undefined), {interval: 500, timeout: 30_000})
-    await step('The GIF picker for the search')
-    await manualEdge('giphy-pick')
-    await clearComposer()
+    await step('The GIF picker for the search, with the reply bar up')
+    const before = await currentCallSeq()
+    const gallery = browser.$('-ios predicate string:type == "XCUIElementTypeWebView"')
+    await gallery.waitForExist({timeout: 5_000})
+    const {height, x, y} = await browser.getElementRect(await gallery.elementId)
+    await browser
+      .action('pointer', {parameters: {pointerType: 'touch'}})
+      .move({x: Math.round(x + 30), y: Math.round(y + height / 2)})
+      .down()
+      .up()
+      .perform()
     await waitFor('the GIF picker to close', async () => ((await giphyGalleryShown()) ? undefined : true), {interval: 500, timeout: 15_000})
+    await replyPreview().waitForExist({reverse: true, timeout: 5_000})
+    await expectCli({topicName}, 'the GIF as a reply to the message', ms =>
+      ms.some(m => m.content.text?.body.includes('giphy.com') && m.content.text.replyTo === targetID)
+    )
+    await waitForUiCall('the pick to be tracked', before, 'chat.1.local.trackGiphySelect')
+    await step('The GIF sent as a reply', {card: true})
   })
 })

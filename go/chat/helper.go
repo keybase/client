@@ -63,14 +63,6 @@ func (h *Helper) NewConversationWithMemberSourceConv(ctx context.Context, uid gr
 		topicType, membersType, vis, nil, h.ri, NewConvFindExistingNormal, retentionPolicy, memberSourceConv)
 }
 
-func (h *Helper) SendTextByID(ctx context.Context, convID chat1.ConversationID,
-	tlfName string, text string, vis keybase1.TLFVisibility,
-) error {
-	return h.SendMsgByID(ctx, convID, tlfName, chat1.NewMessageBodyWithText(chat1.MessageText{
-		Body: text,
-	}), chat1.MessageType_TEXT, vis)
-}
-
 func (h *Helper) SendMsgByID(ctx context.Context, convID chat1.ConversationID, tlfName string,
 	body chat1.MessageBody, msgType chat1.MessageType, vis keybase1.TLFVisibility,
 ) error {

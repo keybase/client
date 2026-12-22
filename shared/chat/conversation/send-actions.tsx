@@ -155,15 +155,17 @@ export const useConversationSendActions = () => {
   }
 
   const sendGiphyResult = (result: T.RPCChat.GiphySearchResult, replyToOrdinal?: T.Chat.Ordinal) => {
+    // as they were at the pick, not once the tracking below has answered
+    const {explodingMode, messageMap} = threadStore.getState()
+    const replyTo = messageMap.get(replyToOrdinal ?? T.Chat.numberToOrdinal(0))?.id
     const f = async () => {
       try {
         await rpc.trackGiphySelect(result)
       } catch {}
-      const replyTo = threadStore.getState().messageMap.get(replyToOrdinal ?? T.Chat.numberToOrdinal(0))?.id
       sendText(rpc, {
         clientPrev: getClientPrev(),
         conversationIDKey,
-        ephemeralLifetime: threadStore.getState().explodingMode,
+        ephemeralLifetime: explodingMode,
         replyTo,
         text: result.targetUrl,
         tlfName: getTlfName(),

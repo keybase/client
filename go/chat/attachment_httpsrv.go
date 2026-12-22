@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/keybase/client/go/chat/giphy"
-	"github.com/keybase/client/go/chat/storage"
 	"github.com/keybase/client/go/kbhttp/manager"
 	"github.com/keybase/go-codec/codec"
 
@@ -51,7 +50,6 @@ type AttachmentHTTPSrv struct {
 	unfurlPrefix       string
 	giphyPrefix        string
 	giphyGalleryPrefix string
-	giphySelectPrefix  string
 	urlMap             *lru.Cache
 	fetcher            types.AttachmentFetcher
 	ri                 func() chat1.RemoteInterface
@@ -82,7 +80,6 @@ func NewAttachmentHTTPSrv(g *globals.Context, httpSrv *manager.Srv, fetcher type
 		unfurlPrefix:       "uf",
 		giphyPrefix:        "gf",
 		giphyGalleryPrefix: "gg",
-		giphySelectPrefix:  "gs",
 		ri:                 ri,
 		urlMap:             l,
 		fetcher:            fetcher,
@@ -189,15 +186,9 @@ func (r *AttachmentHTTPSrv) GetGiphyURL(ctx context.Context, giphyURL string) st
 	return url
 }
 
-func (r *AttachmentHTTPSrv) GetGiphyGalleryURL(ctx context.Context, convID chat1.ConversationID,
-	tlfName string, results []chat1.GiphySearchResult,
-) string {
+func (r *AttachmentHTTPSrv) GetGiphyGalleryURL(ctx context.Context, results []chat1.GiphySearchResult) string {
 	defer r.Trace(ctx, nil, "GetGiphyGalleryURL")()
-	url := r.getURL(ctx, r.giphyGalleryPrefix, giphyGalleryInfo{
-		Results: results,
-		ConvID:  convID,
-		TlfName: tlfName,
-	})
+	url := r.getURL(ctx, r.giphyGalleryPrefix, results)
 	r.Debug(ctx, "GetGiphyGalleryURL: handler URL: %s", url)
 	return url
 }
@@ -256,79 +247,6 @@ func (r *AttachmentHTTPSrv) serveUnfurlAsset(ctx context.Context, w http.Respons
 	}
 }
 
-type giphyGalleryInfo struct {
-	Results []chat1.GiphySearchResult
-	ConvID  chat1.ConversationID
-	TlfName string
-}
-
-func (r *AttachmentHTTPSrv) getGiphyGallerySelectURL(ctx context.Context, convID chat1.ConversationID,
-	tlfName string, result chat1.GiphySearchResult,
-) string {
-	addr, err := r.httpSrv.Addr()
-	if err != nil {
-		r.Debug(ctx, "getGiphySelectURL: failed to get HTTP server address: %s", err)
-		return ""
-	}
-	key, err := r.genURLKey(r.giphySelectPrefix, result)
-	if err != nil {
-		r.Debug(ctx, "getGiphySelectURL: failed to generate URL key: %s", err)
-		return ""
-	}
-	r.urlMap.Add(key, result)
-	return fmt.Sprintf("http://%s/%s?url=%s&convID=%s&tlfName=%s&key=%s", addr, r.endpoint,
-		url.QueryEscape(result.TargetUrl), convID, tlfName, key)
-}
-
-func (r *AttachmentHTTPSrv) serveGiphyGallerySelect(ctx context.Context, w http.ResponseWriter,
-	req *http.Request,
-) {
-	defer r.Trace(ctx, nil, "serveGiphyGallerySelect")()
-	url := req.URL.Query().Get("url")
-	strConvID := req.URL.Query().Get("convID")
-	tlfName := req.URL.Query().Get("tlfName")
-	key := req.URL.Query().Get("key")
-
-	infoInt, ok := r.urlMap.Get(key)
-	if !ok {
-		r.makeError(ctx, w, http.StatusNotFound, "invalid key: %s", key)
-		return
-	}
-	result := infoInt.(chat1.GiphySearchResult)
-	if result.TargetUrl != url {
-		r.makeError(ctx, w, http.StatusNotFound, "invalid key: %s", key)
-		return
-	}
-	convID, err := chat1.MakeConvID(strConvID)
-	if err != nil {
-		r.makeError(context.TODO(), w, http.StatusInternalServerError, "failed to decode convID: %s",
-			err)
-		return
-	}
-	uid := gregor1.UID(r.G().Env.GetUID().ToBytes())
-	if err := r.G().InboxSource.Draft(ctx, uid, convID, nil); err != nil {
-		r.Debug(ctx, "serveGiphyGallerySelect: failed to clear draft: %s", err)
-	}
-	if err := r.G().ChatHelper.SendTextByID(ctx, convID, tlfName, url, keybase1.TLFVisibility_PRIVATE); err != nil {
-		r.makeError(context.TODO(), w, http.StatusInternalServerError, "failed to send giphy url: %s",
-			err)
-	}
-	ui, err := r.G().UIRouter.GetChatUI()
-	if err == nil && ui != nil {
-		err := ui.ChatGiphyToggleResultWindow(ctx, convID, false, true)
-		if err != nil {
-			r.Debug(ctx, "serveGiphyGallerySelect: failed to toggle giphy: %s", err)
-		}
-	} else {
-		r.Debug(ctx, "serveGiphyGallerySelect: failed to get chat UI: %s", err)
-	}
-
-	err = storage.NewGiphyStore(r.G()).Put(ctx, uid, result)
-	if err != nil {
-		r.Debug(ctx, "serveGiphyGallerySelect: failed to track giphy select: %s", err)
-	}
-}
-
 func (r *AttachmentHTTPSrv) serveGiphyGallery(ctx context.Context, w http.ResponseWriter, req *http.Request) {
 	defer r.Trace(ctx, nil, "serveGiphyGallery")()
 	key := req.URL.Query().Get("key")
@@ -337,23 +255,21 @@ func (r *AttachmentHTTPSrv) serveGiphyGallery(ctx context.Context, w http.Respon
 		r.makeError(ctx, w, http.StatusNotFound, "invalid key: %s", key)
 		return
 	}
-	galleryInfo := infoInt.(giphyGalleryInfo)
+	results := infoInt.([]chat1.GiphySearchResult)
 	var videoStr strings.Builder
-	for _, res := range galleryInfo.Results {
+	for _, res := range results {
 		fmt.Fprintf(&videoStr, `
-			<img style="height: 100%%" src="%s" onclick="sendMessage('%s')" />
-		`, res.PreviewUrl, r.getGiphyGallerySelectURL(ctx, galleryInfo.ConvID, galleryInfo.TlfName,
-			res))
+			<img style="height: 100%%" src="%s" data-target="%s" onclick="selectGif(this.dataset.target)" />
+		`, html.EscapeString(res.PreviewUrl), html.EscapeString(res.TargetUrl))
 	}
 	res := fmt.Sprintf(`
 	<html>
 		<head>
 			<title>Keybase Giphy Gallery</title>
 			<script>
-				window.sendMessage = function(url) {
-					var req = new XMLHttpRequest();
-					req.open("GET", url);
-					req.send();
+				// the app sends it, since only the app knows about a pending reply
+				window.selectGif = function(targetURL) {
+					window.ReactNativeWebView.postMessage(targetURL);
 				}
 			</script>
 		</head>
@@ -620,8 +536,6 @@ func (r *AttachmentHTTPSrv) serve(w http.ResponseWriter, req *http.Request) {
 		r.serveGiphyLink(ctx, w, req)
 	case r.giphyGalleryPrefix:
 		r.serveGiphyGallery(ctx, w, req)
-	case r.giphySelectPrefix:
-		r.serveGiphyGallerySelect(ctx, w, req)
 	case r.pendingPrefix:
 		r.servePendingPreview(ctx, w, req)
 	case r.attachmentPrefix:
