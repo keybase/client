@@ -818,6 +818,9 @@ protocol local {
     FORCE_1
   }
   void requestInboxLayout(InboxLayoutReselectMode reselectMode);
+  // While the session lasts, every requested conv gets a chatInboxConversation or a chatInboxFailed,
+  // unless sending it to the UI fails. A conv already being unboxed gets one more pass after the
+  // current one, which may have answered it already or read it before a change.
   void requestInboxUnbox(array<ConversationID> convIDs);
   void requestInboxSmallIncrease();
   void requestInboxSmallReset();

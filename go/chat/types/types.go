@@ -746,7 +746,7 @@ func (d DummyUIInboxLoader) UpdateLayout(ctx context.Context, reselectMode chat1
 	reason string) {
 }
 
-func (d DummyUIInboxLoader) UpdateConvs(ctx context.Context, convIDs []chat1.ConversationID) error {
+func (d DummyUIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID) error {
 	return nil
 }
 

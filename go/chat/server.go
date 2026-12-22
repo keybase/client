@@ -171,22 +171,13 @@ func (h *Server) RequestInboxLayout(ctx context.Context, reselectMode chat1.Inbo
 
 func (h *Server) RequestInboxUnbox(ctx context.Context, convIDs []chat1.ConversationID) (err error) {
 	ctx = globals.ChatCtx(ctx, h.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil, nil)
-	ctx = globals.CtxAddLocalizerCancelable(ctx)
-	reqID := libkb.RandStringB64(3)
-	defer h.Trace(ctx, &err, "RequestInboxUnbox")()
+	defer h.Trace(ctx, &err, "RequestInboxUnbox: convs: %d", len(convIDs))()
 	defer h.PerfTrace(ctx, &err, "RequestInboxUnbox")()
-	h.Debug(ctx, "RequestInboxUnbox[%s]: begin convs: %d", reqID, len(convIDs))
-	defer func() {
-		h.Debug(ctx, "RequestInboxUnbox[%s]: return err: %v", reqID, err)
-	}()
 	for _, convID := range convIDs {
 		h.GetPerfLog().CDebugf(ctx, "RequestInboxUnbox: queuing unbox for: %s", convID)
 		h.Debug(ctx, "RequestInboxUnbox: queuing unbox for: %s", convID)
 	}
-	if err := h.G().UIInboxLoader.UpdateConvs(ctx, convIDs); err != nil {
-		h.Debug(ctx, "RequestInboxUnbox: failed to update convs: %s", err)
-	}
-	return nil
+	return h.G().UIInboxLoader.UnboxConvs(ctx, convIDs)
 }
 
 func (h *Server) RequestInboxSmallIncrease(ctx context.Context) (err error) {
@@ -2964,21 +2955,22 @@ func (h *Server) LoadGallery(ctx context.Context, arg chat1.LoadGalleryArg) (res
 		msgID = conv.Conv.ReaderInfo.MaxMsgid + 1
 	}
 
+	// every hit reaches the UI before the reply does
 	hitCh := make(chan chat1.UIMessage)
+	hitsDone := make(chan struct{})
 	go func(ctx context.Context) {
+		defer close(hitsDone)
 		for msg := range hitCh {
 			_ = chatUI.ChatLoadGalleryHit(ctx, msg)
 		}
 	}(ctx)
 	gallery := attachments.NewGallery(h.G())
-	msgs, last, err := gallery.NextMessages(ctx, uid, convID, msgID, arg.Num, opts, hitCh)
+	_, last, err := gallery.NextMessages(ctx, uid, convID, msgID, arg.Num, opts, hitCh)
+	<-hitsDone
 	if err != nil {
 		return res, err
 	}
-	return chat1.LoadGalleryRes{
-		Last:     last,
-		Messages: utils.PresentMessagesUnboxed(ctx, h.G(), msgs, uid, convID),
-	}, nil
+	return chat1.LoadGalleryRes{Last: last}, nil
 }
 
 func (h *Server) LoadFlip(ctx context.Context, arg chat1.LoadFlipArg) (res chat1.LoadFlipRes, err error) {
