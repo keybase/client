@@ -37,8 +37,7 @@ type RegisterLogUIArg struct {
 type RegisterGregorFirehoseArg struct {
 }
 
-type RegisterGregorFirehoseFilteredArg struct {
-	Systems []string `codec:"systems" json:"systems"`
+type RegisterGregorUIPrefsArg struct {
 }
 
 type DelegateUiCtlInterface interface {
@@ -51,10 +50,7 @@ type DelegateUiCtlInterface interface {
 	RegisterChatUI(context.Context) error
 	RegisterLogUI(context.Context) error
 	RegisterGregorFirehose(context.Context) error
-	// registerGregorFirehoseFilter allows a client to register for a filtered
-	// firehose, limited to only the OOBMs of the systems provided.
-	// Like the firehose handler, but less pressure.
-	RegisterGregorFirehoseFiltered(context.Context, []string) error
+	RegisterGregorUIPrefs(context.Context) error
 }
 
 func DelegateUiCtlProtocol(i DelegateUiCtlInterface) rpc.Protocol {
@@ -151,18 +147,13 @@ func DelegateUiCtlProtocol(i DelegateUiCtlInterface) rpc.Protocol {
 					return
 				},
 			},
-			"registerGregorFirehoseFiltered": {
+			"registerGregorUIPrefs": {
 				MakeArg: func() any {
-					var ret [1]RegisterGregorFirehoseFilteredArg
+					var ret [1]RegisterGregorUIPrefsArg
 					return &ret
 				},
 				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					typedArgs, ok := args.(*[1]RegisterGregorFirehoseFilteredArg)
-					if !ok {
-						err = rpc.NewTypeError((*[1]RegisterGregorFirehoseFilteredArg)(nil), args)
-						return
-					}
-					err = i.RegisterGregorFirehoseFiltered(ctx, typedArgs[0].Systems)
+					err = i.RegisterGregorUIPrefs(ctx)
 					return
 				},
 			},
@@ -219,11 +210,7 @@ func (c DelegateUiCtlClient) RegisterGregorFirehose(ctx context.Context) (err er
 	return
 }
 
-// registerGregorFirehoseFilter allows a client to register for a filtered
-// firehose, limited to only the OOBMs of the systems provided.
-// Like the firehose handler, but less pressure.
-func (c DelegateUiCtlClient) RegisterGregorFirehoseFiltered(ctx context.Context, systems []string) (err error) {
-	__arg := RegisterGregorFirehoseFilteredArg{Systems: systems}
-	err = c.Cli.Call(ctx, "keybase.1.delegateUiCtl.registerGregorFirehoseFiltered", []any{__arg}, nil, 0*time.Millisecond)
+func (c DelegateUiCtlClient) RegisterGregorUIPrefs(ctx context.Context) (err error) {
+	err = c.Cli.Call(ctx, "keybase.1.delegateUiCtl.registerGregorUIPrefs", []any{RegisterGregorUIPrefsArg{}}, nil, 0*time.Millisecond)
 	return
 }
