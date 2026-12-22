@@ -8,6 +8,8 @@ import {useConfigState} from '@/stores/config'
 import {useCurrentUserState} from '@/stores/current-user'
 import {useDaemonState} from '@/stores/daemon'
 import {updateInboxTyping, useInboxTypingState} from '@/chat/inbox/typing-state'
+import {useSettingsEmailState} from '@/stores/settings-email'
+import {useSettingsPhoneState} from '@/stores/settings-phone'
 import {useNotifState} from '@/stores/notifications'
 import * as Tabs from '@/constants/tabs'
 import {
@@ -486,6 +488,90 @@ describe('onEngineDisconnected', () => {
     expect(useInboxTypingState.getState().typing.size).toBe(1)
     onEngineDisconnected()
     expect(useInboxTypingState.getState().typing.size).toBe(0)
+  })
+})
+
+describe('email notifications', () => {
+  const notify = (type: string, params: unknown) => _onEngineIncoming({payload: {params}, type} as never)
+  const row = (email: string, isVerified: boolean) =>
+    ({email, isPrimary: false, isVerified, lastVerifyEmailDate: 0, visibility: 0}) as T.RPCGen.Email
+  const isVerified = (email: string) => useSettingsEmailState.getState().emails.get(email)?.isVerified
+
+  beforeEach(() => {
+    useCurrentUserState
+      .getState()
+      .dispatch.setBootstrap({deviceID: 'd1', deviceName: 'testuser-mac', uid: 'u1', username: 'testuser'})
+    useSettingsEmailState.getState().dispatch.notifyEmailAddressEmailsChanged([row('a@keybase.io', false)])
+  })
+  afterEach(() => {
+    resetAllStores()
+  })
+
+  test('a list for the current account replaces the emails', () => {
+    notify('keybase.1.NotifyEmailAddress.emailsChanged', {
+      category: 'email.verified',
+      email: 'a@keybase.io',
+      list: [row('a@keybase.io', true)],
+      uid: 'u1',
+    })
+    expect(isVerified('a@keybase.io')).toBe(true)
+  })
+
+  test('verification flips the row at once, and the later fetched list still wins', () => {
+    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io', uid: 'u1'})
+    expect(isVerified('a@keybase.io')).toBe(true)
+    notify('keybase.1.NotifyEmailAddress.emailsChanged', {
+      category: 'email.verified',
+      email: 'a@keybase.io',
+      list: [row('a@keybase.io', false)],
+      uid: 'u1',
+    })
+    expect(isVerified('a@keybase.io')).toBe(false)
+  })
+
+  test('a verification for another account is dropped', () => {
+    notify('keybase.1.NotifyEmailAddress.emailAddressVerified', {emailAddress: 'a@keybase.io', uid: 'u2'})
+    expect(isVerified('a@keybase.io')).toBe(false)
+  })
+
+  test('a list for another account is dropped', () => {
+    notify('keybase.1.NotifyEmailAddress.emailsChanged', {
+      category: 'email.verified',
+      email: 'b@keybase.io',
+      list: [row('b@keybase.io', true)],
+      uid: 'u2',
+    })
+    expect([...useSettingsEmailState.getState().emails.keys()]).toEqual(['a@keybase.io'])
+  })
+})
+
+describe('phone number notifications', () => {
+  const notifyList = (phoneNumber: string, uid: string) =>
+    _onEngineIncoming({
+      payload: {
+        params: {
+          category: 'phone.added',
+          list: [{ctime: 0, phoneNumber, superseded: false, verified: true, visibility: 0}],
+          phoneNumber,
+          uid,
+        },
+      },
+      type: 'keybase.1.NotifyPhoneNumber.phoneNumbersChanged',
+    } as never)
+  const numbers = () => [...(useSettingsPhoneState.getState().phones?.keys() ?? [])]
+
+  afterEach(() => {
+    resetAllStores()
+  })
+
+  test('only a list for the current account is applied', () => {
+    useCurrentUserState
+      .getState()
+      .dispatch.setBootstrap({deviceID: 'd1', deviceName: 'testuser-mac', uid: 'u1', username: 'testuser'})
+    notifyList('+15555550100', 'u1')
+    expect(numbers()).toEqual(['+15555550100'])
+    notifyList('+15555550101', 'u2')
+    expect(numbers()).toEqual(['+15555550100'])
   })
 })
 

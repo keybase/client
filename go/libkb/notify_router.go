@@ -2440,7 +2440,7 @@ func (n *NotifyRouter) HandleAvatarUpdated(ctx context.Context, name string, for
 	})
 }
 
-func (n *NotifyRouter) HandlePhoneNumbersChanged(ctx context.Context, list []keybase1.UserPhoneNumber, category string, phoneNumber keybase1.PhoneNumber) {
+func (n *NotifyRouter) HandlePhoneNumbersChanged(ctx context.Context, uid keybase1.UID, list []keybase1.UserPhoneNumber, category string, phoneNumber keybase1.PhoneNumber) {
 	if n == nil {
 		return
 	}
@@ -2453,6 +2453,7 @@ func (n *NotifyRouter) HandlePhoneNumbersChanged(ctx context.Context, list []key
 					List:        list,
 					Category:    category,
 					PhoneNumber: phoneNumber,
+					Uid:         uid,
 				})
 			})
 		}
@@ -2464,7 +2465,7 @@ func (n *NotifyRouter) HandlePhoneNumbersChanged(ctx context.Context, list []key
 	})
 }
 
-func (n *NotifyRouter) HandleEmailAddressVerified(ctx context.Context, emailAddress keybase1.EmailAddress) {
+func (n *NotifyRouter) HandleEmailAddressVerified(ctx context.Context, uid keybase1.UID, emailAddress keybase1.EmailAddress) {
 	if n == nil {
 		return
 	}
@@ -2473,7 +2474,10 @@ func (n *NotifyRouter) HandleEmailAddressVerified(ctx context.Context, emailAddr
 			n.enqueue(id, func() {
 				_ = (keybase1.NotifyEmailAddressClient{
 					Cli: rpc.NewClient(xp, NewContextifiedErrorUnwrapper(n.G()), nil),
-				}).EmailAddressVerified(context.Background(), emailAddress)
+				}).EmailAddressVerified(context.Background(), keybase1.EmailAddressVerifiedArg{
+					EmailAddress: emailAddress,
+					Uid:          uid,
+				})
 			})
 		}
 		return true
@@ -2484,7 +2488,7 @@ func (n *NotifyRouter) HandleEmailAddressVerified(ctx context.Context, emailAddr
 	})
 }
 
-func (n *NotifyRouter) HandleEmailAddressChanged(ctx context.Context, list []keybase1.Email, category string, emailAddress keybase1.EmailAddress) {
+func (n *NotifyRouter) HandleEmailAddressChanged(ctx context.Context, uid keybase1.UID, list []keybase1.Email, category string, emailAddress keybase1.EmailAddress) {
 	if n == nil {
 		return
 	}
@@ -2497,6 +2501,7 @@ func (n *NotifyRouter) HandleEmailAddressChanged(ctx context.Context, list []key
 					List:     list,
 					Category: category,
 					Email:    emailAddress,
+					Uid:      uid,
 				})
 			})
 		}

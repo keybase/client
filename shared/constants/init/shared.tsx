@@ -647,9 +647,8 @@ export const initSharedSubscriptions = (
 
 // This is to defer loading stores we don't need immediately.
 export const _onEngineIncoming = (action: EngineGen.Actions) => {
-  if (
-    isChatNotificationNotForSignedInAccount(action, useCurrentUserState.getState().uid)
-  ) {
+  const currentUID = useCurrentUserState.getState().uid;
+  if (isChatNotificationNotForSignedInAccount(action, currentUID)) {
     return;
   }
   if (isChatNotification(action)) {
@@ -692,8 +691,8 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
     }
     case "keybase.1.NotifyEmailAddress.emailAddressVerified":
       {
-        const emailAddress = action.payload.params.emailAddress;
-        if (emailAddress) {
+        const { emailAddress, uid } = action.payload.params;
+        if (emailAddress && uid === currentUID) {
           useSettingsEmailState
             .getState()
             .dispatch.notifyEmailVerified(emailAddress);
@@ -702,14 +701,24 @@ export const _onEngineIncoming = (action: EngineGen.Actions) => {
       }
       break;
     case "keybase.1.NotifyPhoneNumber.phoneNumbersChanged": {
-      const { list } = action.payload.params;
+      const { list, uid } = action.payload.params;
+      // drops a list for any account but the one known here as current
+      if (uid !== currentUID) {
+        break;
+      }
       useSettingsPhoneState
         .getState()
         .dispatch.notifyPhoneNumberPhoneNumbersChanged(list ?? undefined);
       break;
     }
     case "keybase.1.NotifyEmailAddress.emailsChanged": {
-      const list = action.payload.params.list ?? [];
+      const { list: maybeList, uid } = action.payload.params;
+      // drops a list for any account but the one known here as current; during
+      // a switch that includes the account being switched to
+      if (uid !== currentUID) {
+        break;
+      }
+      const list = maybeList ?? [];
       useSettingsEmailState
         .getState()
         .dispatch.notifyEmailAddressEmailsChanged(list);
