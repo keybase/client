@@ -44,23 +44,13 @@ type ConnectionManager struct {
 	labelCbs []LabelCb
 }
 
-// AddConnection adds a new connection to the table of Connection object, with a
-// related closeListener. We'll listen for a close on that channel, and when one occurs,
-// we'll remove the connection from the pool.
-func (c *ConnectionManager) AddConnection(xp rpc.Transporter, closeListener chan error) ConnectionID {
+// AddConnection adds a new connection to the table of Connection object.
+func (c *ConnectionManager) AddConnection(xp rpc.Transporter) ConnectionID {
 	c.Lock()
+	defer c.Unlock()
 	c.nxt++ // increment first, since 0 is reserved
 	id := c.nxt
 	c.lookup[id] = &rpcConnection{transporter: xp}
-	c.Unlock()
-
-	if closeListener != nil {
-		go func() {
-			<-closeListener
-			c.removeConnection(id)
-		}()
-	}
-
 	return id
 }
 

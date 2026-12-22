@@ -516,7 +516,7 @@ func (n *NotifyRouter) AddConnection(xp rpc.Transporter, ch chan error) Connecti
 	if n == nil {
 		return 0
 	}
-	id := n.cm.AddConnection(xp, nil)
+	id := n.cm.AddConnection(xp)
 
 	n.Lock()
 	if !n.shuttingDown {
