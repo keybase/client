@@ -82,34 +82,42 @@ func (e *UntrackEngine) Run(m libkb.MetaContext) (err error) {
 
 	e.G().Log.Debug("| Untracking statement: %s", string(e.untrackStatementBytes))
 
-	didUntrack := false
+	untrackRemote := remoteLink != nil && !remoteLink.IsRevoked()
+	if localLink == nil && !untrackRemote {
+		err = libkb.NewUntrackError("User %s is already untracked", e.arg.Username)
+		return
+	}
+
+	// From here the follow may be gone, even if a step errors (the server can
+	// accept a post whose response is lost), so every exit drops both users'
+	// cached copies. The unfollow is announced once it is known to be accepted,
+	// even if a later step errors.
+	accepted := false
+	defer func() {
+		e.G().UserChanged(m.Ctx(), e.arg.Me.GetUID())
+		e.G().UserChanged(m.Ctx(), them.GetUID())
+		if accepted {
+			e.G().NotifyRouter.HandleTrackingChanged(them.GetUID(), them.GetNormalizedName(), false)
+		}
+	}()
 
 	if localLink != nil {
 		err = e.storeLocalUntrack(m, them)
 		if err != nil {
 			return
 		}
-		didUntrack = true
+		// with a remote link too, they are still followed until the server
+		// accepts the unfollow
+		accepted = !untrackRemote
 	}
 
-	if remoteLink != nil && !remoteLink.IsRevoked() {
-		err = e.storeRemoteUntrack(m, them)
+	if untrackRemote {
+		accepted, err = e.storeRemoteUntrack(m, them)
 		if err != nil {
 			return
 		}
-		didUntrack = true
 	}
 
-	if !didUntrack {
-		err = libkb.NewUntrackError("User %s is already untracked", e.arg.Username)
-		return
-	}
-
-	e.G().UserChanged(m.Ctx(), e.arg.Me.GetUID())
-	e.G().UserChanged(m.Ctx(), them.GetUID())
-
-	e.G().NotifyRouter.HandleTrackingChanged(e.arg.Me.GetUID(), e.arg.Me.GetNormalizedName(), false)
-	e.G().NotifyRouter.HandleTrackingChanged(them.GetUID(), them.GetNormalizedName(), false)
 	m.G().IdentifyDispatch.NotifyTrackingSuccess(m, them.GetUID())
 
 	return
@@ -188,7 +196,9 @@ func (e *UntrackEngine) storeLocalUntrack(m libkb.MetaContext, them *libkb.User)
 	return libkb.RemoveLocalTracks(m, e.arg.Me.GetUID(), them.GetUID())
 }
 
-func (e *UntrackEngine) storeRemoteUntrack(m libkb.MetaContext, them *libkb.User) (err error) {
+// accepted is true once the server accepted the unfollow, even if a later
+// check fails.
+func (e *UntrackEngine) storeRemoteUntrack(m libkb.MetaContext, them *libkb.User) (accepted bool, err error) {
 	defer m.Trace("UntrackEngine#StoreRemoteUntrack", &err)()
 
 	me := e.arg.Me
@@ -235,7 +245,7 @@ func (e *UntrackEngine) storeRemoteUntrack(m libkb.MetaContext, them *libkb.User
 		Args:        httpsArgs,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
-	return libkb.MerkleCheckPostedUserSig(m, me.GetUID(), e.untrackStatement.Seqno, linkID)
+	return true, libkb.MerkleCheckPostedUserSig(m, me.GetUID(), e.untrackStatement.Seqno, linkID)
 }
