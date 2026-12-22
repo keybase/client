@@ -1,11 +1,11 @@
 import * as C from '@/constants'
 import * as Kb from '@/common-adapters'
 import * as T from '@/constants/types'
-import {useTeamsList} from '@/teams/use-teams-list'
+import {invalidateLoadedTeams, useTeamsList} from '@/teams/use-teams-list'
 import {useConfigState} from '@/stores/config'
 
 const ShowcaseTeamOffer = () => {
-  const {reload, teams} = useTeamsList()
+  const {teams} = useTeamsList()
   const setGlobalError = useConfigState(s => s.dispatch.setGlobalError)
   const setMemberPublicity = C.useRPC(T.RPCGen.teamsSetTeamMemberShowcaseRpcPromise)
   const sortedTeams = [...teams].sort((a, b) => a.teamname.localeCompare(b.teamname))
@@ -15,7 +15,7 @@ const ShowcaseTeamOffer = () => {
         {isShowcased: promoted, teamID},
         [C.waitingKeyTeamsTeam(teamID), C.waitingKeyTeamsSetMemberPublicity(teamID)],
       ],
-      reload,
+      invalidateLoadedTeams,
       error => setGlobalError(error)
     )
   }
