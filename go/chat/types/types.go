@@ -444,9 +444,7 @@ func (d DummyAttachmentHTTPSrv) GetGiphyURL(ctx context.Context, giphyURL string
 	return ""
 }
 
-func (d DummyAttachmentHTTPSrv) GetGiphyGalleryURL(ctx context.Context, convID chat1.ConversationID,
-	tlfName string, results []chat1.GiphySearchResult,
-) string {
+func (d DummyAttachmentHTTPSrv) GetGiphyGalleryURL(ctx context.Context, results []chat1.GiphySearchResult) string {
 	return ""
 }
 func (d DummyAttachmentHTTPSrv) OnDbNuke(mctx libkb.MetaContext) error { return nil }

@@ -407,8 +407,7 @@ type AttachmentURLSrv interface {
 	GetPendingPreviewURL(ctx context.Context, outboxID chat1.OutboxID) string
 	GetUnfurlAssetURL(ctx context.Context, convID chat1.ConversationID, asset chat1.Asset) string
 	GetGiphyURL(ctx context.Context, giphyURL string) string
-	GetGiphyGalleryURL(ctx context.Context, convID chat1.ConversationID,
-		tlfName string, results []chat1.GiphySearchResult) string
+	GetGiphyGalleryURL(ctx context.Context, results []chat1.GiphySearchResult) string
 	GetAttachmentFetcher() AttachmentFetcher
 	OnDbNuke(mctx libkb.MetaContext) error
 }

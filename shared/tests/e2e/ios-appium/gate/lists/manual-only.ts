@@ -65,11 +65,6 @@ export const IOS_MANUAL_ONLY = {
       "In a chat, paste a message over 10,000 characters and send it: it fails as too long with \"Edit or Cancel\" under it. Tap Cancel: the message goes and does not come back after reopening the conversation.",
     title: "Tapping a failed message's inline Cancel",
   },
-  'giphy-pick': {
-    doByHand:
-      "In a throwaway chat channel, tap + then Share a GIF, type a search after /giphy, and tap a GIF in the picker: it posts to the channel and the picker closes. Delete the channel after.",
-    title: 'Picking a GIF in the phone GIF picker',
-  },
   'hardware-keyboard-enter': {
     doByHand:
       'On an iPad or a phone with a hardware keyboard: in a chat composer, type two words with Shift-Enter between them (a new line), then press Enter; the message sends with both lines.',

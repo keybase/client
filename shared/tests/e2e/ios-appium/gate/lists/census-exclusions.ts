@@ -62,8 +62,6 @@ export const IOS_EXCLUSIONS: Exclusions = {
     'chat.1.local.RetryPost':
       'no failed send that offers Retry can be made on demand: a text over the length limit offers Edit or Cancel, a min writer or restricted bot refusal offers neither (chat/conversation/messages/wrapper/wrapper.tsx getEcrType), and the failures left (offline for 10 minutes, 180 attempts, a failed identify) need the service cut off or a broken account',
     'chat.1.local.setWelcomeMessage': 'dead: no call site in the app',
-    'chat.1.local.trackGiphySelect':
-      "desktop only: the phone picks a GIF inside a WebView of the Go service's gallery page (chat/conversation/giphy/index.tsx NativeGiphySearch), which posts and tracks the pick itself; only the desktop grid sends this RPC",
     'keybase.1.account.cancelReset': resetStart,
     'keybase.1.config.logSend': 'manual-only: feedback-send',
     'keybase.1.ctl.dbNuke': 'never pressed (ruling): Settings > Advanced > DB Nuke wipes the phone\'s local data',

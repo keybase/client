@@ -113,7 +113,7 @@ type ApiMessage = {
     id: number
     content: {
       type: string
-      text?: {body: string}
+      text?: {body: string; replyTo?: number}
       attachment?: {object?: {filename?: string; mimeType?: string; title?: string}}
     }
     // each emoji's reactions, by the usernames that reacted

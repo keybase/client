@@ -6,7 +6,6 @@ import UnfurlImage from '../messages/text/unfurl/unfurl-list/image'
 import {colors, darkColors} from '@/styles/colors'
 import {WebView} from 'react-native-webview'
 import {useColorScheme} from 'react-native'
-import noop from 'lodash/noop'
 
 // Stub type to avoid dom lib dependency in native tsconfig
 type DivRef = {
@@ -117,9 +116,11 @@ const NativeGiphySearch = () => {
     <Kb.Box2 direction="horizontal" fullWidth={true} style={nativeStyles.container}>
       {p.previews ? (
         <WebView
-          // Only here because iOS adds injectedJavaScript just when messaging is on. Messages come
-          // from the loaded page, so this stays a no-op.
-          onMessage={noop}
+          // the gallery page posts the targetUrl of the tapped result
+          onMessage={e => {
+            const result = p.previews?.find(r => r.targetUrl === e.nativeEvent.data)
+            if (result) p.onClick(result)
+          }}
           injectedJavaScript={injectedJavaScript}
           allowsInlineMediaPlayback={true}
           source={source}
