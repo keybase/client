@@ -164,8 +164,14 @@ export const useSettingsContactsState = Z.createZustand<State>('settings-contact
             return
           }
           if (!error.message.includes('no such key')) {
+            // a failed read is not "off": treating it as off would clear the uploaded contacts
             logger.error(`Error reading config: ${error.message}`)
+            return
           }
+        }
+        // a setting read for one account is applied only to it
+        if (useCurrentUserState.getState().username !== username) {
+          return
         }
 
         set(s => {
@@ -295,9 +301,15 @@ export const useSettingsContactsState = Z.createZustand<State>('settings-contact
     requestPermissions: (thenToggleImportOn?: boolean, fromSettings?: boolean) => {
       const f = async () =>
         withWaiting(importContactsWaitingKey, async () => {
+          const uidBefore = useCurrentUserState.getState().uid
           const {status} = await Contacts.Contacts.requestPermissions()
 
-          if (status === Contacts.PermissionStatus.GRANTED && thenToggleImportOn) {
+          // the OS prompt can outlive an account switch, and only the account that asked wants import on
+          if (
+            status === Contacts.PermissionStatus.GRANTED &&
+            thenToggleImportOn &&
+            useCurrentUserState.getState().uid === uidBefore
+          ) {
             get().dispatch.editContactImportEnabled(true, fromSettings)
           }
           set(s => {
