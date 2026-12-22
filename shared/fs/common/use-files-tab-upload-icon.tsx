@@ -3,7 +3,7 @@ import * as React from 'react'
 import * as T from '@/constants/types'
 import {useEngineActionListener} from '@/engine/action-listener'
 import {clientID as fsClientID, subscribeToStatus} from './client'
-import {useFsSubscriptionGeneration, useKbfsDaemonStatus} from './daemon'
+import {useFsConnectionGeneration, useFsSubscriptionGeneration, useKbfsDaemonStatus} from './daemon'
 import {useFsErrorActionOrThrow} from './error-state'
 
 export const filesTabBadgeToUploadIcon = (badge: T.RPCGen.FilesTabBadge): T.FS.UploadIcon | undefined => {
@@ -44,6 +44,7 @@ const fetchUploadIcon = async (
 export const useFilesTabUploadIcon = () => {
   const connected = useKbfsDaemonStatus().rpcStatus === T.FS.KbfsDaemonRpcStatus.Connected
   const subscriptionGeneration = useFsSubscriptionGeneration()
+  const connectionGeneration = useFsConnectionGeneration()
   const connectedRef = React.useRef(connected)
   const generationRef = React.useRef(0)
   const errorToActionOrThrow = useFsErrorActionOrThrow()
@@ -69,11 +70,11 @@ export const useFilesTabUploadIcon = () => {
   C.Router2.useSafeFocusEffect(stableLoadUploadIcon)
 
   React.useEffect(() => {
-    if (!connected) {
+    if (!connected || connectionGeneration === undefined) {
       return
     }
     return subscribeToStatus(T.RPCGen.SubscriptionTopic.filesTabBadge, loadUploadIcon, onError)
-  }, [connected, subscriptionGeneration])
+  }, [connected, connectionGeneration, subscriptionGeneration])
 
   useEngineActionListener(
     'keybase.1.NotifyFS.FSSubscriptionNotify',

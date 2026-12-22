@@ -34,7 +34,6 @@ const initialStore: Store = {
 export type State = Store & {
   dispatch: {
     initBootstrapSteps: (steps: Array<BootstrapStep>) => void
-    loadDaemonBootstrapStatus: () => Promise<void>
     /** reads the session afresh, superseding any read in flight; for hints that it changed */
     refreshSessionFromDaemon: (reason: string) => void
     // refreshSessionFromDaemon for a caller that waits: settles once the read has applied, or failed,
@@ -45,13 +44,32 @@ export type State = Store & {
     setError: (e?: Error) => void
     startHandshake: () => void
     updateUserReacjis: (userReacjis: T.RPCGen.UserReacjis) => void
+    // settles once the current connection's handshake has subscribed to notifications
+    whenSubscribed: () => Promise<void>
   }
 }
 
 const retryDelayMs = 1000
 
+const subscribeNotifications = async () =>
+  // prettier-ignore
+  T.RPCGen.notifyCtlSetNotificationsRpcPromise({
+    channels: {
+      allowChatNotifySkips: true, app: true, audit: true, badges: true, chat: true, chatarchive: true,
+      chatattachments: true, chatdev: false, chatemoji: false, chatemojicross: false, chatkbfsedits: false,
+      deviceclone: false, ephemeral: false, favorites: false, featuredBots: false, kbfs: true, kbfsdesktop: !isMobile,
+      devicehistory: true, kbfslegacy: false, kbfsrequest: false, kbfssubscription: true, keyfamily: false, notifysimplefs: true,
+      paperkeys: false, pgp: true, reachability: false, runtimestats: false, saltpack: true, service: true, session: true,
+      team: true, teambot: false, tracking: true, users: true, wallet: false,
+    },
+  })
+
 export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
   let bootstrapSteps: Array<BootstrapStep> = []
+  // whenSubscribed's promise, and its resolve until a subscribe settles it. Only a handshake after
+  // that makes a new one, so a retry or Reload keeps the one already waited on.
+  let subscribed = Promise.resolve()
+  let resolveSubscribed: (() => void) | undefined
   // bumped on every startHandshake (engine reconnect, splash Reload) so a stale in-flight
   // run can't write results over a newer one
   let generation = 0
@@ -96,7 +114,6 @@ export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
     initBootstrapSteps: steps => {
       bootstrapSteps = steps
     },
-    loadDaemonBootstrapStatus: async () => inflightBootstrapStatus ?? readBootstrapStatus(),
     readSessionFromDaemon: async reason => {
       logger.info(`[Bootstrap] reading the session: ${reason}`)
       try {
@@ -135,9 +152,11 @@ export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
     },
     startHandshake: () => {
       const gen = ++generation
-      // startHandshake follows a lost link, which failed the RPCs in flight on it; a read from
-      // before it is not the new connection's answer
-      inflightBootstrapStatus = undefined
+      if (!resolveSubscribed) {
+        subscribed = new Promise(resolve => {
+          resolveSubscribed = resolve
+        })
+      }
       set(s => {
         s.error = undefined
         s.handshakeFailedReason = ''
@@ -148,7 +167,16 @@ export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
       const run = async () => {
         while (gen === generation) {
           try {
-            await get().dispatch.loadDaemonBootstrapStatus()
+            // The service sends a notification only to a connection subscribed to its channel, so a
+            // change between a read and the subscription would never reach us. Subscribe first, and
+            // then read afresh rather than join a read already in flight.
+            await subscribeNotifications()
+            if (gen !== generation) {
+              return
+            }
+            resolveSubscribed?.()
+            resolveSubscribed = undefined
+            await readBootstrapStatus()
             await Promise.all(bootstrapSteps.map(async step => step()))
             if (gen !== generation) {
               return
@@ -188,6 +216,7 @@ export const useDaemonState = Z.createZustand<State>('daemon', (set, get) => {
         }
       })
     },
+    whenSubscribed: async () => subscribed,
   }
   return {
     ...initialStore,

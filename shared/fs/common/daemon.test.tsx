@@ -6,6 +6,7 @@ import * as T from '@/constants/types'
 import {act, cleanup, render, screen} from '@testing-library/react'
 import {notifyEngineActionListeners} from '@/engine/action-listener'
 import {useConfigState} from '@/stores/config'
+import {useDaemonState} from '@/stores/daemon'
 import {useNotifState} from '@/stores/notifications'
 import {useRouterState} from '@/stores/router'
 import {installFakeEngine} from '@/test/fake-engine'
@@ -48,6 +49,7 @@ const statusScreen = (
 const setupStatus = () => {
   const fake = installFakeEngine({onEngineIncoming: notifyEngineActionListeners})
   useConfigState.setState({loggedIn: true})
+  useDaemonState.setState({handshakeState: 'done'})
   fake.answer('keybase.1.config.waitForClient', () => true)
   fake.answer('keybase.1.SimpleFS.simpleFSSettings', () => ({spaceAvailableNotificationThreshold: 0}))
   fake.answer('keybase.1.SimpleFS.simpleFSGetUploadStatus', () => [])
