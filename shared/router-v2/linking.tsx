@@ -12,7 +12,7 @@ import * as NavTree from '@/constants/nav-tree'
 import type {LinkingOptions} from '@react-navigation/native'
 import type {RootParamList} from './route-params'
 import {Linking} from 'react-native'
-import {peekPendingAccountSwitchTab} from './account-switch'
+import {loggedInPastRecovery, peekPendingAccountSwitchTab} from './account-switch'
 import {takeLaunchURL} from './launch-url'
 import {emitDeepLink, normalizeUrl, setInitialURLOnce} from './deep-link-emitter'
 // Re-exported so existing importers ('@/router-v2/linking') keep working; the
@@ -85,9 +85,9 @@ export const subscribeNavigationIntents = (
       return
     }
 
-    const {loggedIn, userSwitching} = useConfigState.getState()
+    const config = useConfigState.getState()
     const currentUid = useCurrentUserState.getState().uid
-    if (!navigationReady || !loggedIn || userSwitching) return
+    if (!navigationReady || !loggedInPastRecovery(config) || config.userSwitching) return
     // Desktop mounts its NavigationContainer before the bootstrap RPC returns, so
     // onReady stamps readiness with an empty uid. That container goes on to serve
     // whoever logs in, so an unstamped router matches any account. Real account

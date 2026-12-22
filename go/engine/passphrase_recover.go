@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -239,23 +240,43 @@ func (e *PassphraseRecover) suggestReset(mctx libkb.MetaContext) (err error) {
 }
 
 func (e *PassphraseRecover) loginWithPaperKey(mctx libkb.MetaContext) (err error) {
-	// First log in using the paper key
+	// First log in using the paper key. The UI hears about the login only
+	// once the new password is set, so a failure here never shows as a login.
 	loginEng := NewLoginWithPaperKey(mctx.G(), e.arg.Username)
+	loginEng.skipLoginNotify = true
 	if err := RunEngine2(mctx, loginEng); err != nil {
 		return err
 	}
 
+	uid, deviceID := mctx.ActiveDevice().UIDAndDeviceID()
+	if uid.IsNil() {
+		// a nil uid would leave the logout below unpinned
+		return libkb.NewLoginRequiredError("logged out during password recovery")
+	}
+
 	if err := e.changePassword(mctx); err != nil {
-		// Log out before returning
-		if err2 := RunEngine2(mctx, NewLogout(libkb.LogoutOptions{KeepSecrets: false, Force: true})); err2 != nil {
+		// Log out before returning. Pinned: another account may have become active
+		// while the new password was prompted for, and it stays logged in.
+		err2 := RunEngine2(mctx, NewLogout(libkb.LogoutOptions{
+			KeepSecrets: false, Force: true, OnlyIfUID: uid, OnlyIfDeviceID: deviceID,
+		}))
+		switch {
+		case err2 == nil:
+		case errors.Is(err2, libkb.ErrLogoutUserChanged):
+			mctx.Debug("PassphraseRecover: the paper key's account is no longer active; nothing to log out")
+		default:
 			mctx.Warning("Unable to log out after password change failed: %v", err2)
+			// still logged in with the paper key: say so, so the UI doesn't show a
+			// logged-out device that isn't
+			mctx.G().NotifyRouter.HandleLogin(mctx.Ctx(), string(mctx.G().Env.GetUsername()))
+			mctx.G().CallLoginHooks(mctx)
 		}
 
 		return err
 	}
 
 	mctx.Debug("PassphraseRecover with paper key success, sending login notification")
-	mctx.G().NotifyRouter.HandleLogin(mctx.Ctx(), e.arg.Username)
+	mctx.G().NotifyRouter.HandleLogin(mctx.Ctx(), string(mctx.G().Env.GetUsername()))
 	mctx.Debug("PassphraseRecover with paper key success, calling login hooks")
 	mctx.G().CallLoginHooks(mctx)
 
