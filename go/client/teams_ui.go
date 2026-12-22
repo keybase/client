@@ -60,3 +60,8 @@ func (t *TeamsUI) ConfirmInviteLinkAccept(ctx context.Context, arg keybase1.Conf
 	err := term.PromptForConfirmation(fmt.Sprintf("Do you want to join team %v?", arg.Details.TeamName))
 	return err == nil, err
 }
+
+// the CLI makes no loadTeamTreeMemberships call
+func (t *TeamsUI) TeamTreeMembershipsPartial(context.Context, keybase1.TeamTreeMembershipsPartialArg) error {
+	return nil
+}

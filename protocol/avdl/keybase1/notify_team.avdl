@@ -75,7 +75,4 @@ protocol NotifyTeam {
   // Sent to connections on the teamChanged notification channel, once per
   // change.
   void teamChanged(TeamID teamID, TeamChangedKinds kinds) oneway;
-
-  void teamTreeMembershipsPartial(TeamTreeMembership membership) oneway;
-  void teamTreeMembershipsDone(TeamTreeMembershipsDoneResult result) oneway;
 }

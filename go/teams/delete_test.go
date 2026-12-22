@@ -240,6 +240,10 @@ func (t *teamsUI) ConfirmInviteLinkAccept(context.Context, keybase1.ConfirmInvit
 	return true, nil
 }
 
+func (t *teamsUI) TeamTreeMembershipsPartial(context.Context, keybase1.TeamTreeMembershipsPartialArg) error {
+	return nil
+}
+
 func TestDoubleTombstone(t *testing.T) {
 	tc, _, teamname := memberSetup(t)
 	defer tc.Cleanup()
