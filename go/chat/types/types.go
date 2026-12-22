@@ -746,7 +746,7 @@ func (d DummyUIInboxLoader) UpdateLayout(ctx context.Context, reselectMode chat1
 	reason string) {
 }
 
-func (d DummyUIInboxLoader) UpdateConvs(ctx context.Context, convIDs []chat1.ConversationID) error {
+func (d DummyUIInboxLoader) UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID) error {
 	return nil
 }
 
@@ -838,6 +838,10 @@ func (d DummyParticipantSource) GetNonblock(ctx context.Context, uid gregor1.UID
 
 func (d DummyParticipantSource) GetWithNotifyNonblock(ctx context.Context, uid gregor1.UID,
 	convID chat1.ConversationID, dataSource InboxSourceDataSourceTyp) {
+}
+
+func (d DummyParticipantSource) ApplyMembershipChange(ctx context.Context, uid gregor1.UID,
+	convID chat1.ConversationID, joined, removed []gregor1.UID) {
 }
 
 func (d DummyParticipantSource) GetParticipantsFromUids(

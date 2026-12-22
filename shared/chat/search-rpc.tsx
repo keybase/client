@@ -22,7 +22,7 @@ const makeSearchOpts = (overrides: Partial<T.RPCChat.SearchOpts>): T.RPCChat.Sea
 })
 
 export const searchInboxRPC = async (p: {
-  globalFallthrough: ReadonlyArray<string>
+  globalFallthrough?: ReadonlyArray<string>
   incomingCallMap: T.RPCChat.IncomingCallMapType
   opts: Partial<T.RPCChat.SearchOpts>
   query: string

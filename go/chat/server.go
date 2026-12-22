@@ -171,22 +171,13 @@ func (h *Server) RequestInboxLayout(ctx context.Context, reselectMode chat1.Inbo
 
 func (h *Server) RequestInboxUnbox(ctx context.Context, convIDs []chat1.ConversationID) (err error) {
 	ctx = globals.ChatCtx(ctx, h.G(), keybase1.TLFIdentifyBehavior_CHAT_GUI, nil, nil)
-	ctx = globals.CtxAddLocalizerCancelable(ctx)
-	reqID := libkb.RandStringB64(3)
-	defer h.Trace(ctx, &err, "RequestInboxUnbox")()
+	defer h.Trace(ctx, &err, "RequestInboxUnbox: convs: %d", len(convIDs))()
 	defer h.PerfTrace(ctx, &err, "RequestInboxUnbox")()
-	h.Debug(ctx, "RequestInboxUnbox[%s]: begin convs: %d", reqID, len(convIDs))
-	defer func() {
-		h.Debug(ctx, "RequestInboxUnbox[%s]: return err: %v", reqID, err)
-	}()
 	for _, convID := range convIDs {
 		h.GetPerfLog().CDebugf(ctx, "RequestInboxUnbox: queuing unbox for: %s", convID)
 		h.Debug(ctx, "RequestInboxUnbox: queuing unbox for: %s", convID)
 	}
-	if err := h.G().UIInboxLoader.UpdateConvs(ctx, convIDs); err != nil {
-		h.Debug(ctx, "RequestInboxUnbox: failed to update convs: %s", err)
-	}
-	return nil
+	return h.G().UIInboxLoader.UnboxConvs(ctx, convIDs)
 }
 
 func (h *Server) RequestInboxSmallIncrease(ctx context.Context) (err error) {
@@ -2253,24 +2244,24 @@ func (h *Server) SearchRegexp(ctx context.Context, arg chat1.SearchRegexpArg) (r
 	uiCh := make(chan chat1.ChatSearchHit, 10)
 	ch := make(chan struct{})
 	go func() {
+		defer close(ch)
 		for searchHit := range uiCh {
 			select {
 			case <-ctx.Done():
-				return
 			default:
 				_ = chatUI.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
 					SearchHit: searchHit,
 				})
 			}
 		}
-		close(ch)
 	}()
 	hits, _, err := h.G().RegexpSearcher.Search(ctx, uid, arg.ConvID, re, uiCh, opts)
+	// Search closes uiCh on every return, so this waits out every hit it sent
+	<-ch
 	if err != nil {
 		return res, err
 	}
 
-	<-ch
 	_ = chatUI.ChatSearchDone(ctx, chat1.ChatSearchDoneArg{
 		NumHits: len(hits),
 	})
@@ -2322,29 +2313,38 @@ func (h *Server) delegateInboxSearch(ctx context.Context, uid gregor1.UID, query
 	default:
 		_ = ui.ChatSearchConvHits(ctx, chat1.UIChatSearchConvHits{})
 	}
+	// Every search sends each conversation's hits as one inbox hit. A conversation-scoped
+	// search also streams each hit on its own as it is found.
+	convScoped := opts.ConvID != nil
 	var numHits, numConvs int
 	for index, conv := range convs {
-		uiCh := make(chan chat1.ChatSearchHit, 10)
-		ch := make(chan struct{})
-		go func() {
-			for searchHit := range uiCh {
-				select {
-				case <-ctx.Done():
-					return
-				default:
-					_ = ui.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
-						SearchHit: searchHit,
-					})
+		var uiCh chan chat1.ChatSearchHit
+		var ch chan struct{}
+		if convScoped {
+			ch = make(chan struct{})
+			uiCh = make(chan chat1.ChatSearchHit, 10)
+			go func() {
+				defer close(ch)
+				for searchHit := range uiCh {
+					select {
+					case <-ctx.Done():
+					default:
+						_ = ui.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
+							SearchHit: searchHit,
+						})
+					}
 				}
-			}
-			close(ch)
-		}()
+			}()
+		}
 		hits, _, err := h.G().RegexpSearcher.Search(ctx, uid, conv.GetConvID(), re, uiCh, opts)
+		if convScoped {
+			// Search closes uiCh on every return, so this waits out every hit it sent
+			<-ch
+		}
 		if err != nil {
 			h.Debug(ctx, "delegateInboxSearch: failed to search conv: %s", err)
 			continue
 		}
-		<-ch
 		if len(hits) == 0 {
 			continue
 		}
@@ -2388,6 +2388,19 @@ func (h *Server) delegateInboxSearch(ctx context.Context, uid gregor1.UID, query
 		})
 	}
 	return res, nil
+}
+
+// unsentSearchHits returns the hits whose message is not in sent yet, and adds them to it.
+func unsentSearchHits(sent map[chat1.MessageID]bool, hits []chat1.ChatSearchHit) (res []chat1.ChatSearchHit) {
+	for _, hit := range hits {
+		msgID := hit.HitMessage.GetMessageID()
+		if sent[msgID] {
+			continue
+		}
+		sent[msgID] = true
+		res = append(res, hit)
+	}
+	return res
 }
 
 func (h *Server) SearchInbox(ctx context.Context, arg chat1.SearchInboxArg) (res chat1.SearchInboxRes, err error) {
@@ -2451,6 +2464,12 @@ func (h *Server) SearchInbox(ctx context.Context, arg chat1.SearchInboxArg) (res
 		if !doSearch {
 			return nil
 		}
+		// A conversation-scoped search also gets each hit once as a ChatSearchHit, as the
+		// delegated search streams them. A conversation the indexer searches again after
+		// reindexing repeats its earlier hits, and the ones it adds can be older than hits
+		// already sent, so the thread search orders hits by message id itself. The inbox hit
+		// goes first, so a cancel while the single hits are being sent can't drop it.
+		sent := make(map[chat1.MessageID]bool)
 		for searchHit := range hitUICh {
 			numHits += len(searchHit.Hits)
 			select {
@@ -2459,6 +2478,17 @@ func (h *Server) SearchInbox(ctx context.Context, arg chat1.SearchInboxArg) (res
 			default:
 				_ = chatUI.ChatSearchInboxHit(ctx, chat1.ChatSearchInboxHitArg{
 					SearchHit: searchHit,
+				})
+			}
+			if opts.ConvID == nil {
+				continue
+			}
+			for _, hit := range unsentSearchHits(sent, searchHit.Hits) {
+				if ctx.Err() != nil {
+					return nil
+				}
+				_ = chatUI.ChatSearchHit(ctx, chat1.ChatSearchHitArg{
+					SearchHit: hit,
 				})
 			}
 		}
@@ -2925,21 +2955,22 @@ func (h *Server) LoadGallery(ctx context.Context, arg chat1.LoadGalleryArg) (res
 		msgID = conv.Conv.ReaderInfo.MaxMsgid + 1
 	}
 
+	// every hit reaches the UI before the reply does
 	hitCh := make(chan chat1.UIMessage)
+	hitsDone := make(chan struct{})
 	go func(ctx context.Context) {
+		defer close(hitsDone)
 		for msg := range hitCh {
 			_ = chatUI.ChatLoadGalleryHit(ctx, msg)
 		}
 	}(ctx)
 	gallery := attachments.NewGallery(h.G())
-	msgs, last, err := gallery.NextMessages(ctx, uid, convID, msgID, arg.Num, opts, hitCh)
+	_, last, err := gallery.NextMessages(ctx, uid, convID, msgID, arg.Num, opts, hitCh)
+	<-hitsDone
 	if err != nil {
 		return res, err
 	}
-	return chat1.LoadGalleryRes{
-		Last:     last,
-		Messages: utils.PresentMessagesUnboxed(ctx, h.G(), msgs, uid, convID),
-	}, nil
+	return chat1.LoadGalleryRes{Last: last}, nil
 }
 
 func (h *Server) LoadFlip(ctx context.Context, arg chat1.LoadFlipArg) (res chat1.LoadFlipRes, err error) {

@@ -609,7 +609,7 @@ type UIInboxLoader interface {
 	UpdateLayoutFromSubteamRename(ctx context.Context, convs []RemoteConversation)
 	UpdateLayoutFromSmallIncrease(ctx context.Context)
 	UpdateLayoutFromSmallReset(ctx context.Context)
-	UpdateConvs(ctx context.Context, convIDs []chat1.ConversationID) error
+	UnboxConvs(ctx context.Context, convIDs []chat1.ConversationID) error
 	LoadNonblock(ctx context.Context, query *chat1.GetInboxLocalQuery, maxUnbox *int, skipUnverified bool) error
 }
 
@@ -638,6 +638,8 @@ type ParticipantSource interface {
 		dataSource InboxSourceDataSourceTyp) chan ParticipantResult
 	GetWithNotifyNonblock(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID,
 		dataSource InboxSourceDataSourceTyp)
+	ApplyMembershipChange(ctx context.Context, uid gregor1.UID, convID chat1.ConversationID,
+		joined, removed []gregor1.UID)
 	GetParticipantsFromUids(ctx context.Context, uids []gregor1.UID) ([]chat1.ConversationLocalParticipant, error)
 }
 

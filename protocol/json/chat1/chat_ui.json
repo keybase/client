@@ -1991,11 +1991,10 @@
       "fields": [
         {
           "type": {
-            "type": "map",
-            "values": "keybase1.TeamBotSettings",
-            "keys": "string"
+            "type": "array",
+            "items": "string"
           },
-          "name": "settings"
+          "name": "commandsBlocked"
         }
       ]
     },
@@ -2074,6 +2073,10 @@
         {
           "name": "convs",
           "type": "string"
+        },
+        {
+          "name": "uid",
+          "type": "keybase1.UID"
         }
       ],
       "response": null
@@ -2091,6 +2094,10 @@
         {
           "name": "error",
           "type": "InboxUIItemError"
+        },
+        {
+          "name": "uid",
+          "type": "keybase1.UID"
         }
       ],
       "response": null
