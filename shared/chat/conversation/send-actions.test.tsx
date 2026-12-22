@@ -335,6 +335,26 @@ describe('sendGiphyResult', () => {
     expect(post()).toEqual([postedText({body: 'https://giphy.com/x.gif', clientPrev: 10, replyTo: 10})])
   })
 
+  test('keeps the reply and the lifetime of the pick when both change while the track is out', async () => {
+    const tracked = fake.hold(giphyMethod)
+    const post = mockPostText()
+    const result = renderSendActions([textAt(10)])
+    act(() => {
+      result.current.actions.setExplodingMode(300, true)
+    })
+    act(() => {
+      result.current.send.sendGiphyResult(giphy, T.Chat.numberToOrdinal(10))
+    })
+    await flush()
+    act(() => {
+      result.current.actions.setExplodingMode(0, true)
+      result.current.actions.deleteMessages({messageIDs: [T.Chat.numberToMessageID(10)]})
+    })
+    tracked[0]!.reply({})
+    await flush()
+    expect(post()).toEqual([expect.objectContaining({ephemeralLifetime: 300, replyTo: 10})])
+  })
+
   test('a failed track still sends', async () => {
     fake.answer(giphyMethod, serviceError('x'))
     const post = mockPostText()
