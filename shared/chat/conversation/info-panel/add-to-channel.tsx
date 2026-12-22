@@ -11,8 +11,8 @@ import {getChatRpc} from '../chat-rpc'
 
 type Props = {conversationIDKey?: T.Chat.ConversationIDKey; teamID: T.Teams.TeamID}
 
-// bulkAddToConv only posts a system message - nothing recomputes the channel's
-// participants, so the refresh is what makes every open members list show the new members.
+// Adding members changes the channel's participants, so it refreshes them - see
+// refreshConversationParticipants.
 export const addMembersToChannel = async (
   conversationIDKey: T.Chat.ConversationIDKey,
   usernames: ReadonlyArray<string>
