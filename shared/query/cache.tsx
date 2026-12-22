@@ -458,24 +458,24 @@ const currentNotice = () => {
 
 const refreshEntry = (e: Entry) => {
   dropHeldNotice(e)
-  if (!e.loaders) {
+  // queued even with no screen loading it: one may mount before the load on the wire lands
+  if (e.inFlight) {
+    e.queued = true
+  } else if (e.loaders) {
+    start(e)
+  } else {
     return
   }
   e.noticeLoadAt = Date.now()
-  if (e.inFlight) {
-    e.queued = true
-  } else {
-    start(e)
-  }
 }
 
 /**
  * The service says what this method returns has changed. A load on the wire may carry the old
  * answer, so it finishes and one more follows it: a burst of notices costs at most two loads.
  * Entries no screen is loading reload when one next mounts. `key` narrows it to one entry.
- * debounceMs is for notices that keep coming (one per message in a busy team): the first reloads
- * at once, and the rest reload once, debounceMs after the last of them. Two notice reloads are
- * never closer than debounceMs.
+ * debounceMs is for notices that come in bursts (a bulk add to a team sends one each): the first
+ * reloads at once, and the rest reload once, debounceMs after the last of them, however long they
+ * keep coming. A notice less than debounceMs after a notice reload was asked for is held the same way.
  */
 export const refreshMethod = (method: string, key?: string, debounceMs = 0) => {
   const notice = currentNotice()
@@ -566,12 +566,16 @@ unsubs.push(useConfigState.subscribe(() => {
 }))
 
 // A lost link fails the rpcs in flight on it, and what the service knows may have changed while it
-// was away: the handshake that follows a reconnect reloads everything a screen is showing.
+// was away: the handshake that follows a reconnect reloads everything a screen is loading, and
+// leaves the rest stale for the next screen to mount.
 let lastHandshake = useDaemonState.getState().handshakeState
 unsubs.push(useDaemonState.subscribe(s => {
   const reconnected = s.handshakeState === 'done' && lastHandshake !== 'done'
   lastHandshake = s.handshakeState
   if (reconnected) {
+    for (const e of entries.values()) {
+      e.stale ||= !e.loaders
+    }
     loadWhere(e => !e.snapshot.forgotten)
   }
 }))

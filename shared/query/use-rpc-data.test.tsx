@@ -12,7 +12,7 @@ import {useWaitingState} from '@/stores/waiting'
 import {fakeError, installFakeEngine, type FakeEngine} from '@/test/fake-engine'
 import {flush} from '@/test/flush'
 import {resetAllStores} from '@/util/zustand'
-import {getEntry, reuseEqual, stableKey} from './cache'
+import {getEntry, refreshMethod, reuseEqual, stableKey} from './cache'
 import {
   dropLoad,
   forgetLoad,
@@ -36,6 +36,9 @@ const toNames = (details: ReadonlyArray<T.RPCGen.DeviceDetail> | null) => detail
 let fake: FakeEngine
 
 const useDevices = () => useRpcData(listRpc, undefined, {select: toNames, waitingKey})
+const useFreshDevices = () => useRpcData(listRpc, undefined, {select: toNames, staleMs: 60_000})
+// as the notifications table does for notices that come in bursts
+const refreshDebounced = () => refreshMethod(listMethod, undefined, 2000)
 const listCalls = () => fake.calls.filter(c => c.method === listMethod).length
 const waitingCount = () => {
   fake.engine._throttledDispatchWaitingAction.flush()
@@ -314,6 +317,79 @@ test('a notice during a load no screen is waiting for keeps its answer stale', a
   held[1]!.reply([device('current')])
   await flush()
   expect(next.result.current.data).toEqual(['current'])
+})
+
+// the load of a screen that is gone is on the wire, a notice comes, and then a new screen mounts
+const mountBehindANotice = async () => {
+  const held = fake.hold(listMethod)
+  const first = renderHook(useFreshDevices)
+  await flush()
+  first.unmount()
+  await notice()
+  await flush()
+  const next = renderHook(useFreshDevices)
+  await flush()
+  expect(held).toHaveLength(1)
+  return {held, next}
+}
+
+test('a screen that mounts during a load older than a notice gets one more load after it', async () => {
+  const {held, next} = await mountBehindANotice()
+  held[0]!.reply([device('from-before-the-notice')])
+  await flush()
+  expect(held).toHaveLength(2)
+  held[1]!.reply([device('current')])
+  await flush()
+  expect(next.result.current.data).toEqual(['current'])
+  expect(next.result.current.loading).toBe(false)
+  expect(held).toHaveLength(2)
+})
+
+test('the one more load a notice costs is not repeated when loads fail', async () => {
+  const {held, next} = await mountBehindANotice()
+  held[0]!.reply(fakeError(T.RPCGen.StatusCode.scgeneric, 'nope'))
+  await flush()
+  expect(held).toHaveLength(2)
+  held[1]!.reply(fakeError(T.RPCGen.StatusCode.scgeneric, 'nope'))
+  await flush()
+  expect(held).toHaveLength(2)
+  expect(next.result.current.error).toBeDefined()
+  expect(next.result.current.loading).toBe(false)
+})
+
+test('an optimistic write drops the load a notice queued along with the one on the wire', async () => {
+  const {held, next} = await mountBehindANotice()
+  act(() => setRpcData(listRpc, undefined, () => []))
+  held[0]!.reply([device('from-before-the-notice')])
+  await flush()
+  expect(held).toHaveLength(1)
+  expect(next.result.current.data).toEqual([])
+  expect(next.result.current.loading).toBe(false)
+})
+
+test('data no screen is loading is stale after a reconnect', async () => {
+  fake.answer(listMethod, () => [device('laptop')])
+  const first = renderHook(useFreshDevices)
+  await flush()
+  first.unmount()
+
+  fake.drop()
+  fake.restart()
+  fake.answer(listMethod, () => [device('laptop'), device('phone')])
+  act(() => {
+    useDaemonState.setState({handshakeState: 'loading'})
+  })
+  act(() => {
+    useDaemonState.setState({handshakeState: 'done'})
+  })
+  await flush()
+  expect(listCalls()).toBe(1)
+
+  // inside staleMs, but changes made while the link was down sent no notice
+  const next = renderHook(useFreshDevices)
+  await flush()
+  expect(listCalls()).toBe(2)
+  expect(next.result.current.data).toEqual(['laptop', 'phone'])
 })
 
 test('a failed reload leaves data a notice made stale still stale', async () => {
@@ -705,7 +781,7 @@ test('debounced notices reload at once for the first, then once more after they 
     expect(listCalls()).toBe(1)
 
     for (let i = 0; i < 6; i++) {
-      act(() => refreshRpc(listRpc, 2000))
+      act(() => refreshDebounced())
       await flush()
       act(() => {
         jest.advanceTimersByTime(1000)
@@ -782,7 +858,6 @@ const advance = async (ms: number) => {
   })
   await flush()
 }
-const useFreshDevices = () => useRpcData(listRpc, undefined, {select: toNames, staleMs: 60_000})
 
 test('debounced notices that keep coming reload once, after they stop', async () => {
   await fakeClock(async () => {
@@ -793,7 +868,7 @@ test('debounced notices that keep coming reload once, after they stop', async ()
 
     // one a second for 20 seconds, never 2 seconds apart
     for (let i = 0; i < 20; i++) {
-      act(() => refreshRpc(listRpc, 2000))
+      act(() => refreshDebounced())
       await flush()
       await advance(1000)
     }
@@ -811,10 +886,10 @@ const holdANotice = async () => {
   fake.answer(listMethod, () => [device('laptop')])
   const hook = renderHook(useDevices)
   await flush()
-  act(() => refreshRpc(listRpc, 2000))
+  act(() => refreshDebounced())
   await flush()
   await advance(500)
-  act(() => refreshRpc(listRpc, 2000))
+  act(() => refreshDebounced())
   await flush()
   expect(listCalls()).toBe(2)
   return hook
@@ -850,7 +925,7 @@ test('a notice just after a held reload ran is held too', async () => {
     expect(listCalls()).toBe(3)
     // more than a debounce since the last notice, but not since the reload
     await advance(50)
-    act(() => refreshRpc(listRpc, 2000))
+    act(() => refreshDebounced())
     await flush()
     expect(listCalls()).toBe(3)
     await advance(2000)
@@ -862,7 +937,7 @@ test('a refresh after the data was overwritten loads, in the turn of a held noti
   await fakeClock(async () => {
     const {result} = await holdANotice()
     act(() => {
-      refreshRpc(listRpc, 2000)
+      refreshDebounced()
       setRpcData(listRpc, undefined, () => undefined)
       refreshRpc(listRpc)
     })
@@ -878,8 +953,8 @@ test('one debounced notice heard by several listeners is one load, with none tra
     renderHook(useDevices)
     await flush()
     act(() => {
-      refreshRpc(listRpc, 2000)
-      refreshRpc(listRpc, 2000)
+      refreshDebounced()
+      refreshDebounced()
     })
     await flush()
     expect(listCalls()).toBe(2)

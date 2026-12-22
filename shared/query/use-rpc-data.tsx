@@ -147,8 +147,8 @@ export const useLoadData = <RAW, DATA = RAW>(
 ) => useEntry(getEntry(stableKey(name, key), name), load, options)
 
 /** the service's data behind this rpc changed (after a write, or on a notice): reload it wherever it is shown */
-export const refreshRpc = (rpc: AnyRpc, debounceMs?: number) => refreshMethod(rpc.method, undefined, debounceMs)
-/** refreshRpc for a useLoadData name; with a key (not undefined) for just that one */
+export const refreshRpc = (rpc: AnyRpc) => refreshMethod(rpc.method)
+/** refreshRpc for a useLoadData name; with a key (not undefined) for just that one. debounceMs: see refreshMethod */
 export const refreshLoad = (name: string, key?: unknown, debounceMs?: number) =>
   refreshMethod(name, key === undefined ? undefined : stableKey(name, key), debounceMs)
 
