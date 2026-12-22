@@ -142,22 +142,12 @@ type TeamChangedArg struct {
 	Kinds  TeamChangedKinds `codec:"kinds" json:"kinds"`
 }
 
-type TeamTreeMembershipsPartialArg struct {
-	Membership TeamTreeMembership `codec:"membership" json:"membership"`
-}
-
-type TeamTreeMembershipsDoneArg struct {
-	Result TeamTreeMembershipsDoneResult `codec:"result" json:"result"`
-}
-
 type NotifyTeamInterface interface {
 	TeamChangedByID(context.Context, TeamChangedByIDArg) error
 	TeamAbandoned(context.Context, TeamID) error
 	NewlyAddedToTeam(context.Context, TeamID) error
 	AvatarUpdated(context.Context, AvatarUpdatedArg) error
 	TeamChanged(context.Context, TeamChangedArg) error
-	TeamTreeMembershipsPartial(context.Context, TeamTreeMembership) error
-	TeamTreeMembershipsDone(context.Context, TeamTreeMembershipsDoneResult) error
 }
 
 func NotifyTeamProtocol(i NotifyTeamInterface) rpc.Protocol {
@@ -239,36 +229,6 @@ func NotifyTeamProtocol(i NotifyTeamInterface) rpc.Protocol {
 					return
 				},
 			},
-			"teamTreeMembershipsPartial": {
-				MakeArg: func() any {
-					var ret [1]TeamTreeMembershipsPartialArg
-					return &ret
-				},
-				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					typedArgs, ok := args.(*[1]TeamTreeMembershipsPartialArg)
-					if !ok {
-						err = rpc.NewTypeError((*[1]TeamTreeMembershipsPartialArg)(nil), args)
-						return
-					}
-					err = i.TeamTreeMembershipsPartial(ctx, typedArgs[0].Membership)
-					return
-				},
-			},
-			"teamTreeMembershipsDone": {
-				MakeArg: func() any {
-					var ret [1]TeamTreeMembershipsDoneArg
-					return &ret
-				},
-				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					typedArgs, ok := args.(*[1]TeamTreeMembershipsDoneArg)
-					if !ok {
-						err = rpc.NewTypeError((*[1]TeamTreeMembershipsDoneArg)(nil), args)
-						return
-					}
-					err = i.TeamTreeMembershipsDone(ctx, typedArgs[0].Result)
-					return
-				},
-			},
 		},
 	}
 }
@@ -301,17 +261,5 @@ func (c NotifyTeamClient) AvatarUpdated(ctx context.Context, __arg AvatarUpdated
 
 func (c NotifyTeamClient) TeamChanged(ctx context.Context, __arg TeamChangedArg) (err error) {
 	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamChanged", []any{__arg}, 0*time.Millisecond)
-	return
-}
-
-func (c NotifyTeamClient) TeamTreeMembershipsPartial(ctx context.Context, membership TeamTreeMembership) (err error) {
-	__arg := TeamTreeMembershipsPartialArg{Membership: membership}
-	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamTreeMembershipsPartial", []any{__arg}, 0*time.Millisecond)
-	return
-}
-
-func (c NotifyTeamClient) TeamTreeMembershipsDone(ctx context.Context, result TeamTreeMembershipsDoneResult) (err error) {
-	__arg := TeamTreeMembershipsDoneArg{Result: result}
-	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamTreeMembershipsDone", []any{__arg}, 0*time.Millisecond)
 	return
 }

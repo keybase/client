@@ -86,8 +86,6 @@ type Keybase1IncomingAction =
   'keybase.1.NotifySimpleFS.simpleFSArchiveStatusChanged' |
   'keybase.1.NotifyTeam.avatarUpdated' |
   'keybase.1.NotifyTeam.teamChanged' |
-  'keybase.1.NotifyTeam.teamTreeMembershipsDone' |
-  'keybase.1.NotifyTeam.teamTreeMembershipsPartial' |
   'keybase.1.NotifyTracking.notifyUserBlocked' |
   'keybase.1.NotifyTracking.trackingChanged' |
   'keybase.1.NotifyTracking.trackingInfo' |
@@ -142,7 +140,8 @@ type Keybase1IncomingAction =
   'keybase.1.secretUi.getPassphrase' |
   'keybase.1.teamsUi.confirmInviteLinkAccept' |
   'keybase.1.teamsUi.confirmRootTeamDelete' |
-  'keybase.1.teamsUi.confirmSubteamDelete'
+  'keybase.1.teamsUi.confirmSubteamDelete' |
+  'keybase.1.teamsUi.teamTreeMembershipsPartial'
 
 type Keybase1IncomingActionMap<K extends keybase1Types.MessageKey> = {
   [P in K]: {readonly params: keybase1Types.RpcIn<P>}

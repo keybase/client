@@ -41,6 +41,20 @@
         }
       ],
       "response": "boolean"
+    },
+    "teamTreeMembershipsPartial": {
+      "request": [
+        {
+          "name": "sessionID",
+          "type": "int"
+        },
+        {
+          "name": "membership",
+          "type": "TeamTreeMembership"
+        }
+      ],
+      "response": null,
+      "oneway": true
     }
   },
   "namespace": "keybase.1"
