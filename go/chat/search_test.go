@@ -17,6 +17,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// cancelOnHitUI cancels the search when its first thread hit arrives.
+type cancelOnHitUI struct {
+	*kbtest.ChatUI
+	cancel func()
+}
+
+func (u *cancelOnHitUI) ChatSearchHit(ctx context.Context, arg chat1.ChatSearchHitArg) error {
+	u.cancel()
+	return u.ChatUI.ChatSearchHit(ctx, arg)
+}
+
 func TestChatSearchConvRegexp(t *testing.T) {
 	runWithMemberTypes(t, func(mt chat1.ConversationMembersType) {
 		// Only test against IMPTEAMNATIVE. There is a bug in ChatRemoteMock
@@ -366,6 +377,25 @@ func TestChatSearchConvRegexp(t *testing.T) {
 			},
 		})
 		require.Error(t, err)
+
+		// a search canceled while its hits are being sent still returns
+		tc1.h.mockChatUI = &cancelOnHitUI{ChatUI: chatUI, cancel: func() {
+			_ = tc1.chatLocalHandler().CancelActiveSearch(tc1.startCtx)
+		}}
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			_, _ = tc1.chatLocalHandler().SearchRegexp(tc1.startCtx, chat1.SearchRegexpArg{
+				ConvID: convID,
+				Query:  "h.*",
+				Opts:   chat1.SearchOpts{IsRegex: true},
+			})
+		}()
+		select {
+		case <-returned:
+		case <-time.After(20 * time.Second):
+			require.Fail(t, "canceled search did not return")
+		}
 	})
 }
 
@@ -587,6 +617,38 @@ func TestChatSearchInbox(t *testing.T) {
 			}
 		}
 
+		drainSearchHits := func() {
+			for {
+				select {
+				case <-chatUI.SearchHitCb:
+				case <-chatUI.InboxSearchHitCb:
+				default:
+					return
+				}
+			}
+		}
+		// a conversation-scoped search sends each hit once as a ChatSearchHit, and all of them
+		// as one inbox hit
+		verifyConvScopedHits := func(msgIDs ...chat1.MessageID) {
+			for _, msgID := range msgIDs {
+				select {
+				case hit := <-chatUI.SearchHitCb:
+					require.Equal(t, msgID, hit.SearchHit.HitMessage.Valid().MessageID)
+				case <-time.After(20 * time.Second):
+					require.Fail(t, "no search hit received")
+				}
+			}
+			select {
+			case block := <-chatUI.InboxSearchHitCb:
+				require.Equal(t, convID, block.SearchHit.ConvID)
+				require.Len(t, block.SearchHit.Hits, len(msgIDs))
+			case <-time.After(20 * time.Second):
+				require.Fail(t, "no inbox hit received")
+			}
+			require.Empty(t, chatUI.SearchHitCb, "search hit sent twice")
+			require.Empty(t, chatUI.InboxSearchHitCb, "inbox hit sent twice")
+		}
+
 		verifyIndexConsumption := func(ch chan chat1.ConversationID) {
 			select {
 			case id := <-ch:
@@ -662,6 +724,24 @@ func TestChatSearchInbox(t *testing.T) {
 			verifyHit(convID, nil, msgID1, nil, []chat1.ChatSearchMatch{matches[i]}, convHit.Hits[0])
 			verifySearchDone(1, false)
 		}
+
+		drainSearchHits()
+		convOpts := opts
+		convOpts.ConvID = &convID
+		runSearch("hello", convOpts, false /* expectedReindex */)
+		verifyConvScopedHits(msgID1)
+		verifySearchDone(1, false)
+
+		// canceled while its single hits are being sent, it has sent the inbox hit and is not done
+		tc1.h.mockChatUI = &cancelOnHitUI{ChatUI: chatUI, cancel: func() {
+			_ = tc1.chatLocalHandler().CancelActiveSearch(tc1.startCtx)
+		}}
+		canceledOpts := convOpts
+		canceledOpts.MaxNameConvs = 0
+		runSearch("hello", canceledOpts, false /* expectedReindex */)
+		verifyConvScopedHits(msgID1)
+		require.Empty(t, chatUI.InboxSearchDoneCb)
+		tc1.h.mockChatUI = chatUI
 
 		// We get a hit but without any highlighting highlighting fails
 		query := "hell bye"
@@ -975,6 +1055,7 @@ func TestChatSearchInbox(t *testing.T) {
 		// test search delegation with a specific conv
 		// delegate on queries shorter than search.MinTokenLength
 		opts.ConvID = &convID
+		drainSearchHits()
 		// delegate if a single conv is not fully indexed
 		query = "hello"
 		_, err = g1.LocalChatDb.Nuke()
@@ -986,6 +1067,7 @@ func TestChatSearchInbox(t *testing.T) {
 		require.Equal(t, convID, convHit.ConvID)
 		require.Len(t, convHit.Hits, 1)
 		verifyHit(convID, []chat1.MessageID{}, msgID10, nil, []chat1.ChatSearchMatch{searchMatch}, convHit.Hits[0])
+		verifyConvScopedHits(msgID10)
 		verifySearchDone(1, true)
 
 		// delegate on regexp searches
@@ -996,6 +1078,7 @@ func TestChatSearchInbox(t *testing.T) {
 		require.Equal(t, convID, convHit.ConvID)
 		require.Len(t, convHit.Hits, 1)
 		verifyHit(convID, []chat1.MessageID{}, msgID10, nil, []chat1.ChatSearchMatch{searchMatch}, convHit.Hits[0])
+		verifyConvScopedHits(msgID10)
 		verifySearchDone(1, true)
 
 		query = "hi"
