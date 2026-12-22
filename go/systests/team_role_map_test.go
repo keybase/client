@@ -2,7 +2,6 @@ package systests
 
 import (
 	"testing"
-	"time"
 
 	keybase1 "github.com/keybase/client/go/protocol/keybase1"
 	"github.com/keybase/client/go/teams"
@@ -15,6 +14,7 @@ func TestTeamRoleMap(t *testing.T) {
 
 	tt.addUser("ann")
 	tt.addUser("bob")
+	bob := recordTeamChanged(tt.users[1])
 
 	teamID, teamName := tt.users[0].createTeam2()
 	tt.users[0].addTeamMember(teamName.String(), tt.users[1].username, keybase1.TeamRole_ADMIN)
@@ -28,13 +28,7 @@ func TestTeamRoleMap(t *testing.T) {
 		ImplicitRole: keybase1.TeamRole_NONE,
 	}
 
-	select {
-	case vers := <-tt.users[1].notifications.teamRoleMapCh:
-		t.Logf("got notification")
-		require.Equal(t, expected.Version, vers)
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "failed to get notification after 10s wait")
-	}
+	bob.waitForTeam(t, "role map after add", "", roleMapKind)
 
 	pollForTrue(t, tt.users[1].tc.G, func(i int) bool {
 		list := tt.users[1].tc.G.GetTeamRoleMapManager().(*teams.TeamRoleMapManager).Query()

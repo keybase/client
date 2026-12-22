@@ -46,6 +46,52 @@
         "USER_1",
         "TEAM_2"
       ]
+    },
+    {
+      "type": "record",
+      "name": "TeamChangedKinds",
+      "fields": [
+        {
+          "type": "boolean",
+          "name": "membership"
+        },
+        {
+          "type": "boolean",
+          "name": "roles"
+        },
+        {
+          "type": "boolean",
+          "name": "renamed"
+        },
+        {
+          "type": "boolean",
+          "name": "settings"
+        },
+        {
+          "type": "boolean",
+          "name": "channels"
+        },
+        {
+          "type": "boolean",
+          "name": "memberCount"
+        },
+        {
+          "type": "boolean",
+          "name": "exited"
+        },
+        {
+          "type": "boolean",
+          "name": "deleted"
+        },
+        {
+          "type": "boolean",
+          "name": "roleMap"
+        },
+        {
+          "type": "boolean",
+          "name": "memberShowcase"
+        }
+      ]
     }
   ],
   "messages": {
@@ -83,61 +129,7 @@
       "response": null,
       "oneway": true
     },
-    "teamChangedByName": {
-      "request": [
-        {
-          "name": "teamName",
-          "type": "string"
-        },
-        {
-          "name": "latestSeqno",
-          "type": "Seqno"
-        },
-        {
-          "name": "implicitTeam",
-          "type": "boolean"
-        },
-        {
-          "name": "changes",
-          "type": "TeamChangeSet"
-        },
-        {
-          "name": "latestHiddenSeqno",
-          "type": "Seqno"
-        },
-        {
-          "name": "latestOffchainSeqno",
-          "type": "Seqno"
-        },
-        {
-          "name": "source",
-          "type": "TeamChangedSource"
-        }
-      ],
-      "response": null,
-      "oneway": true
-    },
-    "teamDeleted": {
-      "request": [
-        {
-          "name": "teamID",
-          "type": "TeamID"
-        }
-      ],
-      "response": null,
-      "oneway": true
-    },
     "teamAbandoned": {
-      "request": [
-        {
-          "name": "teamID",
-          "type": "TeamID"
-        }
-      ],
-      "response": null,
-      "oneway": true
-    },
-    "teamExit": {
       "request": [
         {
           "name": "teamID",
@@ -152,16 +144,6 @@
         {
           "name": "teamID",
           "type": "TeamID"
-        }
-      ],
-      "response": null,
-      "oneway": true
-    },
-    "teamRoleMapChanged": {
-      "request": [
-        {
-          "name": "newVersion",
-          "type": "UserTeamVersion"
         }
       ],
       "response": null,
@@ -188,8 +170,17 @@
       "response": null,
       "oneway": true
     },
-    "teamMetadataUpdate": {
-      "request": [],
+    "teamChanged": {
+      "request": [
+        {
+          "name": "teamID",
+          "type": "TeamID"
+        },
+        {
+          "name": "kinds",
+          "type": "TeamChangedKinds"
+        }
+      ],
       "response": null,
       "oneway": true
     },

@@ -5,11 +5,14 @@ package libkb
 
 import (
 	"context"
+	"io"
+	"net"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/keybase/client/go/protocol/keybase1"
+	"github.com/keybase/go-framed-msgpack-rpc/rpc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -245,5 +248,179 @@ func TestHungTeambotClientDoesNotBlockCaller(t *testing.T) {
 	case <-time.After(teambotCallTimeout + 5*time.Second):
 		t.Fatal("HandleNewTeambotEK is still waiting for a client that never answers")
 	}
-	require.Equal(t, []RecordedNotify{{Method: "keybase.1.NotifyEphemeral.newTeambotEk"}}, rec.Messages())
+	msgs := rec.Messages()
+	require.Len(t, msgs, 1)
+	require.Equal(t, "keybase.1.NotifyEphemeral.newTeambotEk", msgs[0].Method)
+}
+
+// A connection on the teamChanged channel gets one teamChanged per change and
+// no teamChangedByID; a connection on only the team channel gets
+// teamChangedByID and no teamChanged.
+func TestTeamChangedReplacesTeamChangedByID(t *testing.T) {
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	app := NewNotifyRecorder(g, keybase1.NotificationChannels{Team: true, TeamChanged: true})
+	defer app.Close()
+	teamOnly := NewNotifyRecorder(g, keybase1.NotificationChannels{Team: true})
+	defer teamOnly.Close()
+
+	ctx := context.Background()
+	n := g.NotifyRouter
+	teamID := keybase1.TeamID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa24")
+	want := []keybase1.TeamChangedArg{
+		{TeamID: teamID, Kinds: keybase1.TeamChangedKinds{Membership: true, Settings: true}},
+		{TeamID: teamID, Kinds: keybase1.TeamChangedKinds{Deleted: true}},
+		{Kinds: keybase1.TeamChangedKinds{RoleMap: true}},
+	}
+	n.HandleTeamChangedByID(ctx, teamID, 3, false,
+		keybase1.TeamChangeSet{MembershipChanged: true, Misc: true}, 0, 0, keybase1.TeamChangedSource_SERVER)
+	for _, arg := range want[1:] {
+		n.HandleTeamChanged(ctx, arg.TeamID, arg.Kinds)
+	}
+
+	require.Eventually(t, func() bool {
+		return len(app.Messages()) >= len(want)
+	}, 10*time.Second, 10*time.Millisecond)
+	var got []keybase1.TeamChangedArg
+	for _, m := range app.Messages() {
+		require.Equal(t, "keybase.1.NotifyTeam.teamChanged", m.Method)
+		var arg keybase1.TeamChangedArg
+		require.NoError(t, m.Decode(&arg))
+		got = append(got, arg)
+	}
+	require.Equal(t, want, got)
+
+	msgs := teamOnly.Messages()
+	require.Len(t, msgs, 1)
+	require.Equal(t, "keybase.1.NotifyTeam.teamChangedByID", msgs[0].Method)
+}
+
+type teamChangedListener struct {
+	NoopNotifyListener
+	sync.Mutex
+	kinds []keybase1.TeamChangedKinds
+}
+
+func (l *teamChangedListener) TeamChanged(_ keybase1.TeamID, kinds keybase1.TeamChangedKinds) {
+	l.Lock()
+	defer l.Unlock()
+	l.kinds = append(l.kinds, kinds)
+}
+
+// A change set with no flag that teamChanged carries (gregor rows copy theirs
+// per message) sends no teamChanged; connections on only the team channel still
+// get teamChangedByID. A key rotation alone is such a change set.
+func TestTeamChangedSkipsEmptyKinds(t *testing.T) {
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	app := NewNotifyRecorder(g, keybase1.NotificationChannels{Team: true, TeamChanged: true})
+	defer app.Close()
+	teamOnly := NewNotifyRecorder(g, keybase1.NotificationChannels{Team: true})
+	defer teamOnly.Close()
+	listener := &teamChangedListener{}
+	g.NotifyRouter.AddListener(listener)
+
+	ctx := context.Background()
+	n := g.NotifyRouter
+	teamID := keybase1.TeamID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa24")
+	n.HandleTeamChangedByID(ctx, teamID, 3, false, keybase1.TeamChangeSet{KeyRotated: true}, 0, 0, keybase1.TeamChangedSource_SERVER)
+	n.HandleTeamChanged(ctx, teamID, keybase1.TeamChangedKinds{})
+	n.HandleTeamChangedByID(ctx, teamID, 4, false, keybase1.TeamChangeSet{Renamed: true}, 0, 0, keybase1.TeamChangedSource_SERVER)
+
+	// teamChanged is queued without waiting, in order: any sent for the empty
+	// change sets would arrive before the renamed one
+	require.Eventually(t, func() bool {
+		return len(app.Messages()) >= 1
+	}, 10*time.Second, 10*time.Millisecond)
+	var got []keybase1.TeamChangedKinds
+	for _, m := range app.Messages() {
+		require.Equal(t, "keybase.1.NotifyTeam.teamChanged", m.Method)
+		var arg keybase1.TeamChangedArg
+		require.NoError(t, m.Decode(&arg))
+		got = append(got, arg.Kinds)
+	}
+	want := []keybase1.TeamChangedKinds{{Renamed: true}}
+	require.Equal(t, want, got)
+	listener.Lock()
+	require.Equal(t, want, listener.kinds)
+	listener.Unlock()
+	require.Len(t, teamOnly.Messages(), 2)
+}
+
+// teamChanged is queued for each connection: a client that stops reading must
+// not hold up the caller, which can be the role map under its lock.
+func TestTeamChangedDoesNotWaitOnASlowConnection(t *testing.T) {
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	// nothing reads the far end of the pipe, so every write to it blocks
+	client, server := net.Pipe()
+	xp := rpc.NewTransport(client, NewRPCLogFactory(g), g.LocalNetworkInstrumenterStorage,
+		MakeWrapError(g), rpc.DefaultMaxFrameLength)
+	closed := make(chan error, 1)
+	id := g.NotifyRouter.AddConnection(xp, closed)
+	g.NotifyRouter.SetChannels(id, keybase1.NotificationChannels{TeamChanged: true})
+	defer func() {
+		_ = client.Close()
+		_ = server.Close()
+		closed <- io.EOF
+	}()
+
+	returned := make(chan struct{})
+	go func() {
+		g.NotifyRouter.HandleTeamChanged(context.Background(), keybase1.TeamID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa24"),
+			keybase1.TeamChangedKinds{Channels: true})
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("HandleTeamChanged waited on a connection that does not read")
+	}
+}
+
+// A connection that gets teamChangedByID and stops reading must not hold up the
+// teamChanged sent for the same change.
+func TestTeamChangedDoesNotWaitOnASlowTeamChangedByID(t *testing.T) {
+	tc := SetupTest(t, "NotifyRouter", 0)
+	defer tc.Cleanup()
+	g := tc.G
+	g.SetService()
+
+	app := NewNotifyRecorder(g, keybase1.NotificationChannels{Team: true, TeamChanged: true})
+	defer app.Close()
+
+	// nothing reads the far end of the pipe, so every write to it blocks
+	client, server := net.Pipe()
+	xp := rpc.NewTransport(client, NewRPCLogFactory(g), g.LocalNetworkInstrumenterStorage,
+		MakeWrapError(g), rpc.DefaultMaxFrameLength)
+	closed := make(chan error, 1)
+	id := g.NotifyRouter.AddConnection(xp, closed)
+	g.NotifyRouter.SetChannels(id, keybase1.NotificationChannels{Team: true})
+
+	returned := make(chan struct{})
+	go func() {
+		g.NotifyRouter.HandleTeamChangedByID(context.Background(), keybase1.TeamID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa24"),
+			3, false, keybase1.TeamChangeSet{Renamed: true}, 0, 0, keybase1.TeamChangedSource_SERVER)
+		close(returned)
+	}()
+	defer func() {
+		_ = client.Close()
+		_ = server.Close()
+		closed <- io.EOF
+		<-returned
+	}()
+
+	require.Eventually(t, func() bool {
+		return len(app.Messages()) >= 1
+	}, 5*time.Second, 10*time.Millisecond, "teamChanged waited on a connection that does not read")
+	require.Equal(t, "keybase.1.NotifyTeam.teamChanged", app.Messages()[0].Method)
 }

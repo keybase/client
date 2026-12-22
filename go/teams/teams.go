@@ -139,7 +139,9 @@ func (t *Team) calculateAndCacheMemberCount(ctx context.Context) (int, error) {
 
 	}
 	count := len(memberUIDs) - len(members.Bots) - len(members.RestrictedBots)
-	t.G().TeamMemberCountCache.Set(t.ID, count)
+	// The app's teams list leaves out implicit teams (only the CLI lists them),
+	// so an implicit team's count change is not worth a teamChanged.
+	t.G().TeamMemberCountCache.Set(t.ID, count, !t.IsImplicit())
 	return count, nil
 }
 
@@ -2679,7 +2681,7 @@ func (t *Team) notify(ctx context.Context, changes keybase1.TeamChangeSet, lates
 	if latestSeqno > 0 {
 		err = HintLatestSeqno(m, t.ID, latestSeqno)
 	}
-	t.G().NotifyRouter.HandleTeamChangedByBothKeys(ctx, t.ID, t.Name().String(), latestSeqno, t.IsImplicit(),
+	t.G().NotifyRouter.HandleTeamChangedByID(ctx, t.ID, latestSeqno, t.IsImplicit(),
 		changes, keybase1.Seqno(0) /* hiddenSeqno */, keybase1.Seqno(0) /* offchainSeqno */, keybase1.TeamChangedSource_LOCAL)
 	return err
 }

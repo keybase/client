@@ -362,56 +362,33 @@ func (u *TestProvisionUI) ProvisionerSuccess(_ context.Context, _ keybase1.Provi
 	return nil
 }
 
+// TeamNotifyListener records teamChanged (settings).
 type TeamNotifyListener struct {
 	libkb.NoopNotifyListener
-	changeByIDCh   chan keybase1.TeamChangedByIDArg
-	changeByNameCh chan keybase1.TeamChangedByNameArg
+	settingsCh chan struct{}
 }
 
 var _ libkb.NotifyListener = (*TeamNotifyListener)(nil)
 
-func (n *TeamNotifyListener) TeamChangedByID(teamID keybase1.TeamID, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet, latestHiddenSeqno keybase1.Seqno, source keybase1.TeamChangedSource) {
-	n.changeByIDCh <- keybase1.TeamChangedByIDArg{
-		TeamID:            teamID,
-		LatestSeqno:       latestSeqno,
-		ImplicitTeam:      implicitTeam,
-		Changes:           changes,
-		LatestHiddenSeqno: latestHiddenSeqno,
+func (n *TeamNotifyListener) TeamChanged(_ keybase1.TeamID, kinds keybase1.TeamChangedKinds) {
+	if !kinds.Settings {
+		return
 	}
-}
-
-func (n *TeamNotifyListener) TeamChangedByName(teamName string, latestSeqno keybase1.Seqno, implicitTeam bool, changes keybase1.TeamChangeSet, latestHiddenSeqno keybase1.Seqno, source keybase1.TeamChangedSource) {
-	n.changeByNameCh <- keybase1.TeamChangedByNameArg{
-		TeamName:          teamName,
-		LatestSeqno:       latestSeqno,
-		ImplicitTeam:      implicitTeam,
-		Changes:           changes,
-		LatestHiddenSeqno: latestHiddenSeqno,
+	select {
+	case n.settingsCh <- struct{}{}:
+	default:
 	}
 }
 
 func NewTeamNotifyListener() *TeamNotifyListener {
-	return &TeamNotifyListener{
-		changeByIDCh:   make(chan keybase1.TeamChangedByIDArg, 10),
-		changeByNameCh: make(chan keybase1.TeamChangedByNameArg, 10),
-	}
+	return &TeamNotifyListener{settingsCh: make(chan struct{}, 10)}
 }
 
 func CheckTeamMiscNotifications(tc libkb.TestContext, notifications *TeamNotifyListener) {
-	changeByID := false
-	changeByName := false
-	for {
-		select {
-		case arg := <-notifications.changeByIDCh:
-			changeByID = arg.Changes.Misc
-		case arg := <-notifications.changeByNameCh:
-			changeByName = arg.Changes.Misc
-		case <-time.After(500 * time.Millisecond * libkb.CITimeMultiplier(tc.G)):
-			require.FailNow(tc.T, "no notification on teamSetSettings")
-		}
-		if changeByID && changeByName {
-			return
-		}
+	select {
+	case <-notifications.settingsCh:
+	case <-time.After(500 * time.Millisecond * libkb.CITimeMultiplier(tc.G)):
+		require.FailNow(tc.T, "no teamChanged (settings)")
 	}
 }
 

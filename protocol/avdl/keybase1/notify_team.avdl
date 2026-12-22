@@ -36,26 +36,9 @@ protocol NotifyTeam {
     TeamChangedSource source
   ) oneway;
 
-  // All fields are unverified
-  void teamChangedByName(
-    string teamName,
-    Seqno latestSeqno,
-    boolean implicitTeam,
-    TeamChangeSet changes,
-    Seqno latestHiddenSeqno,
-    Seqno latestOffchainSeqno,
-    TeamChangedSource source
-  ) oneway;
-
-  void teamDeleted(TeamID teamID) oneway;
-
   void teamAbandoned(TeamID teamID) oneway;
 
-  void teamExit(TeamID teamID) oneway;
-
   void newlyAddedToTeam(TeamID teamID) oneway;
-
-  void teamRoleMapChanged(UserTeamVersion newVersion) oneway;
 
   enum AvatarUpdateType {
     NONE_0,
@@ -64,8 +47,34 @@ protocol NotifyTeam {
   }
   void avatarUpdated(string name, array<AvatarFormat> formats, AvatarUpdateType typ) oneway;
 
-  // Sent when any information on the top-level teams tab changes
-  void teamMetadataUpdate() oneway;
+  // What a teamChanged is about. roleMap, memberShowcase and memberCount are
+  // not about one team, and come with an empty teamID.
+  record TeamChangedKinds {
+    // members or their roles changed on the team's sigchain
+    boolean membership;
+    // the current user's role or implicit role in the team changed in a new
+    // role map
+    boolean roles;
+    // the team or one of its ancestors was renamed
+    boolean renamed;
+    // settings, showcase, tars or other non-membership team data
+    boolean settings;
+    // this device created, deleted, renamed or re-described a chat channel
+    boolean channels;
+    // a cached member count that the team list shows changed
+    boolean memberCount;
+    // the current user left or was removed from the team
+    boolean exited;
+    boolean deleted;
+    // the current user's role map has a new version
+    boolean roleMap;
+    // the current user changed which teams they showcase
+    boolean memberShowcase;
+  }
+
+  // Sent to connections on the teamChanged notification channel, once per
+  // change.
+  void teamChanged(TeamID teamID, TeamChangedKinds kinds) oneway;
 
   void teamTreeMembershipsPartial(TeamTreeMembership membership) oneway;
   void teamTreeMembershipsDone(TeamTreeMembershipsDoneResult result) oneway;

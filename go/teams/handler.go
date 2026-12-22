@@ -250,7 +250,7 @@ func invalidateCaches(mctx libkb.MetaContext, teamID keybase1.TeamID) {
 	}
 }
 
-func handleChangeSingle(ctx context.Context, g *libkb.GlobalContext, row keybase1.TeamChangeRow, change keybase1.TeamChangeSet) (changedMetadata bool, err error) {
+func handleChangeSingle(ctx context.Context, g *libkb.GlobalContext, row keybase1.TeamChangeRow, change keybase1.TeamChangeSet) (err error) {
 	change.KeyRotated = row.KeyRotated
 	change.MembershipChanged = row.MembershipChanged
 	change.Misc = row.Misc
@@ -272,43 +272,28 @@ func handleChangeSingle(ctx context.Context, g *libkb.GlobalContext, row keybase
 		}
 		invalidateCaches(mctx, row.Id)
 	}
-	// Send teamID and teamName in two separate notifications. It is
-	// server-trust that they are the same team.
-	g.NotifyRouter.HandleTeamChangedByBothKeys(ctx, row.Id, row.Name, row.LatestSeqno, row.ImplicitTeam, change,
+	g.NotifyRouter.HandleTeamChangedByID(ctx, row.Id, row.LatestSeqno, row.ImplicitTeam, change,
 		row.LatestHiddenSeqno, row.LatestOffchainSeqno, keybase1.TeamChangedSource_SERVER)
-
-	// Note we only get updates about new subteams we create because the flow
-	// is that we join the team as an admin when we create them and then
-	// immediately leave.
-	if change.Renamed || change.MembershipChanged || change.Misc {
-		changedMetadata = true
-	}
 	if change.MembershipChanged {
 		g.NotifyRouter.HandleCanUserPerformChanged(ctx, row.Name)
 	}
-	return changedMetadata, nil
+	return nil
 }
 
 func HandleChangeNotification(ctx context.Context, g *libkb.GlobalContext, rows []keybase1.TeamChangeRow, changes keybase1.TeamChangeSet) (err error) {
 	ctx = libkb.WithLogTag(ctx, "THCN")
 	defer g.CTrace(ctx, "HandleChangeNotification", &err)()
-	var anyChangedMetadata bool
 	for _, row := range rows {
-		if changedMetadata, err := handleChangeSingle(ctx, g, row, changes); err != nil {
+		if err := handleChangeSingle(ctx, g, row, changes); err != nil {
 			return err
-		} else if changedMetadata {
-			anyChangedMetadata = true
 		}
-	}
-	if anyChangedMetadata {
-		g.NotifyRouter.HandleTeamMetadataUpdate(ctx)
 	}
 	return nil
 }
 
 func HandleTeamMemberShowcaseChange(ctx context.Context, g *libkb.GlobalContext) (err error) {
 	defer g.CTrace(ctx, "HandleTeamMemberShowcaseChange", &err)()
-	g.NotifyRouter.HandleTeamMetadataUpdate(ctx)
+	g.NotifyRouter.HandleTeamChanged(ctx, "", keybase1.TeamChangedKinds{MemberShowcase: true})
 	return nil
 }
 
@@ -317,15 +302,13 @@ func HandleDeleteNotification(ctx context.Context, g *libkb.GlobalContext, rows 
 	defer mctx.Trace(fmt.Sprintf("team.HandleDeleteNotification(%v)", len(rows)),
 		&err)()
 
-	g.NotifyRouter.HandleTeamMetadataUpdate(ctx)
-
 	for _, row := range rows {
 		g.Log.CDebugf(ctx, "team.HandleDeleteNotification: (%+v)", row)
 		if err := TombstoneTeam(libkb.NewMetaContext(ctx, g), row.Id); err != nil {
 			g.Log.CDebugf(ctx, "team.HandleDeleteNotification: failed to Tombstone: %s", err)
 		}
 		invalidateCaches(mctx, row.Id)
-		g.NotifyRouter.HandleTeamDeleted(ctx, row.Id)
+		g.NotifyRouter.HandleTeamChanged(ctx, row.Id, keybase1.TeamChangedKinds{Deleted: true})
 	}
 
 	return nil
@@ -336,14 +319,13 @@ func HandleExitNotification(ctx context.Context, g *libkb.GlobalContext, rows []
 	defer mctx.Trace(fmt.Sprintf("team.HandleExitNotification(%v)", len(rows)),
 		&err)()
 
-	g.NotifyRouter.HandleTeamMetadataUpdate(ctx)
 	for _, row := range rows {
 		mctx.Debug("team.HandleExitNotification: (%+v)", row)
 		if err := FreezeTeam(mctx, row.Id); err != nil {
 			mctx.Debug("team.HandleExitNotification: failed to FreezeTeam: %s", err)
 		}
 		invalidateCaches(mctx, row.Id)
-		mctx.G().NotifyRouter.HandleTeamExit(ctx, row.Id)
+		g.NotifyRouter.HandleTeamChanged(ctx, row.Id, keybase1.TeamChangedKinds{Exited: true})
 	}
 	return nil
 }

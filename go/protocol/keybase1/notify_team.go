@@ -85,6 +85,34 @@ func (o AvatarUpdateType) String() string {
 	return fmt.Sprintf("%v", int(o))
 }
 
+type TeamChangedKinds struct {
+	Membership     bool `codec:"membership" json:"membership"`
+	Roles          bool `codec:"roles" json:"roles"`
+	Renamed        bool `codec:"renamed" json:"renamed"`
+	Settings       bool `codec:"settings" json:"settings"`
+	Channels       bool `codec:"channels" json:"channels"`
+	MemberCount    bool `codec:"memberCount" json:"memberCount"`
+	Exited         bool `codec:"exited" json:"exited"`
+	Deleted        bool `codec:"deleted" json:"deleted"`
+	RoleMap        bool `codec:"roleMap" json:"roleMap"`
+	MemberShowcase bool `codec:"memberShowcase" json:"memberShowcase"`
+}
+
+func (o TeamChangedKinds) DeepCopy() TeamChangedKinds {
+	return TeamChangedKinds{
+		Membership:     o.Membership,
+		Roles:          o.Roles,
+		Renamed:        o.Renamed,
+		Settings:       o.Settings,
+		Channels:       o.Channels,
+		MemberCount:    o.MemberCount,
+		Exited:         o.Exited,
+		Deleted:        o.Deleted,
+		RoleMap:        o.RoleMap,
+		MemberShowcase: o.MemberShowcase,
+	}
+}
+
 type TeamChangedByIDArg struct {
 	TeamID              TeamID            `codec:"teamID" json:"teamID"`
 	LatestSeqno         Seqno             `codec:"latestSeqno" json:"latestSeqno"`
@@ -95,34 +123,12 @@ type TeamChangedByIDArg struct {
 	Source              TeamChangedSource `codec:"source" json:"source"`
 }
 
-type TeamChangedByNameArg struct {
-	TeamName            string            `codec:"teamName" json:"teamName"`
-	LatestSeqno         Seqno             `codec:"latestSeqno" json:"latestSeqno"`
-	ImplicitTeam        bool              `codec:"implicitTeam" json:"implicitTeam"`
-	Changes             TeamChangeSet     `codec:"changes" json:"changes"`
-	LatestHiddenSeqno   Seqno             `codec:"latestHiddenSeqno" json:"latestHiddenSeqno"`
-	LatestOffchainSeqno Seqno             `codec:"latestOffchainSeqno" json:"latestOffchainSeqno"`
-	Source              TeamChangedSource `codec:"source" json:"source"`
-}
-
-type TeamDeletedArg struct {
-	TeamID TeamID `codec:"teamID" json:"teamID"`
-}
-
 type TeamAbandonedArg struct {
-	TeamID TeamID `codec:"teamID" json:"teamID"`
-}
-
-type TeamExitArg struct {
 	TeamID TeamID `codec:"teamID" json:"teamID"`
 }
 
 type NewlyAddedToTeamArg struct {
 	TeamID TeamID `codec:"teamID" json:"teamID"`
-}
-
-type TeamRoleMapChangedArg struct {
-	NewVersion UserTeamVersion `codec:"newVersion" json:"newVersion"`
 }
 
 type AvatarUpdatedArg struct {
@@ -131,7 +137,9 @@ type AvatarUpdatedArg struct {
 	Typ     AvatarUpdateType `codec:"typ" json:"typ"`
 }
 
-type TeamMetadataUpdateArg struct {
+type TeamChangedArg struct {
+	TeamID TeamID           `codec:"teamID" json:"teamID"`
+	Kinds  TeamChangedKinds `codec:"kinds" json:"kinds"`
 }
 
 type TeamTreeMembershipsPartialArg struct {
@@ -144,14 +152,10 @@ type TeamTreeMembershipsDoneArg struct {
 
 type NotifyTeamInterface interface {
 	TeamChangedByID(context.Context, TeamChangedByIDArg) error
-	TeamChangedByName(context.Context, TeamChangedByNameArg) error
-	TeamDeleted(context.Context, TeamID) error
 	TeamAbandoned(context.Context, TeamID) error
-	TeamExit(context.Context, TeamID) error
 	NewlyAddedToTeam(context.Context, TeamID) error
-	TeamRoleMapChanged(context.Context, UserTeamVersion) error
 	AvatarUpdated(context.Context, AvatarUpdatedArg) error
-	TeamMetadataUpdate(context.Context) error
+	TeamChanged(context.Context, TeamChangedArg) error
 	TeamTreeMembershipsPartial(context.Context, TeamTreeMembership) error
 	TeamTreeMembershipsDone(context.Context, TeamTreeMembershipsDoneResult) error
 }
@@ -175,36 +179,6 @@ func NotifyTeamProtocol(i NotifyTeamInterface) rpc.Protocol {
 					return
 				},
 			},
-			"teamChangedByName": {
-				MakeArg: func() any {
-					var ret [1]TeamChangedByNameArg
-					return &ret
-				},
-				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					typedArgs, ok := args.(*[1]TeamChangedByNameArg)
-					if !ok {
-						err = rpc.NewTypeError((*[1]TeamChangedByNameArg)(nil), args)
-						return
-					}
-					err = i.TeamChangedByName(ctx, typedArgs[0])
-					return
-				},
-			},
-			"teamDeleted": {
-				MakeArg: func() any {
-					var ret [1]TeamDeletedArg
-					return &ret
-				},
-				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					typedArgs, ok := args.(*[1]TeamDeletedArg)
-					if !ok {
-						err = rpc.NewTypeError((*[1]TeamDeletedArg)(nil), args)
-						return
-					}
-					err = i.TeamDeleted(ctx, typedArgs[0].TeamID)
-					return
-				},
-			},
 			"teamAbandoned": {
 				MakeArg: func() any {
 					var ret [1]TeamAbandonedArg
@@ -217,21 +191,6 @@ func NotifyTeamProtocol(i NotifyTeamInterface) rpc.Protocol {
 						return
 					}
 					err = i.TeamAbandoned(ctx, typedArgs[0].TeamID)
-					return
-				},
-			},
-			"teamExit": {
-				MakeArg: func() any {
-					var ret [1]TeamExitArg
-					return &ret
-				},
-				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					typedArgs, ok := args.(*[1]TeamExitArg)
-					if !ok {
-						err = rpc.NewTypeError((*[1]TeamExitArg)(nil), args)
-						return
-					}
-					err = i.TeamExit(ctx, typedArgs[0].TeamID)
 					return
 				},
 			},
@@ -250,21 +209,6 @@ func NotifyTeamProtocol(i NotifyTeamInterface) rpc.Protocol {
 					return
 				},
 			},
-			"teamRoleMapChanged": {
-				MakeArg: func() any {
-					var ret [1]TeamRoleMapChangedArg
-					return &ret
-				},
-				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					typedArgs, ok := args.(*[1]TeamRoleMapChangedArg)
-					if !ok {
-						err = rpc.NewTypeError((*[1]TeamRoleMapChangedArg)(nil), args)
-						return
-					}
-					err = i.TeamRoleMapChanged(ctx, typedArgs[0].NewVersion)
-					return
-				},
-			},
 			"avatarUpdated": {
 				MakeArg: func() any {
 					var ret [1]AvatarUpdatedArg
@@ -280,13 +224,18 @@ func NotifyTeamProtocol(i NotifyTeamInterface) rpc.Protocol {
 					return
 				},
 			},
-			"teamMetadataUpdate": {
+			"teamChanged": {
 				MakeArg: func() any {
-					var ret [1]TeamMetadataUpdateArg
+					var ret [1]TeamChangedArg
 					return &ret
 				},
 				Handler: func(ctx context.Context, args any) (ret any, err error) {
-					err = i.TeamMetadataUpdate(ctx)
+					typedArgs, ok := args.(*[1]TeamChangedArg)
+					if !ok {
+						err = rpc.NewTypeError((*[1]TeamChangedArg)(nil), args)
+						return
+					}
+					err = i.TeamChanged(ctx, typedArgs[0])
 					return
 				},
 			},
@@ -333,26 +282,9 @@ func (c NotifyTeamClient) TeamChangedByID(ctx context.Context, __arg TeamChanged
 	return
 }
 
-func (c NotifyTeamClient) TeamChangedByName(ctx context.Context, __arg TeamChangedByNameArg) (err error) {
-	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamChangedByName", []any{__arg}, 0*time.Millisecond)
-	return
-}
-
-func (c NotifyTeamClient) TeamDeleted(ctx context.Context, teamID TeamID) (err error) {
-	__arg := TeamDeletedArg{TeamID: teamID}
-	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamDeleted", []any{__arg}, 0*time.Millisecond)
-	return
-}
-
 func (c NotifyTeamClient) TeamAbandoned(ctx context.Context, teamID TeamID) (err error) {
 	__arg := TeamAbandonedArg{TeamID: teamID}
 	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamAbandoned", []any{__arg}, 0*time.Millisecond)
-	return
-}
-
-func (c NotifyTeamClient) TeamExit(ctx context.Context, teamID TeamID) (err error) {
-	__arg := TeamExitArg{TeamID: teamID}
-	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamExit", []any{__arg}, 0*time.Millisecond)
 	return
 }
 
@@ -362,19 +294,13 @@ func (c NotifyTeamClient) NewlyAddedToTeam(ctx context.Context, teamID TeamID) (
 	return
 }
 
-func (c NotifyTeamClient) TeamRoleMapChanged(ctx context.Context, newVersion UserTeamVersion) (err error) {
-	__arg := TeamRoleMapChangedArg{NewVersion: newVersion}
-	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamRoleMapChanged", []any{__arg}, 0*time.Millisecond)
-	return
-}
-
 func (c NotifyTeamClient) AvatarUpdated(ctx context.Context, __arg AvatarUpdatedArg) (err error) {
 	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.avatarUpdated", []any{__arg}, 0*time.Millisecond)
 	return
 }
 
-func (c NotifyTeamClient) TeamMetadataUpdate(ctx context.Context) (err error) {
-	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamMetadataUpdate", []any{TeamMetadataUpdateArg{}}, 0*time.Millisecond)
+func (c NotifyTeamClient) TeamChanged(ctx context.Context, __arg TeamChangedArg) (err error) {
+	err = c.Cli.Notify(ctx, "keybase.1.NotifyTeam.teamChanged", []any{__arg}, 0*time.Millisecond)
 	return
 }
 
