@@ -5,7 +5,7 @@ import * as Kb from '@/common-adapters'
 import type * as T from '@/constants/types'
 import Main from './main'
 import {ActivityLevelsProvider, useActivityLevels} from './common'
-import {useTeamsList} from './use-teams-list'
+import {invalidateLoadedTeams, useTeamsList} from './use-teams-list'
 import {useHeaderActions} from './get-options'
 import {useNavigation} from '@react-navigation/native'
 
@@ -50,7 +50,7 @@ type Props = {
 }
 
 const TeamsRoot = ({filter = '', sort = 'role'}: Props) => {
-  const {reload, teams} = useTeamsList()
+  const {teams} = useTeamsList()
   const activityLevels = useActivityLevels()
   const {deletedTeams, newTeamRequests, newTeams, teamIDToResetUsers} = useNotifState(
     C.useShallow(s => {
@@ -76,7 +76,7 @@ const TeamsRoot = ({filter = '', sort = 'role'}: Props) => {
   const {onCreateTeam, onJoinTeam} = useHeaderActions()
 
   return (
-    <Kb.Reloadable waitingKeys={C.waitingKeyTeamsLoaded} onReload={reload}>
+    <Kb.Reloadable waitingKeys={C.waitingKeyTeamsLoaded} onReload={invalidateLoadedTeams}>
       <Main
         onCreateTeam={onCreateTeam}
         onJoinTeam={onJoinTeam}

@@ -6,6 +6,7 @@ import * as Teams from '@/constants/teams'
 import logger from '@/logger'
 import * as React from 'react'
 import {useTeamsListMap, useTeamsRoleMap} from '@/teams/use-teams-list'
+import {loadableTeamID} from '@/teams/team/use-loaded-team'
 import {useLoadData, useTeamLoadNotices} from '@/query'
 import {updateChosenChannelsTeamnames, useChosenChannelsTeamnames} from './manage-channels-badge'
 import {useThreadMeta} from './thread-context'
@@ -44,9 +45,6 @@ const emptyChatTeamMembersData: ChatTeamMembersData = new Map<string, T.Teams.Me
 // reuses loaded members instead of refetching. teamChangedByID & friends invalidate.
 const chatTeamMembersLoad = 'chat.teamMembers'
 const chatTeamReloadStaleMs = 5 * 60_000
-
-const loadableTeamID = (teamID: T.Teams.TeamID) =>
-  teamID && teamID !== T.Teams.noTeamID && teamID !== T.Teams.newTeamWizardTeamID ? teamID : undefined
 
 const roleAndDetailsFromMap = (
   map: T.RPCGen.TeamRoleMapAndVersion,

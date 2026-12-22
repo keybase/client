@@ -4,7 +4,7 @@ import * as T from '@/constants/types'
 import logger from '@/logger'
 import * as React from 'react'
 import {registerTeamChannelsInvalidator} from './team-channels-invalidation'
-import {useLoadedTeam} from '../team/use-loaded-team'
+import {loadableTeamID, useLoadedTeam} from '../team/use-loaded-team'
 import {refreshLoad, useLoadData, useTeamLoadNotices} from '@/query'
 
 type LoadedTeamChannels = {
@@ -35,9 +35,6 @@ const loadedTeamChannelsReloadStaleMs = 5_000
 const emptyChannels: ReadonlyMap<T.Chat.ConversationIDKey, T.Teams.TeamChannelInfo> = new Map()
 const emptyChannelMetas: ReadonlyMap<T.Chat.ConversationIDKey, T.Chat.ConversationMeta> = new Map()
 const emptyChannelParticipants: ReadonlyMap<T.Chat.ConversationIDKey, T.Chat.ParticipantInfo> = new Map()
-
-const loadableTeamID = (teamID: T.Teams.TeamID) =>
-  teamID && teamID !== T.Teams.noTeamID && teamID !== T.Teams.newTeamWizardTeamID ? teamID : undefined
 
 const emptyLoadedTeamChannelsData: LoadedTeamChannelsData = {
   channelMetas: emptyChannelMetas,

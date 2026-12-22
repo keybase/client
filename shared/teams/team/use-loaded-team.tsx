@@ -3,7 +3,7 @@ import {useEngineActionListener} from '@/engine/action-listener'
 import logger from '@/logger'
 import * as Teams from '@/constants/teams'
 import * as React from 'react'
-import {useTeamsListMap, useTeamsRoleMap} from '../use-teams-list'
+import {loadRoleMapIfStale, useTeamsListMap, useTeamsRoleMap} from '../use-teams-list'
 import {refreshLoad, teamNoticeDebounceMs, useLoadData, useTeamLoadNotices} from '@/query'
 
 type LoadedTeam = {
@@ -32,7 +32,8 @@ const loadedTeamReloadStaleMs = 5_000
 // modal above them would otherwise each pay a full team load.
 const loadedTeamLoad = 'teams.loadedTeam'
 
-const loadableTeamID = (teamID: T.Teams.TeamID) =>
+// undefined for an empty id and for the placeholders that stand for no team
+export const loadableTeamID = (teamID: T.Teams.TeamID) =>
   teamID && teamID !== T.Teams.noTeamID && teamID !== T.Teams.newTeamWizardTeamID ? teamID : undefined
 
 const emptyLoadedTeamData = (teamID?: T.Teams.TeamID): LoadedTeamData => ({
@@ -75,7 +76,7 @@ const useLoadedTeamRaw = (
 ): LoadedTeam => {
   const validTeamID = loadableTeamID(teamID)
   const teamIDToLoad = validTeamID ?? T.Teams.noTeamID
-  const {loadIfStale: loadRoleMapIfStale, roleMap} = useTeamsRoleMap()
+  const {roleMap} = useTeamsRoleMap()
   // Until the team loads, show what the teams list knows of it so the header
   // (teamname, avatar, member count) renders immediately instead of waiting for
   // getAnnotatedTeam to round-trip.

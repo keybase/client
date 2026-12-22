@@ -8,12 +8,10 @@ import * as T from '@/constants/types'
 import {loadRpcIfStale, refreshRpc, useCachedRpcData, useRpcData} from '@/query'
 
 type TeamsList = {
-  reload: () => void
   teams: ReadonlyArray<T.Teams.TeamMeta>
 }
 
 type TeamsRoleMap = {
-  loadIfStale: () => Promise<void>
   roleMap: T.RPCGen.TeamRoleMapAndVersion
 }
 
@@ -41,7 +39,7 @@ export const invalidateLoadedTeams = () => {
   refreshRpc(T.RPCGen.teamsGetTeamRoleMapRpcPromise)
 }
 
-const loadRoleMapIfStale = async () => loadRpcIfStale(T.RPCGen.teamsGetTeamRoleMapRpcPromise, undefined, staleMs)
+export const loadRoleMapIfStale = async () => loadRpcIfStale(T.RPCGen.teamsGetTeamRoleMapRpcPromise, undefined, staleMs)
 
 const teamsListParams = (username: string) => ({includeImplicitTeams: false, userAssertion: username})
 
@@ -68,12 +66,12 @@ export const useTeamsList = (): TeamsList => {
       teamsListParams(username),
       toTeams
     ) ?? emptyTeams
-  return React.useMemo(() => ({reload: invalidateLoadedTeams, teams}), [teams])
+  return React.useMemo(() => ({teams}), [teams])
 }
 
 export const useTeamsRoleMap = (): TeamsRoleMap => {
   const roleMap = useCachedRpcData(T.RPCGen.teamsGetTeamRoleMapRpcPromise, undefined) ?? emptyTeamRoleMap
-  return React.useMemo(() => ({loadIfStale: loadRoleMapIfStale, roleMap}), [roleMap])
+  return React.useMemo(() => ({roleMap}), [roleMap])
 }
 
 export const useTeamsListMap = () => {
