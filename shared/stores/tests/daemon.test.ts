@@ -19,6 +19,7 @@ const bootstrapStatus = {
 describe('daemon store', () => {
   beforeEach(() => {
     jest.useFakeTimers()
+    jest.spyOn(T.RPCGen, 'notifyCtlSetNotificationsRpcPromise').mockResolvedValue(undefined)
   })
   afterEach(() => {
     jest.useRealTimers()
@@ -59,6 +60,29 @@ describe('daemon store', () => {
     expect(store.getState().handshakeFailedReason).toBe('')
   })
 
+  // The app hears of a session change only through the subscription, so a handshake without it fails
+  test('a failed subscription fails the attempt before anything is read, and retries', async () => {
+    const read = jest.spyOn(T.RPCGen, 'configGetBootstrapStatusRpcPromise').mockResolvedValue(bootstrapStatus)
+    const subscribe = jest
+      .spyOn(T.RPCGen, 'notifyCtlSetNotificationsRpcPromise')
+      .mockRejectedValueOnce(new Error('no subscription'))
+      .mockResolvedValue(undefined)
+    const store = useDaemonState
+    store.getState().dispatch.initBootstrapSteps([])
+
+    store.getState().dispatch.startHandshake()
+    await jest.advanceTimersByTimeAsync(0)
+
+    expect(read).not.toHaveBeenCalled()
+    expect(store.getState().handshakeState).toBe('loading')
+    expect(store.getState().handshakeFailedReason).toBe('no subscription')
+
+    await jest.advanceTimersByTimeAsync(1000)
+
+    expect(subscribe).toHaveBeenCalledTimes(2)
+    expect(store.getState().handshakeState).toBe('done')
+  })
+
   test('exhausting retries fails the handshake', async () => {
     jest.spyOn(T.RPCGen, 'configGetBootstrapStatusRpcPromise').mockResolvedValue(bootstrapStatus)
     const step = jest.fn(async () => {}).mockRejectedValue(new Error('down'))
@@ -91,21 +115,6 @@ describe('daemon store', () => {
     expect(store.getState().handshakeRetriesLeft).toBe(0)
   })
 
-  test('loadDaemonBootstrapStatus dedupes concurrent loads', async () => {
-    const spy = jest
-      .spyOn(T.RPCGen, 'configGetBootstrapStatusRpcPromise')
-      .mockResolvedValue(bootstrapStatus)
-    const store = useDaemonState
-
-    await Promise.all([
-      store.getState().dispatch.loadDaemonBootstrapStatus(),
-      store.getState().dispatch.loadDaemonBootstrapStatus(),
-    ])
-
-    expect(spy).toHaveBeenCalledTimes(1)
-    expect(store.getState().bootstrapStatus?.uid).toBe('u1')
-  })
-
   test('startHandshake does not reuse a load orphaned by an engine reset', async () => {
     // engine.reset() drops in-flight RPCs without settling their promises; a later handshake
     // must start a fresh load instead of awaiting the dead one
@@ -116,7 +125,7 @@ describe('daemon store', () => {
     const store = useDaemonState
     store.getState().dispatch.initBootstrapSteps([])
 
-    ignorePromise(store.getState().dispatch.loadDaemonBootstrapStatus())
+    ignorePromise(store.getState().dispatch.readSessionFromDaemon('test'))
     await jest.advanceTimersByTimeAsync(0)
 
     store.getState().dispatch.startHandshake()
@@ -166,6 +175,7 @@ describe('daemon store', () => {
 describe('reading the session from the daemon', () => {
   beforeEach(() => {
     jest.useFakeTimers()
+    jest.spyOn(T.RPCGen, 'notifyCtlSetNotificationsRpcPromise').mockResolvedValue(undefined)
   })
   afterEach(() => {
     jest.useRealTimers()
@@ -188,7 +198,7 @@ describe('reading the session from the daemon', () => {
     const {spy} = deferredReads()
     const {dispatch} = useDaemonState.getState()
 
-    ignorePromise(dispatch.loadDaemonBootstrapStatus())
+    ignorePromise(dispatch.readSessionFromDaemon('test'))
     dispatch.refreshSessionFromDaemon('test')
     await jest.advanceTimersByTimeAsync(0)
 
@@ -228,7 +238,7 @@ describe('reading the session from the daemon', () => {
     expect(useDaemonState.getState().bootstrapStatus?.username).toBe('newer')
   })
 
-  test('a load superseded by a refresh settles with the refresh, so the handshake sees the newer status', async () => {
+  test('a handshake read superseded by a refresh settles with the refresh, so the handshake sees the newer status', async () => {
     const {replies} = deferredReads()
     const {dispatch} = useDaemonState.getState()
     const seen: Array<string | undefined> = []
@@ -255,18 +265,32 @@ describe('reading the session from the daemon', () => {
     expect(useDaemonState.getState().handshakeState).toBe('done')
   })
 
-  test('a load started after a refresh joins it instead of asking again', async () => {
+  // A change between that read and the subscription is in neither
+  test('the handshake does not join a read issued before it subscribed', async () => {
     const {replies, spy} = deferredReads()
+    let subscribe!: () => void
+    jest.spyOn(T.RPCGen, 'notifyCtlSetNotificationsRpcPromise').mockReturnValue(
+      new Promise<void>(resolve => {
+        subscribe = resolve
+      })
+    )
     const {dispatch} = useDaemonState.getState()
+    dispatch.initBootstrapSteps([])
 
-    dispatch.refreshSessionFromDaemon('hint')
-    const joined = dispatch.loadDaemonBootstrapStatus()
+    dispatch.startHandshake()
+    dispatch.refreshSessionFromDaemon('test')
     await jest.advanceTimersByTimeAsync(0)
-    replies[0]?.(bootstrapStatus)
-    await joined
-
     expect(spy).toHaveBeenCalledTimes(1)
-    expect(useDaemonState.getState().bootstrapStatus?.username).toBe('testuser')
+    subscribe()
+    await jest.advanceTimersByTimeAsync(0)
+    expect(spy).toHaveBeenCalledTimes(2)
+    replies[1]?.({...bootstrapStatus, username: 'newer'})
+    await jest.advanceTimersByTimeAsync(0)
+    replies[0]?.({...bootstrapStatus, username: 'older'})
+    await jest.advanceTimersByTimeAsync(0)
+
+    expect(useDaemonState.getState().handshakeState).toBe('done')
+    expect(useDaemonState.getState().bootstrapStatus?.username).toBe('newer')
   })
 
   test('a failed refresh is logged, not thrown', async () => {
@@ -283,6 +307,7 @@ describe('reading the session from the daemon', () => {
 describe('a superseded read', () => {
   beforeEach(() => {
     jest.useFakeTimers()
+    jest.spyOn(T.RPCGen, 'notifyCtlSetNotificationsRpcPromise').mockResolvedValue(undefined)
   })
   afterEach(() => {
     jest.useRealTimers()
@@ -304,7 +329,7 @@ describe('a superseded read', () => {
     const {dispatch} = useDaemonState.getState()
     dispatch.initBootstrapSteps([])
 
-    const losing = dispatch.loadDaemonBootstrapStatus()
+    const losing = dispatch.readSessionFromDaemon('test')
     dispatch.startHandshake()
     await jest.advanceTimersByTimeAsync(0)
     resolveLosing({...bootstrapStatus, username: 'stale'})
