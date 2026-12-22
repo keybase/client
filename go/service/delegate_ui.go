@@ -77,20 +77,21 @@ func (d *DelegateUICtlHandler) RegisterHomeUI(_ context.Context) error {
 }
 
 func (d *DelegateUICtlHandler) RegisterGregorFirehose(ctx context.Context) error {
-	return d.registerGregorFirehose(ctx, nil)
-}
-
-func (d *DelegateUICtlHandler) RegisterGregorFirehoseFiltered(ctx context.Context, oobmSystems []string) error {
-	return d.registerGregorFirehose(ctx, oobmSystems)
-}
-
-func (d *DelegateUICtlHandler) registerGregorFirehose(ctx context.Context, oobmSystems []string) error {
 	if d.G().GregorListener != nil {
 		d.G().Log.Debug("Registering firehose on connection %d", d.id)
-		d.G().GregorListener.PushFirehoseHandler(newGregorFirehoseHandler(d.G(), d.id, d.xp, oobmSystems))
+		d.G().GregorListener.PushFirehoseHandler(newGregorFirehoseHandler(d.G(), d.id, d.xp))
 	} else {
 		d.G().Log.Info("Failed to register firehose on connection %d", d.id)
 	}
+	return nil
+}
+
+func (d *DelegateUICtlHandler) RegisterGregorUIPrefs(ctx context.Context) error {
+	if d.G().GregorListener == nil {
+		d.G().Log.Info("Failed to register gregor UI prefs on connection %d", d.id)
+		return nil
+	}
+	d.G().GregorListener.PushFirehoseHandler(newGregorUIPrefsHandler(d.G(), d.id, d.xp))
 	return nil
 }
 

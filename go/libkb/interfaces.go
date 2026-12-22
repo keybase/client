@@ -564,7 +564,8 @@ type GregorInBandMessageHandler interface {
 
 type GregorFirehoseHandler interface {
 	IsAlive() bool
-	PushState(gregor1.State, keybase1.PushReason)
+	// PushState sends the state of the account uid.
+	PushState(s gregor1.State, uid keybase1.UID, r keybase1.PushReason)
 	PushOutOfBandMessages([]gregor1.OutOfBandMessage)
 }
 

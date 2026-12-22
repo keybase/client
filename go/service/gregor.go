@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keybase/backoff"
@@ -66,32 +68,17 @@ func (h *IdentifyUIHandler) toggleAlwaysAlive(alive bool) {
 	h.alwaysAlive = alive
 }
 
-type oobmSystemSubscriptions map[string]bool
-
-func newOOBMSystemSubscriptions(oobmSystems []string) oobmSystemSubscriptions {
-	if oobmSystems == nil {
-		return nil
-	}
-	ret := make(oobmSystemSubscriptions)
-	for _, system := range oobmSystems {
-		ret[system] = true
-	}
-	return ret
-}
-
 type gregorFirehoseHandler struct {
 	libkb.Contextified
-	connID     libkb.ConnectionID
-	cli        keybase1.GregorUIClient
-	oobmFilter oobmSystemSubscriptions
+	connID libkb.ConnectionID
+	cli    keybase1.GregorUIClient
 }
 
-func newGregorFirehoseHandler(g *libkb.GlobalContext, connID libkb.ConnectionID, xp rpc.Transporter, oobmSystems []string) *gregorFirehoseHandler {
+func newGregorFirehoseHandler(g *libkb.GlobalContext, connID libkb.ConnectionID, xp rpc.Transporter) *gregorFirehoseHandler {
 	return &gregorFirehoseHandler{
 		Contextified: libkb.NewContextified(g),
 		connID:       connID,
 		cli:          keybase1.GregorUIClient{Cli: rpc.NewClient(xp, libkb.NewContextifiedErrorUnwrapper(g), nil)},
-		oobmFilter:   newOOBMSystemSubscriptions(oobmSystems),
 	}
 }
 
@@ -99,7 +86,7 @@ func (h *gregorFirehoseHandler) IsAlive() bool {
 	return h.G().ConnectionManager.LookupConnection(h.connID) != nil
 }
 
-func (h *gregorFirehoseHandler) PushState(s gregor1.State, r keybase1.PushReason) {
+func (h *gregorFirehoseHandler) PushState(s gregor1.State, _ keybase1.UID, r keybase1.PushReason) {
 	defer h.G().Trace("gregorFirehoseHandler#PushState", nil)()
 	err := h.cli.PushState(context.Background(), keybase1.PushStateArg{State: s, Reason: r})
 	if err != nil {
@@ -107,33 +94,9 @@ func (h *gregorFirehoseHandler) PushState(s gregor1.State, r keybase1.PushReason
 	}
 }
 
-func (h *gregorFirehoseHandler) filterOOBMs(v []gregor1.OutOfBandMessage) []gregor1.OutOfBandMessage {
-	// Filter OOBMs down to wanted systems if we have a filter installed
-	if h.oobmFilter == nil {
-		return v
-	}
-
-	var tmp []gregor1.OutOfBandMessage
-	for _, m := range v {
-		if h.oobmFilter[m.System().String()] {
-			tmp = append(tmp, m)
-		}
-	}
-	return tmp
-}
-
 func (h *gregorFirehoseHandler) PushOutOfBandMessages(v []gregor1.OutOfBandMessage) {
 	defer h.G().Trace("gregorFirehoseHandler#PushOutOfBandMessages", nil)()
-	nOrig := len(v)
-
-	// Filter OOBMs down to wanted systems if we have a filter installed
-	v = h.filterOOBMs(v)
-	h.G().Log.Debug("gregorFirehoseHandler#PushOutOfBandMessages: %d message(s) (%d before filter)", len(v), nOrig)
-
-	if len(v) == 0 {
-		return
-	}
-
+	h.G().Log.Debug("gregorFirehoseHandler#PushOutOfBandMessages: %d message(s)", len(v))
 	err := h.cli.PushOutOfBandMessages(context.Background(), v)
 	if err != nil {
 		h.G().Log.Error(fmt.Sprintf("Error in firehose push out-of-band messages: %s", err))
@@ -186,8 +149,8 @@ type replayThreadArg struct {
 type gregorHandler struct {
 	globals.Contextified
 
-	// This lock is to protect ibmHandlers and gregorCli and firehoseHandlers. Only public methods
-	// should grab it.
+	// This lock is to protect ibmHandlers and firehoseHandlers. It isn't held while a handler is
+	// sent anything.
 	sync.Mutex
 	ibmHandlers []libkb.GregorInBandMessageHandler
 
@@ -197,9 +160,21 @@ type gregorHandler struct {
 	gregorCli   *grclient.Client
 
 	firehoseHandlers []libkb.GregorFirehoseHandler
-	badger           *badges.Badger
-	reachability     *reachability
-	chatLog          utils.DebugLabeler
+
+	// pushMu is held from reading the state until it is pushed, so pushes go out in read order. A
+	// send can wait on a client that stopped reading, so Reset doesn't take it.
+	pushMu sync.Mutex
+	// session starts at 1 and goes up in Reset. A push whose session ended after its read stops.
+	session atomic.Uint64
+
+	// the pinned conversations the shown inbox layout was last rebuilt for, and the session that
+	// was in (0 before the first rebuild); protected by pushMu
+	lastPins        []chat1.ConvIDStr
+	lastPinsSession uint64
+
+	badger       *badges.Badger
+	reachability *reachability
+	chatLog      utils.DebugLabeler
 
 	// This mutex protects the con object
 	connMutex sync.Mutex
@@ -251,6 +226,7 @@ func newGregorHandler(g *globals.Context) *gregorHandler {
 		pushStateCh:     make(chan struct{}, 100),
 		forcePingCh:     make(chan struct{}, 5),
 	}
+	gh.session.Store(1)
 	return gh
 }
 
@@ -515,26 +491,47 @@ func (g *gregorHandler) PushFirehoseHandler(handler libkb.GregorFirehoseHandler)
 	g.firehoseHandlers = append(g.firehoseHandlers, handler)
 	g.Unlock()
 
-	s, err := g.getState(context.Background())
+	g.pushMu.Lock()
+	defer g.pushMu.Unlock()
+	s, uid, session, err := g.readStateForPush(context.Background())
 	if err != nil {
 		g.Warning(context.Background(), "Cannot push state in firehose handler: %s", err)
 		return
 	}
 	g.Debug(context.Background(), "PushFirehoseHandler: pushing state with %d items", len(s.Items_))
-	handler.PushState(s, keybase1.PushReason_RECONNECTED)
+	if g.session.Load() == session {
+		handler.PushState(s, uid, keybase1.PushReason_RECONNECTED)
+	}
+}
+
+// readStateForPush returns the state, the account it belongs to and the session it was read in.
+// pushMu must be locked before calling this.
+func (g *gregorHandler) readStateForPush(ctx context.Context) (s gregor1.State, uid keybase1.UID, session uint64, err error) {
+	// before the client, which Reset drops before it moves the session
+	session = g.session.Load()
+	gcli, err := g.getGregorCli()
+	if err != nil {
+		return s, uid, session, err
+	}
+	s, err = exportGregorState(ctx, gcli)
+	return s, keybase1.UID(gcli.User.String()), session, err
 }
 
 // iterateOverFirehoseHandlers applies the function f to all live firehose handlers
-// and then resets the list to only include the live ones.
+// and then removes the dead ones from the list. The lock isn't held during f, so a handler can
+// register meanwhile.
 func (g *gregorHandler) iterateOverFirehoseHandlers(f func(h libkb.GregorFirehoseHandler)) {
-	var freshHandlers []libkb.GregorFirehoseHandler
-	for _, h := range g.firehoseHandlers {
+	g.Lock()
+	handlers := slices.Clone(g.firehoseHandlers)
+	g.Unlock()
+	for _, h := range handlers {
 		if h.IsAlive() {
 			f(h)
-			freshHandlers = append(freshHandlers, h)
 		}
 	}
-	g.firehoseHandlers = freshHandlers
+	g.Lock()
+	defer g.Unlock()
+	g.firehoseHandlers = slices.DeleteFunc(g.firehoseHandlers, func(h libkb.GregorFirehoseHandler) bool { return !h.IsAlive() })
 }
 
 func (g *gregorHandler) pushStateNewDataDebouncer(shutdownCh chan struct{}) {
@@ -565,19 +562,46 @@ func (g *gregorHandler) pushStateNewDataDebouncer(shutdownCh chan struct{}) {
 
 func (g *gregorHandler) pushStateOnce(r keybase1.PushReason) {
 	ctx := libkb.WithLogTag(context.Background(), "GRGRSTATE")
-	s, err := g.getState(ctx)
+	g.pushMu.Lock()
+	defer g.pushMu.Unlock()
+	s, uid, session, err := g.readStateForPush(ctx)
 	if err != nil {
 		g.Warning(ctx, "Cannot push state in firehose handler: %s", err)
 		return
 	}
 	g.iterateOverFirehoseHandlers(func(h libkb.GregorFirehoseHandler) {
-		g.Debug(ctx, "pushState: pushing state with %d items", len(s.Items_))
-		h.PushState(s, r)
+		if g.session.Load() == session {
+			g.Debug(ctx, "pushState: pushing state with %d items", len(s.Items_))
+			h.PushState(s, uid, r)
+		}
 	})
+	if g.session.Load() != session {
+		return
+	}
+	g.updateLayoutOnPinsChange(ctx, s, session)
 	// Only send this state update on reception of new data, not a reconnect since we will
 	// be sending that on a different code path altogether (see OnConnect).
 	if g.badger != nil && r != keybase1.PushReason_RECONNECTED {
 		g.badger.PushState(ctx, s)
+	}
+}
+
+// updateLayoutOnPinsChange rebuilds the shown inbox layout when the pinned list in the state
+// differs from the one it was last rebuilt for. It diffs state rather than reacting to in-band
+// messages because a dismissal synced while offline is consumed before replay, so no handler
+// ever sees it. lastPins only moves when a rebuild is queued, and is unknown until one was in this
+// session. Before a layout is shown (headless, or the GUI hasn't loaded the inbox) nothing is rebuilt;
+// the first push after one is shown then rebuilds once, since the pins it was built with aren't
+// known here. pushMu must be locked before calling this.
+func (g *gregorHandler) updateLayoutOnPinsChange(ctx context.Context, s gregor1.State, session uint64) {
+	pins := pinnedConvsFromState(s)
+	if g.lastPinsSession == session && slices.Equal(pins, g.lastPins) {
+		return
+	}
+	loader := g.G().UIInboxLoader
+	if loader != nil && loader.UpdateShownLayout(ctx, chat1.InboxLayoutReselectMode_DEFAULT, "pinned convs changed") {
+		g.lastPins = pins
+		g.lastPinsSession = session
 	}
 }
 
@@ -1375,6 +1399,7 @@ func (g *gregorHandler) Reset() error {
 	g.Shutdown(context.Background())
 	g.setFirstConnect(true)
 	g.shutdownGregorClient(context.TODO())
+	g.session.Add(1)
 	return nil
 }
 
@@ -1853,14 +1878,15 @@ func newGregorRPCHandler(xp rpc.Transporter, g *libkb.GlobalContext, gh *gregorH
 }
 
 func (g *gregorHandler) getState(ctx context.Context) (res gregor1.State, err error) {
-	var s gregor.State
-
 	gcli, err := g.getGregorCli()
 	if err != nil {
 		return res, err
 	}
+	return exportGregorState(ctx, gcli)
+}
 
-	s, err = gcli.StateMachineState(ctx, nil, true)
+func exportGregorState(ctx context.Context, gcli *grclient.Client) (res gregor1.State, err error) {
+	s, err := gcli.StateMachineState(ctx, nil, true)
 	if err != nil {
 		return res, err
 	}
@@ -1894,6 +1920,19 @@ func (g *gregorRPCHandler) GetState(ctx context.Context) (res gregor1.State, err
 	}
 	g.G().Log.CDebugf(ctx, "GetState: returning %d items", len(res.Items_))
 	return res, nil
+}
+
+func (g *gregorRPCHandler) GetUIPrefs(ctx context.Context) (res keybase1.GregorUIPrefsForUID, err error) {
+	defer g.G().CTrace(ctx, "gregorRPCHandler#GetUIPrefs", &err)()
+	gcli, err := g.gh.getGregorCli()
+	if err != nil {
+		return res, err
+	}
+	s, err := exportGregorState(ctx, gcli)
+	if err != nil {
+		return res, err
+	}
+	return keybase1.GregorUIPrefsForUID{Prefs: buildGregorUIPrefs(s), Uid: keybase1.UID(gcli.User.String())}, nil
 }
 
 func (g *gregorRPCHandler) InjectItem(ctx context.Context, arg keybase1.InjectItemArg) (res gregor1.MsgID, err error) {

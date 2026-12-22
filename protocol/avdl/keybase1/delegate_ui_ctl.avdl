@@ -13,11 +13,7 @@ protocol delegateUiCtl {
   void registerLogUI();
   void registerGregorFirehose();
 
-  /**
-   registerGregorFirehoseFilter allows a client to register for a filtered
-   firehose, limited to only the OOBMs of the systems provided.
-   Like the firehose handler, but less pressure.
-   */
-  @lint("ignore")
-  void registerGregorFirehoseFiltered(array<string> systems);
+  // registerGregorUIPrefs pushes GregorUIPrefs to this client when they change, in place of
+  // the raw gregor state the firehose sends.
+  void registerGregorUIPrefs();
 }
