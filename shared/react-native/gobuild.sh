@@ -100,6 +100,10 @@ if [ "$arg" = "ios" ]; then
 	go tool gomobile bind -target=ios -iosversion="$ios_version" -tags="ios $tags" -trimpath ${gcflags:+-gcflags="$gcflags"} -ldflags "$ldflags" -o "$ios_dest" "$package"
 	# gobind emits `@import Foundation;` which breaks ObjC++ consumers (Kb.mm); rewrite to a plain include
 	find "$ios_dest" -name '*.objc.h' -exec sed -i '' 's/@import Foundation;/#include <Foundation\/Foundation.h>/' {} +
+	# The Files app extension can't fit the service in its memory limit and
+	# links this small reader instead.
+	echo "Building for iOS ($ios_dir/fpreader.xcframework)..."
+	go tool gomobile bind -target=ios -iosversion="$ios_version" -tags="ios $tags" -trimpath ${gcflags:+-gcflags="$gcflags"} -ldflags "$ldflags" -o "$ios_dir/fpreader.xcframework" github.com/keybase/client/go/fpreader
 elif [ "$arg" = "android" ]; then
 	android_dir=${DEST_DIR:-"$client_dir/shared/android/keybaselib"}
 	android_dest="$android_dir/keybaselib.aar"

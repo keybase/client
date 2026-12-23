@@ -49,6 +49,14 @@ export const iosShareFile = (path: string, text: string): Promise<boolean> => {
   return Promise.reject(new Error('wrong platform'))
 }
 
+// iOS only: whether Keybase shows in the Files app.
+export const iosSetFilesAppEnabled = (enabled: boolean): Promise<void> => {
+  if (Platform.OS === 'ios') {
+    return Kb.iosSetFilesAppEnabled(enabled)
+  }
+  return Promise.reject(new Error('wrong platform'))
+}
+
 export const androidShareText = (text: string, mimeType: string): Promise<boolean> => {
   if (Platform.OS === 'android') {
     return Kb.androidShareText(text, mimeType)

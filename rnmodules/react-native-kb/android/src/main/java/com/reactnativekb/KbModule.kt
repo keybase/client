@@ -1022,6 +1022,11 @@ class KbModule(reactContext: ReactApplicationContext?) : KbSpec(reactContext), T
     }
 
     @ReactMethod
+    override fun iosSetFilesAppEnabled(enabled: Boolean, promise: Promise) {
+        promise.reject(Exception("wrong platform"))
+    }
+
+    @ReactMethod
     override fun processMedia(
         path: String,
         isVideo: Boolean,

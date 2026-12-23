@@ -46,6 +46,7 @@ shared
 ios/fastlane/README.md
 keybase.xcframework
 keybasego.xcframework
+fpreader.xcframework
 ios/AppStore_keybase.ios.KeybaseShare.mobileprovision
 ios/AppStore_keybase.ios.mobileprovision
 ios/dist

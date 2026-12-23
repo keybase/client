@@ -728,6 +728,18 @@ RCT_EXPORT_METHOD(processMedia:(NSString *)path isVideo:(BOOL)isVideo compress:(
   }
 }
 
+RCT_EXPORT_METHOD(iosSetFilesAppEnabled:(BOOL)enabled resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *err = nil;
+    KeybaseFPSetEnabled(enabled, &err);
+    if (err) {
+      reject(@"files_app_error", err.localizedDescription, err);
+      return;
+    }
+    resolve(nil);
+  });
+}
+
 RCT_EXPORT_METHOD(iosShareFile:(NSString *)path text:(NSString *)text resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
   NSString *barePath = kbBarePath(path);
   if (barePath.length == 0) {
